@@ -336,6 +336,8 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             type Values = ::laravel::model::Assignments<Self>;
         }
 
+        impl ::laravel::model::__Related for #name {}
+
         impl ::laravel::model::Model for #name {
             type Key = #key_ty;
             type Create = #create_builder;

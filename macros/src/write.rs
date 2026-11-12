@@ -109,7 +109,8 @@ pub(crate) fn expand_update(input: TokenStream) -> syn::Result<TokenStream> {
 /// columns, which only applies to a model type without `..`.
 fn create(literal: &Literal, checked: bool) -> TokenStream {
     let start = match &literal.target {
-        Target::Model(path) => quote_spanned!(path.span()=> #path::create()),
+        Target::Model(path) if checked => quote_spanned!(path.span()=> #path::create()),
+        Target::Model(path) => quote_spanned!(path.span()=> <#path as ::laravel::model::__Related>::__create()),
         Target::Expr(relation) => quote!(#relation.create()),
     };
     let fill = match &literal.rest {
@@ -315,9 +316,11 @@ fn arithmetic(input: ParseStream, write: Write) -> syn::Result<Value> {
     })
 }
 
-/// A create field's value: a struct literal or a list of them is a related model to create.
+/// A create field's value: a struct literal or a list of them is a related model to create. A value
+/// in parentheses is a column's value, without the parentheses, which `unused_parens` would flag.
 fn related(value: Expr) -> syn::Result<Value> {
     Ok(match value {
+        Expr::Paren(value) => Value::Expr(*value.expr),
         Expr::Struct(literal) => Value::Create(Box::new(struct_literal(literal)?)),
         Expr::Array(array)
             if !array.elems.is_empty() && array.elems.iter().all(|element| matches!(element, Expr::Struct(_))) =>

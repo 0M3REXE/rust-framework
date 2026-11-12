@@ -208,36 +208,39 @@ impl<M, T> Column<M, Option<T>> {
     }
 }
 
-macro_rules! text_matches {
-    ($($column:ty),*) => { $(
-        impl<M> Column<M, $column> {
-            /// A `like` match with a pattern in which `%` matches any text and `_` matches one
-            /// character. PostgreSQL ignores case. MySQL and SQLite ignore case with their default
-            /// collations, and SQLite only for ASCII letters.
-            pub fn like(self, pattern: impl AsRef<str>) -> Condition {
-                self.expr().like(pattern.as_ref().to_owned())
-            }
+/// A column type that `like` and its relatives match as text: a `String`, a
+/// [`db::Newtype`](macro@crate::db::Newtype) over one, or an `Option` of either.
+#[doc(hidden)]
+pub trait __Text {}
 
-            /// Whether the value starts with `text`. `%` and `_` in `text` match only themselves.
-            /// Case sensitivity is the same as for [`Self::like`].
-            pub fn starts_with(self, text: impl AsRef<str>) -> Condition {
-                self.expr().like_text("", text.as_ref(), "%")
-            }
+impl __Text for String {}
 
-            /// Whether the value ends with `text`, as for [`Self::starts_with`].
-            pub fn ends_with(self, text: impl AsRef<str>) -> Condition {
-                self.expr().like_text("%", text.as_ref(), "")
-            }
+impl<T: __Text> __Text for Option<T> {}
 
-            /// Whether the value contains `text`, as for [`Self::starts_with`].
-            pub fn contains(self, text: impl AsRef<str>) -> Condition {
-                self.expr().like_text("%", text.as_ref(), "%")
-            }
-        }
-    )* };
+impl<M, T: __Text> Column<M, T> {
+    /// A `like` match with a pattern in which `%` matches any text and `_` matches one character.
+    /// PostgreSQL ignores case. MySQL and SQLite ignore case with their default collations, and
+    /// SQLite only for ASCII letters.
+    pub fn like(self, pattern: impl AsRef<str>) -> Condition {
+        self.expr().like(pattern.as_ref().to_owned())
+    }
+
+    /// Whether the value starts with `text`. `%` and `_` in `text` match only themselves. Case
+    /// sensitivity is the same as for [`Self::like`].
+    pub fn starts_with(self, text: impl AsRef<str>) -> Condition {
+        self.expr().like_text("", text.as_ref(), "%")
+    }
+
+    /// Whether the value ends with `text`, as for [`Self::starts_with`].
+    pub fn ends_with(self, text: impl AsRef<str>) -> Condition {
+        self.expr().like_text("%", text.as_ref(), "")
+    }
+
+    /// Whether the value contains `text`, as for [`Self::starts_with`].
+    pub fn contains(self, text: impl AsRef<str>) -> Condition {
+        self.expr().like_text("%", text.as_ref(), "%")
+    }
 }
-
-text_matches!(String, Option<String>);
 
 impl<M, T> IntoExpr for Column<M, T> {
     fn into_expr(self) -> Expr {

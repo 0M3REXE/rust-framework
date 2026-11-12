@@ -310,7 +310,7 @@ struct User {
 }
 ```
 
-To map a column into a type of your own, such as an `Email` newtype, implement `db::Decode` for it.
+To map a column into a struct of your own with one field, such as `struct Email(String)`, derive `db::Newtype` on it. The struct then binds and decodes as the value it wraps, so it works as a `FromRow` field and as a [model column](models.md#column-types-of-your-own). For any other conversion, implement `db::Decode` for the type.
 
 <a name="typed-and-bulk-returning-writes"></a>
 ### Returning inserted IDs and rows

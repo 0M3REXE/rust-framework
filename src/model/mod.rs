@@ -63,10 +63,10 @@ use crate::time::{RoundMode, Timestamp, TimestampRound, Unit};
 
 pub use self::aggregate::{Numeric, Ordered, RelationCount};
 #[doc(hidden)]
-pub use self::column::QueryTable;
+pub use self::column::{__Text, QueryTable};
 pub use self::column::{Column, ComparableTo};
 #[doc(hidden)]
-pub use self::create::{__create_many, __require_columns, CreateBuilder, Parent};
+pub use self::create::{__Related, __create_many, __require_columns, CreateBuilder, Parent};
 pub use self::create::{CreateMany, IntoCreate, IntoParent, Replica};
 pub(crate) use self::factory::Factories;
 #[doc(hidden)]
@@ -798,11 +798,13 @@ pub fn __stamp<T: From<Timestamp>>(now: Timestamp) -> T {
 /// A type that can be a model's key.
 ///
 /// The database assigns integer keys. A create generates a version 7 [`Uuid`](uuid::Uuid) or a
-/// [`Ulid`](ulid::Ulid) key when it doesn't set one. A create must set a `String` key.
+/// [`Ulid`](ulid::Ulid) key when it doesn't set one. A create must set a `String` key. A
+/// [`db::Newtype`](macro@crate::db::Newtype) over one of these is a key that comes from the same
+/// place, when it also implements `Eq`, `Hash`, `Display`, and `Deserialize`.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be a model key",
     label = "expected an integer, `Uuid`, `Ulid`, or `String` key",
-    note = "implement `laravel::model::ModelKey` for your own key type"
+    note = "a `db::Newtype` over one of these is a key when it also implements `Eq`, `Hash`, `Display`, and `Deserialize`; implement `laravel::model::ModelKey` for another key type"
 )]
 pub trait ModelKey:
     Clone + Eq + Hash + fmt::Debug + fmt::Display + Decode + IntoExpr + Serialize + DeserializeOwned + Send + Sync + 'static

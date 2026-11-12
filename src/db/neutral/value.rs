@@ -395,7 +395,8 @@ where
 /// A type whose `Option` binds as a typed SQL NULL.
 ///
 /// Implement it alongside `From<T> for Value` so `Option<T>` binds too. Return the NULL of the
-/// variant that `T` encodes as.
+/// variant that `T` encodes as. For a struct with one field, derive
+/// [`Newtype`](macro@crate::db::Newtype) instead.
 ///
 /// ```
 /// use laravel::db::{Nullable, Value};

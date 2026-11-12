@@ -172,6 +172,45 @@ pub use laravel_rust_macros::FromRow;
 /// # Ok(()) }
 /// ```
 pub use laravel_rust_macros::Json;
+/// Derive binding and decoding for a struct with one field, such as `struct Email(String)`, which
+/// the database stores as the value of its field.
+///
+/// The field may be any type that binds and decodes, such as `String`, an integer, or a `Decimal`,
+/// so the struct reads and writes the column the field's type would. Wrap the struct in `Option`
+/// for a nullable column. A struct over a `String` also works with the `like`, `starts_with`,
+/// `ends_with`, and `contains` filters of a model's typed column. A struct that implements `Add`
+/// and `Sub` takes `+=` and `-=` in `update!`. A struct over a key type, such as `i64` or `Uuid`,
+/// that implements `Eq`, `Hash`, `Display`, and `Deserialize` is a model key, which comes from where
+/// its field's key would.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db;
+///
+/// #[derive(db::Newtype)]
+/// struct Email(String);
+///
+/// let email = Email("taylor@laravel.com".into());
+/// db::query!("INSERT INTO users (email) VALUES ({email})").insert().await?;
+///
+/// let user = db::query!("SELECT email FROM users LIMIT 1").select_one().await?;
+/// if let Some(user) = user {
+///     let email: Email = user.try_get("email")?;
+/// }
+/// # Ok(()) }
+/// ```
+///
+/// Decoding builds the struct from the stored value directly, so checks in the struct's own
+/// constructors don't run on a value the database already holds.
+///
+/// A struct with more than one field is a compile error. Derive [`Json`](macro@Json) to store one
+/// as JSON:
+///
+/// ```compile_fail
+/// #[derive(laravel::db::Newtype)]
+/// struct Money { cents: i64, currency: String }
+/// ```
+pub use laravel_rust_macros::Newtype;
 /// Compile a directory of migrations into the binary, returning [`Migrations`].
 ///
 /// The path is relative to the crate's `Cargo.toml`. Each `.rs` file in the directory, but not in

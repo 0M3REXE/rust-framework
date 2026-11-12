@@ -5,6 +5,7 @@
     - [Table and column names](#table-and-column-names)
     - [Primary keys](#primary-keys)
     - [Timestamps](#timestamps)
+    - [Column types of your own](#column-types-of-your-own)
 - [Retrieving models](#retrieving-models)
     - [Filtering with typed columns](#filtering-with-typed-columns)
     - [Ordering results](#ordering-results)
@@ -92,7 +93,7 @@ pub async fn index() -> laravel::Result<inertia::Response> {
 <a name="declaring-models"></a>
 ## Declaring models
 
-`#[model]` goes on a struct with named fields. A field's type decides how its column is read and written. Besides the usual integers, floats, `bool`, and `String`, a field may be a `Json<T>`, a `#[derive(db::Enum)]` enum, a `PasswordHash`, a `RememberToken`, an [`Encrypted<T>`](encryption.md#encrypting-model-columns), a `Decimal`, a `Uuid` or `Ulid`, or one of the `laravel::time` types, the same types that [`db::FromRow`](database.md) reads. Wrap a field in `Option` when its column is nullable. A field of your own type, such as an enum, needs `Clone`, `Debug`, and `Serialize`, because the model derives them.
+`#[model]` goes on a struct with named fields. A field's type decides how its column is read and written. Besides the usual integers, floats, `bool`, and `String`, a field may be a `Json<T>`, a `PasswordHash`, a `RememberToken`, an [`Encrypted<T>`](encryption.md#encrypting-model-columns), a `Decimal`, a `Uuid` or `Ulid`, or one of the `laravel::time` types, the same types that [`db::FromRow`](database.md) reads. It may also be a [type of your own](#column-types-of-your-own), such as an `Email` or a `Plan` enum. Wrap a field in `Option` when its column is nullable.
 
 `#[model]` derives `Clone`, `Debug`, and `Serialize` for the struct, so don't derive them yourself. A model includes every column when you send it to a page or return it as JSON. Mark the columns that must stay on the server `#[serde(skip)]`, as the skeleton's `User` does for its password and remember token. A `PasswordHash`, a `RememberToken`, and an `Encrypted<T>` don't implement `Serialize`, so the model doesn't compile until you skip them. Derive `Deserialize` only when you read a model back from JSON, such as from the [cache](cache.md).
 
@@ -137,12 +138,135 @@ The key field's type decides where a new row's key comes from. Most tables use a
 | `Ulid` | `create` generates a ULID |
 | `String` | The create must set the key |
 
+A key may also be a [`db::Newtype`](#column-types-of-your-own) over one of these types, such as `CustomerId(i64)`, so a customer's key can't be passed where an order's is expected. It comes from the same place as its field's key, and it needs `Eq`, `Hash`, and `Display` besides the derives every column type needs.
+
 <a name="timestamps"></a>
 ### Timestamps
 
 When a model has `created_at` and `updated_at` fields, `create` sets both, and every update sets `updated_at`, so you don't need to set them yourself. The fields may be `Timestamp` or `Option<Timestamp>`, to match the columns that [`table.timestamps()`](schema.md#column-types) creates. A create or an update that does set a timestamp keeps your value, which lets an import keep the original times.
 
 A model query's `update`, `increment`, and `decrement` set `updated_at` too. Its `insert` sets no timestamps, and neither does a [`db::table`](queries.md) query, so set them yourself there.
+
+<a name="column-types-of-your-own"></a>
+### Column types of your own
+
+Many columns hold a value that means more than its storage type. An email address is a string, but a function that sends mail shouldn't accept a customer's name, and a balance in cents shouldn't add to a count of votes. Give each of those values a small type of its own, and the compiler catches the mix-up. A model field can hold the type directly, so the model reads and writes the column for you.
+
+Derive one of three traits on the type, depending on how the column stores it:
+
+| Derive | For | The column holds |
+| --- | --- | --- |
+| `db::Newtype` | A struct with one field, such as `Email(String)` or `Cents(i64)` | The field's value, in a column of the field's type |
+| `db::Enum` | An enum without fields, such as `Plan` | The variant's Serde name as text, such as `pro` |
+| `db::Json` | A struct, or an enum with fields, such as `Address` | JSON |
+
+Each type also needs `Clone`, `Debug`, and `Serialize`, because the model derives them, and `Deserialize`, which reads it from a request or a JSON column. Here's a customer whose columns use all three:
+
+```rust
+// src/models/customer.rs
+use laravel::db;
+use laravel::model::model;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Newtype)]
+pub struct Email(pub String);
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, db::Newtype)]
+pub struct Cents(pub i64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, db::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Plan {
+    Free,
+    Pro,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Json)]
+pub struct Address {
+    pub city: String,
+    pub country: String,
+}
+
+#[model]
+pub struct Customer {
+    pub id: i64,
+    pub email: Email,
+    pub balance: Cents,
+    pub credit: Option<Cents>,
+    pub plan: Plan,
+    pub address: Address,
+}
+```
+
+Create each column with the [schema type](schema.md#column-types) that stores it: `string` for `email` and `plan`, `big_integer` for `balance` and `credit`, and `json` for `address`. A model sent to a page or returned as JSON holds each value as Serde writes it: `Email` as `"taylor@laravel.com"`, `Cents` as `1500`, `Plan` as `"pro"`, and `Address` as an object.
+
+[Typed columns](#filtering-with-typed-columns) compare only with values of the column's type, so `Customer::balance.ge(Cents(1000))` compiles and `Customer::balance.ge(1000)` doesn't. A newtype over a `String` also matches text with `like`, `starts_with`, `ends_with`, and `contains`:
+
+```rust
+use crate::models::{Cents, Customer, Plan};
+
+let customers = Customer::query()
+    .filter(Customer::email.ends_with("@laravel.com") & Customer::plan.eq(Plan::Pro))
+    .filter(Customer::balance.ge(Cents(1000)))
+    .order_by(Customer::balance.desc())
+    .get()
+    .await?;
+```
+
+`create!`, `update!`, [fill structs](#fill-structs), and [factories](factories.md) take the type's values too. In `create!`, a struct literal names a [related model to create](#creating-related-models-together), so wrap a struct value, such as an `Address`, in parentheses:
+
+```rust
+use laravel::model::{create, update};
+
+use crate::models::{Address, Cents, Customer, Email, Plan};
+
+let mut customer = create!(Customer {
+    email: Email("taylor@laravel.com".into()),
+    balance: Cents(0),
+    plan: Plan::Free,
+    address: (Address { city: "Little Rock".into(), country: "US".into() }),
+})
+.await?;
+
+update!(customer { balance: Cents(1500), plan: Plan::Pro }).await?;
+```
+
+When a newtype over a number implements `Add` and `Sub`, `update!` also takes `+=` and `-=` on its columns, which add and subtract in the database as they do for a number:
+
+```rust
+use std::ops::Add;
+
+impl Add for Cents {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+}
+
+update!(customer { balance += Cents(500) }).await?;
+```
+
+When a type accepts only some values, such as an `Email` that must contain an `@`, check the value in a `TryFrom` implementation and keep the field private, so other code can't skip the check. `#[serde(try_from = "String")]` sends a request's value through the same check:
+
+```rust
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Newtype)]
+#[serde(try_from = "String")]
+pub struct Email(String);
+
+impl TryFrom<String> for Email {
+    type Error = &'static str;
+
+    fn try_from(address: String) -> Result<Self, Self::Error> {
+        if address.contains('@') {
+            Ok(Self(address))
+        } else {
+            Err("expected an email address")
+        }
+    }
+}
+```
+
+A fill struct field of type `Email` then rejects `"taylor"` with "The email field is invalid.", and `#[validate(unique(Customer::email))]` works on the field as it does on a `String`. Loading a model builds the value without the check, because the database holds values your code already accepted.
 
 <a name="retrieving-models"></a>
 ## Retrieving models

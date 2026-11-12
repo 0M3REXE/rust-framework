@@ -49,6 +49,21 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A model that a struct literal nested in `create!` creates, such as `Comment { .. }` in a post's
+/// `comments` field. `#[model]` implements it.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`create!` reads `{Self} {{ .. }}` as a related model to create, but `{Self}` isn't a model",
+    label = "a struct literal in `create!` creates a related model",
+    note = "to set a column to a struct value, wrap the value in parentheses, such as `({Self} {{ .. }})`"
+)]
+pub trait __Related: Model {
+    #[track_caller]
+    fn __create() -> Self::Create {
+        CreateBuilder::new().into()
+    }
+}
+
 impl<M: Model> CreateBuilder<M> {
     #[track_caller]
     #[expect(

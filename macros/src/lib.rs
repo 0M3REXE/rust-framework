@@ -6,7 +6,7 @@
 //! - `laravel::config::Section` and `#[laravel::config::section]`
 //! - `#[laravel::console::command]`
 //! - `#[laravel::container::singleton]` and `laravel::container::Service`
-//! - `laravel::db::{query!, raw!, migrations!, seeder, FromRow, Json, Enum}`
+//! - `laravel::db::{query!, raw!, migrations!, seeder, FromRow, Json, Enum, Newtype}`
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
 //! - `#[laravel::feature::flag]`
 //! - `laravel::mail::Mailable`
@@ -168,6 +168,11 @@ pub fn json(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(Enum)]
 pub fn database_enum(input: TokenStream) -> TokenStream {
     expand(input, binding::expand_enum)
+}
+
+#[proc_macro_derive(Newtype)]
+pub fn newtype(input: TokenStream) -> TokenStream {
+    expand(input, binding::expand_newtype)
 }
 
 #[proc_macro]
