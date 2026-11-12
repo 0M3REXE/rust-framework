@@ -78,6 +78,7 @@ const GENERATED: &[&str] = &[
     "destroy",
     "first_or_create",
     "update_or_create",
+    "insert",
     "upsert",
     "update",
     "increment",
@@ -240,9 +241,16 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             }
         });
     }
-    let required = required(&columns, &relations, key, options.hooks);
+    let required = required(&columns, &relations, key);
+    // A `creating` hook may set the columns that a create leaves out, so `create!` checks none.
+    let create_required = if options.hooks {
+        quote!(::core::option::Option::None)
+    } else {
+        quote!(::core::option::Option::Some(Self::__ROW_REQUIRED))
+    };
     let builders = builders(name, vis, &create_setters, &update_setters);
     let create_builder = format_ident!("{name}Create");
+    let row = format_ident!("{name}Row");
     let update_builder = format_ident!("{name}Update");
     let mass_update_builder = format_ident!("{name}MassUpdate");
     let lookup = (!relations.is_empty()).then(|| {
@@ -435,7 +443,9 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             #(#constants)*
 
             #[doc(hidden)]
-            #vis const __REQUIRED: ::core::option::Option<&'static [(&'static str, &'static [&'static str])]> = #required;
+            #vis const __REQUIRED: ::core::option::Option<&'static [(&'static str, &'static [&'static str])]> = #create_required;
+            #[doc(hidden)]
+            #vis const __ROW_REQUIRED: &'static [(&'static str, &'static [&'static str])] = #required;
 
             #(#methods)*
 
@@ -489,6 +499,11 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 #create_builder(::laravel::model::CreateBuilder::new())
             }
 
+            #[doc(hidden)]
+            #vis fn __row(create: #create_builder) -> #row {
+                #row(create.0)
+            }
+
             /// Find the models whose keys are in `keys`, then delete each one as `delete` does, with
             /// its `deleting` hook and `Deleted` event. Returns how many rows were deleted.
             #[track_caller]
@@ -526,12 +541,21 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::__update_or_create(condition, values)
             }
 
-            /// Insert `rows`, and update the `updates` columns of rows that conflict on the
-            /// `unique_by` columns instead. Returns the number of affected rows, and MySQL counts an
-            /// updated row twice. It runs no hooks and dispatches no events. A row that creates a
-            /// related model fails before any query runs.
+            /// Insert `rows` in one statement, each a `row!` or a `Fill` struct, with both
+            /// timestamps, and return how many were inserted. It runs no hooks, dispatches no
+            /// events, and doesn't read the rows back. Inserting no rows runs no query.
             #[track_caller]
-            #vis fn upsert<V: ::laravel::model::IntoCreate<Self>>(
+            #vis fn insert<V: ::laravel::model::IntoRow<Self>>(
+                rows: impl ::core::iter::IntoIterator<Item = V>,
+            ) -> #future<Output = #result<u64>> + #send {
+                ::laravel::model::__insert(rows)
+            }
+
+            /// Insert `rows` in one statement, as `insert` does, and update the `updates` columns
+            /// and `updated_at` of the rows that conflict on the `unique_by` columns instead.
+            /// Returns the number of affected rows, and MySQL counts an updated row twice.
+            #[track_caller]
+            #vis fn upsert<V: ::laravel::model::IntoRow<Self>>(
                 rows: impl ::core::iter::IntoIterator<Item = V>,
                 unique_by: impl ::laravel::model::Columns<Self>,
                 updates: impl ::laravel::model::Columns<Self>,
@@ -838,10 +862,7 @@ impl Column {
 /// For `create!`'s compile-time check, each required column with the fields that set it: its own,
 /// and a `#[belongs_to]` relation's. `None` for a model with `hooks`, whose `creating` hook can set
 /// columns, and the key unless it's a `String`, which the database or Rust doesn't generate.
-fn required(columns: &[Column], relations: &[Relation], key: &Column, hooks: bool) -> TokenStream {
-    if hooks {
-        return quote!(::core::option::Option::None);
-    }
+fn required(columns: &[Column], relations: &[Relation], key: &Column) -> TokenStream {
     let required = columns
         .iter()
         .filter(|column| column.required(key) || (column.ident == key.ident && column.ty.to_string() == "String"))
@@ -852,7 +873,7 @@ fn required(columns: &[Column], relations: &[Relation], key: &Column, hooks: boo
             quote!((#name, &[#field, #(#setters),*]))
         });
 
-    quote!(::core::option::Option::Some(&[#(#required),*]))
+    quote!(&[#(#required),*])
 }
 
 /// The names of the `#[belongs_to]` and `#[morph_to]` relations that set `column`.
@@ -869,8 +890,8 @@ fn setters(column: &Column, columns: &[Column], relations: &[Relation]) -> Vec<S
         .collect()
 }
 
-/// The model's create and update builders, such as `PostCreate`, `PostUpdate`, and
-/// `PostMassUpdate`.
+/// The model's create and update builders and its row, such as `PostCreate`, `PostRow`,
+/// `PostUpdate`, and `PostMassUpdate`.
 fn builders(
     name: &Ident,
     vis: &syn::Visibility,
@@ -883,6 +904,10 @@ fn builders(
     let create_doc = format!(
         "A create of a `{name}`, which `{name}::create()` and `create!` return, with a setter per column. Await it \
          to insert the row and return the model."
+    );
+    let row = format_ident!("{name}Row");
+    let row_doc = format!(
+        "A row of a `{name}`, which `row!` returns, for `{name}::insert` and `{name}::upsert`, which run no hooks."
     );
     let update_doc = format!(
         "An update of a `{name}`, which `update` and `update!` return, with a setter per column. Await it to write \
@@ -961,6 +986,25 @@ fn builders(
                 _location: &'static ::core::panic::Location<'static>,
             ) -> #model::CreateBuilder<#name> {
                 self.0
+            }
+        }
+
+        #[doc = #row_doc]
+        #[must_use = "a row does nothing until `insert` or `upsert` takes it"]
+        #vis struct #row(#model::CreateBuilder<#name>);
+
+        impl #model::IntoRow<#name> for #row {
+            fn __into_row(
+                self,
+                _location: &'static ::core::panic::Location<'static>,
+            ) -> #model::CreateBuilder<#name> {
+                self.0
+            }
+        }
+
+        impl ::core::fmt::Debug for #row {
+            fn fmt(&self, __laravel_formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                ::core::fmt::Debug::fmt(&self.0, __laravel_formatter)
             }
         }
 

@@ -487,12 +487,13 @@ async fn insert_writes_rows_in_bulk_without_reading_them_back() -> laravel::Resu
             let users = User::factory().count(2).create().await?;
             let posts = Post::factory().count(2).recycle(&users).create().await?;
 
-            Comment::factory()
+            let inserted = Comment::factory()
                 .count(500)
                 .recycle(&users)
                 .recycle(&posts)
                 .insert()
                 .await?;
+            assert_eq!(inserted, 500);
             User::factory().count(3).insert().await?;
             Post::factory().count(2).for_(Post::user, &users[0]).insert().await?;
             let author = users[1].id;

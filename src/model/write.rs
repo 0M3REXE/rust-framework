@@ -5,14 +5,14 @@ use std::borrow::{Borrow, Cow};
 use std::marker::PhantomData;
 use std::panic::Location;
 
-use super::create::{CreateBuilder, IntoCreate};
+use super::create::{CreateBuilder, IntoCreate, IntoRow, PASS_PARENTS};
 use super::lifecycle::{Deleted, Draft, Entries, fire};
-use super::query::{__query, key_is, query_of};
+use super::query::{__query, key_is, query_of, table_of};
 use super::update::Updates;
-use super::{Column, KeySource, Model, ModelKey};
+use super::{Column, Model};
 use crate::Result;
 use crate::auth::RememberToken;
-use crate::db::{Builder, Condition, IntoCondition, IntoExpr};
+use crate::db::{Builder, Condition, IntoCondition, IntoExpr, Values};
 use crate::hash::{Password, PasswordHash};
 use crate::numeric::Decimal;
 use crate::time::{Timestamp, Zoned};
@@ -644,34 +644,51 @@ pub(super) fn attributes<M: Model>(condition: Option<&Condition>) -> Entries<M> 
 
 #[doc(hidden)]
 #[track_caller]
-pub fn __upsert<M: Model, V: IntoCreate<M>>(
+pub fn __insert<M: Model, V: IntoRow<M>>(
+    rows: impl IntoIterator<Item = V>,
+) -> impl Future<Output = Result<u64>> + Send {
+    let location = Location::caller();
+    let rows = rows_of(rows, location);
+    async move {
+        let rows = values_of(rows, "insert").await?;
+        table_of::<M>().called_at(location).insert(rows).await
+    }
+}
+
+#[doc(hidden)]
+#[track_caller]
+pub fn __upsert<M: Model, V: IntoRow<M>>(
     rows: impl IntoIterator<Item = V>,
     unique_by: impl Columns<M>,
     updates: impl Columns<M>,
 ) -> impl Future<Output = Result<u64>> + Send {
     let location = Location::caller();
-    let rows: Vec<CreateBuilder<M>> = rows.into_iter().map(|row| row.__into_create(location)).collect();
+    let rows = rows_of(rows, location);
     let unique_by = unique_by.names();
     let updates = updates.names();
-
     async move {
-        let key = M::META.key.name();
-        let mut values = Vec::with_capacity(rows.len());
-        for row in rows {
-            let mut row = row.into_draft("upsert").await?.values();
-            if row.get(key).is_none()
-                && let KeySource::Generated(generated) = M::Key::source()
-            {
-                row = row.set(key, generated);
-            }
-            values.push(row);
-        }
-
-        __query::<M>()
+        let rows = values_of(rows, "upsert").await?;
+        table_of::<M>()
             .called_at(location)
-            .upsert(values, unique_by, updates)
+            .upsert(rows, unique_by, updates)
             .await
     }
+}
+
+fn rows_of<M: Model, V: IntoRow<M>>(
+    rows: impl IntoIterator<Item = V>,
+    location: &'static Location<'static>,
+) -> Vec<CreateBuilder<M>> {
+    rows.into_iter().map(|row| row.__into_row(location)).collect()
+}
+
+/// The values of `rows`, with the timestamps and generated keys, for `writer`.
+async fn values_of<M: Model>(rows: Vec<CreateBuilder<M>>, writer: &str) -> Result<Vec<Values>> {
+    let mut values = Vec::with_capacity(rows.len());
+    for row in rows {
+        values.push(row.into_row(writer, PASS_PARENTS).await?);
+    }
+    Ok(values)
 }
 
 pub(super) fn key_of<M: Model>(model: &M) -> M::Key {

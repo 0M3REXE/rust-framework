@@ -267,9 +267,10 @@ impl Relation {
                 // the relation it describes.
                 let leading = &second.leading_colon;
                 let init = second.segments.iter().take(second.segments.len().saturating_sub(1));
-                let last = second.segments.last().map(|last| {
-                    format_ident!("__laravel_hop_{}", last.ident.unraw(), span = last.ident.span())
-                });
+                let last = second
+                    .segments
+                    .last()
+                    .map(|last| format_ident!("__laravel_hop_{}", last.ident.unraw(), span = last.ident.span()));
                 let through = Through {
                     first: first.segments[1].ident.clone(),
                     second: second.to_token_stream(),
@@ -699,7 +700,10 @@ impl Relation {
     /// Whether a through relation may reach rows through this relation: a `#[has_one]`,
     /// `#[has_many]`, `#[morph_one]`, or `#[morph_many]` that doesn't pick one of many rows.
     fn reaches_rows(&self) -> bool {
-        matches!(self.kind, Kind::HasOne | Kind::HasMany | Kind::MorphOne | Kind::MorphMany) && self.of_many.is_none()
+        matches!(
+            self.kind,
+            Kind::HasOne | Kind::HasMany | Kind::MorphOne | Kind::MorphMany
+        ) && self.of_many.is_none()
     }
 
     /// The hidden function that tells a through relation of another model, at compile time,

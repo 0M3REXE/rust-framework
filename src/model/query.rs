@@ -79,6 +79,14 @@ impl std::hash::Hash for __Connection {
     fn hash<H: std::hash::Hasher>(&self, _state: &mut H) {}
 }
 
+/// `M`'s table as a `db::table` query, on `M`'s connection and with its timestamps, for writes of
+/// rows that aren't read back as models.
+pub(crate) fn table_of<M: Model>() -> Builder {
+    let mut table = __query::<M>().retyped::<()>();
+    table.timestamps = Timestamps::of::<M>();
+    table
+}
+
 /// A query of `M` on the connection `model` was read from, for the model's own writes and reloads.
 pub(crate) fn query_of<M: Model>(model: &M) -> Builder<M> {
     let mut query = __query::<M>();

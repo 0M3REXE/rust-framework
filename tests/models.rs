@@ -7,7 +7,9 @@ use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, Value};
 use laravel::hash::{Password, PasswordHash};
 use laravel::http::Request;
-use laravel::model::{BelongsTo, BelongsToMany, Draft, Fill, HasMany, Hooks, ModelNotFound, create, model, update};
+use laravel::model::{
+    BelongsTo, BelongsToMany, Draft, Fill, HasMany, Hooks, ModelNotFound, create, model, row, update,
+};
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -975,6 +977,7 @@ async fn listed_fields_replace_the_values_of_the_input() -> laravel::Result<()> 
 fn the_compile_time_check_names_the_relation_that_sets_a_missing_foreign_key() {
     let check = || {
         laravel::model::__require_columns(
+            "create",
             <BlogPost as laravel::model::Model>::META.name,
             BlogPost::__REQUIRED,
             &["editor_id"],
@@ -1299,7 +1302,7 @@ async fn keys_lists_each_model_key_in_order() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn first_or_create_update_or_create_and_upsert() -> laravel::Result<()> {
+async fn first_or_create_update_or_create_upsert_and_insert() -> laravel::Result<()> {
     let app = app();
 
     app.scope(async || {
@@ -1335,18 +1338,18 @@ async fn first_or_create_update_or_create_and_upsert() -> laravel::Result<()> {
         assert_eq!(created.id, 2);
 
         let written = User::upsert(
-            [
-                create!(User {
+            row!([
+                User {
                     name: "Jess Archer",
                     email: "jess@laravel.com",
                     password: "secret"
-                }),
-                create!(User {
+                },
+                User {
                     name: "James",
                     email: "james@laravel.com",
                     password: "secret"
-                }),
-            ],
+                },
+            ]),
             [User::email],
             (User::name,),
         )
@@ -1361,6 +1364,33 @@ async fn first_or_create_update_or_create_and_upsert() -> laravel::Result<()> {
             Some(None),
             "a NULL is `Some(None)`"
         );
+
+        let (inserted, sql) = statements(async || {
+            User::insert([
+                row!(User {
+                    name: "Nuno",
+                    email: "nuno@laravel.com",
+                    password: "secret"
+                }),
+                row!(User {
+                    ..register("Abigail", "abigail@laravel.com")
+                }),
+            ])
+            .await
+        })
+        .await?;
+        assert_eq!(
+            (inserted, sql.len()),
+            (2, 1),
+            "one statement inserts every row: {sql:#?}"
+        );
+        let nuno = User::first_where(User::email.eq("nuno@laravel.com")).await?.unwrap();
+        assert!(
+            laravel::hash::check("secret", &nuno.password).await,
+            "a row hashes its password as a create does"
+        );
+        let (inserted, sql) = statements(async || User::insert(Vec::<UserRow>::new()).await).await?;
+        assert_eq!((inserted, sql), (0, Vec::<String>::new()), "no rows run no query");
 
         Ok(())
     })
@@ -2143,16 +2173,23 @@ async fn query_writes_of_a_model_set_updated_at() -> laravel::Result<()> {
         assert_eq!((updated, sql), (0, Vec::<String>::new()), "no values run no query");
 
         app.travel_to(at("2026-11-03T11:00:00Z"));
-        User::query()
-            .upsert(
-                [
-                    db::values! { name: "Taylor", email: "taylor@laravel.com", password: "x" },
-                    db::values! { name: "Jess", email: "jess@laravel.com", password: "x" },
-                ],
-                ["email"],
-                ["name"],
-            )
-            .await?;
+        User::upsert(
+            row!([
+                User {
+                    name: "Taylor",
+                    email: "taylor@laravel.com",
+                    password: "x"
+                },
+                User {
+                    name: "Jess",
+                    email: "jess@laravel.com",
+                    password: "x"
+                },
+            ]),
+            [User::email],
+            [User::name],
+        )
+        .await?;
         let jess = User::first_where(User::email.eq("jess@laravel.com")).await?.unwrap();
         assert_eq!(
             (jess.created_at, jess.updated_at),
@@ -2307,11 +2344,9 @@ async fn writes_that_cant_create_a_parent_with_the_row_reject_a_nested_parent() 
         let message = "`upsert` can't create the related models of a `BlogPost`; create a parent first and pass it \
                        by reference, such as `user: &user`, or pass its foreign key, and create children on their own";
         let (error, sql) = statements(async || {
-            let row = create!(BlogPost {
+            let row = row!(BlogPost {
                 title: "Hello",
-                user: User {
-                    ..register("Taylor", "taylor@laravel.com")
-                },
+                user: User::create().fill(register("Taylor", "taylor@laravel.com")),
             });
             Ok(BlogPost::upsert([row], [BlogPost::id], (BlogPost::title,))
                 .await

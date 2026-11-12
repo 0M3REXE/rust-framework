@@ -317,12 +317,6 @@ impl<M: Model> CreateBuilder<M> {
             || !self.created.is_empty()
     }
 
-    /// The values to insert, without the hooks, for a write that inserts no model, such as `upsert`.
-    pub(super) async fn into_draft(self, writer: &str) -> Result<Draft<M>> {
-        self.reject_related(writer, PASS_PARENTS)?;
-        draft(self.attributes, self.values, self.creates, self.location).await
-    }
-
     /// The update that sets these values on `model`, for a write that finds the row, such as
     /// `update_or_create`.
     pub(super) fn into_update<'a>(self, model: &'a mut M, writer: &str) -> Result<UpdateBuilder<'a, M>> {
@@ -364,20 +358,18 @@ impl<M: Model> CreateBuilder<M> {
         Err(crate::abort_with(500, message).at(self.location))
     }
 
-    /// The values to insert as a row, without the hooks, for a factory's `insert`, which inserts
-    /// rows without reading them back.
-    pub(super) async fn into_row(self) -> Result<Values> {
+    /// The values to insert as a row with the timestamps and a generated key, without the hooks,
+    /// for `writer`, which inserts rows without reading them back. Fails when the create writes
+    /// related rows, and says how to `fix` it.
+    pub(super) async fn into_row(self, writer: &str, fix: &str) -> Result<Values> {
         if !self.created.is_empty() {
             let message = format!(
-                "`insert` can't run the `after_creating` callbacks of a `{}`; create the rows with `create`",
+                "`{writer}` can't run the `after_creating` callbacks of a `{}`; create the rows with `create`",
                 M::META.name
             );
             return Err(crate::abort_with(500, message).at(self.location));
         }
-        self.reject_related(
-            "insert",
-            "give the factory parents that exist with `for_` or `recycle`, and create children with `create`",
-        )?;
+        self.reject_related(writer, fix)?;
         let left_out = self.values.left_out.clone();
         let draft = draft(self.attributes, self.values, self.creates, self.location).await?;
         row(&draft, &left_out, self.location)
@@ -493,6 +485,26 @@ impl<M: Model, F: Fill<M>> IntoCreate<M> for F {
     }
 }
 
+/// A row of a model `M` for [`insert`](macro@super::model) and [`upsert`](macro@super::model), which
+/// set the timestamps and run no hooks: a row from [`row!`](super::row), or a struct that derives
+/// [`Fill`].
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a row of `{M}`",
+    label = "expected `row!({M} {{ .. }})` or a `Fill` struct",
+    note = "`insert` and `upsert` run no hooks and create no related models, so write each row with \
+            `row!({M} {{ .. }})`, or pass a struct that derives `Fill` with `#[fills({M})]`"
+)]
+pub trait IntoRow<M: Model>: Send {
+    #[doc(hidden)]
+    fn __into_row(self, location: &'static Location<'static>) -> CreateBuilder<M>;
+}
+
+impl<M: Model, F: Fill<M>> IntoRow<M> for F {
+    fn __into_row(self, location: &'static Location<'static>) -> CreateBuilder<M> {
+        CreateBuilder::at(location).fill(self)
+    }
+}
+
 /// The columns of a model to copy into a new row, which the model's `replicate` returns: every
 /// column but the key and the timestamps, which the create sets as it does for any row. It fills
 /// a create, as in `create!(Post { title: "Copy", ..post.replicate() })`, where the fields
@@ -600,7 +612,7 @@ impl<N: Model> IntoParent<N> for &N {
 }
 
 /// How to fix a write that can't create related models.
-const PASS_PARENTS: &str = "create a parent first and pass it by reference, such as `user: &user`, or pass its \
+pub(super) const PASS_PARENTS: &str = "create a parent first and pass it by reference, such as `user: &user`, or pass its \
                             foreign key, and create children on their own";
 
 /// Several creates of a model `M` in one transaction, which returns the models in order. Inside a
@@ -744,12 +756,13 @@ async fn insert<M: Model>(
     let model = if returns_inserted_rows {
         query.insert_returning::<M>(&values).await?
     } else {
+        let table = query.retyped::<()>();
         let inserted = match values.get(key).cloned() {
             Some(inserted) => {
-                query.insert(values).await?;
+                table.insert(values).await?;
                 inserted
             }
-            None => query.insert_get_id(values, key).await?.into_expr(),
+            None => table.insert_get_id(values, key).await?.into_expr(),
         };
         query
             .use_write_connection()
@@ -836,16 +849,18 @@ fn listed(items: &[String]) -> String {
 }
 
 /// Fail to compile when `listed` leaves out a column of `required`, which pairs each required
-/// column with the names of the fields that set it. `create!` calls it in a constant. `None`
-/// checks nothing.
+/// column with the names of the fields that set it. `create!` and `row!` call it in a constant,
+/// and the error says the model can't be `written` without the columns. `None` checks nothing.
 #[doc(hidden)]
-pub const fn __require_columns(model: &str, required: Option<&[(&str, &[&str])]>, listed: &[&str]) {
+pub const fn __require_columns(written: &str, model: &str, required: Option<&[(&str, &[&str])]>, listed: &[&str]) {
     const CAPACITY: usize = 1024;
     let Some(required) = required else {
         return;
     };
     let mut message = [0; CAPACITY];
-    let mut length = write(&mut message, 0, "can't create a `");
+    let mut length = write(&mut message, 0, "can't ");
+    length = write(&mut message, length, written);
+    length = write(&mut message, length, " a `");
     length = write(&mut message, length, model);
     length = write(&mut message, length, "` without ");
 

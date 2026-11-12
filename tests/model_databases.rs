@@ -3,7 +3,7 @@
 
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Json, col};
-use laravel::model::{BelongsTo, BelongsToMany, HasMany, HasOne, ModelList, Relation, create, model, update};
+use laravel::model::{BelongsTo, BelongsToMany, HasMany, HasOne, ModelList, Relation, create, model, row, update};
 use laravel::numeric::Decimal;
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
@@ -331,16 +331,16 @@ async fn contract(app: Application) -> laravel::Result<()> {
         assert_eq!(found.uuid, red.uuid);
         let green = Team::update_or_create(Team::name.eq("Green"), create!(Team { .. })).await?;
         Label::upsert(
-            [
-                create!(Label {
+            row!([
+                Label {
                     code: "rs",
                     name: "Rustlang"
-                }),
-                create!(Label {
+                },
+                Label {
                     code: "zig",
                     name: "Zig"
-                }),
-            ],
+                }
+            ]),
             [Label::code],
             [Label::name],
         )

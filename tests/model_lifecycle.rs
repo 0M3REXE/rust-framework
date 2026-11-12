@@ -529,9 +529,7 @@ async fn query_writes_dispatch_no_events() -> laravel::Result<()> {
 
     app.scope(async || {
         create_tables().await?;
-        User::query()
-            .insert(db::values! { name: "Taylor", email: "taylor@laravel.com", kind: "member" })
-            .await?;
+        User::insert([new_user("Taylor")]).await?;
         User::upsert([new_user("Abigail"), new_user("Taylor")], [User::email], [User::name]).await?;
         update!(User::query().filter(User::name.eq("Taylor")) { votes += 1 }).await?;
         User::query().filter(User::name.eq("Abigail")).delete().await?;

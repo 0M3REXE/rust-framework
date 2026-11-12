@@ -156,6 +156,11 @@ pub fn create(input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro]
+pub fn row(input: TokenStream) -> TokenStream {
+    expand(input, write::expand_row)
+}
+
+#[proc_macro]
 pub fn update(input: TokenStream) -> TokenStream {
     expand(input, write::expand_update)
 }

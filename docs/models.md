@@ -17,7 +17,7 @@
     - [Creating related models together](#creating-related-models-together)
     - [Building a create in steps](#building-a-create-in-steps)
     - [Finding or creating models](#finding-or-creating-models)
-    - [Upserts](#upserts)
+    - [Inserting many rows](#inserting-many-rows)
     - [Replicating models](#replicating-models)
 - [Updating models](#updating-models)
     - [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends)
@@ -656,27 +656,49 @@ The second argument is a create, as above, or a fill struct. A new row also take
 
 Add a unique index on the condition's columns, such as `email`. Two requests may both look for the row before either inserts it. With the index, the second insert fails, and the second call uses the row the other request inserted. Without the index, you get two rows.
 
-<a name="upserts"></a>
-### Upserts
+<a name="inserting-many-rows"></a>
+### Inserting many rows
 
-When you import a batch of rows, such as users from another system, some of them may already exist. `upsert` inserts many rows in one statement, and updates the rows that already exist. Pass the rows, the columns that identify an existing row, and the columns to update. Pass columns of one type as an array, or columns of several types as a tuple, such as `(User::name, User::email_verified_at)`:
+When you import a batch of rows, such as users from another system, creating them one by one is slow, and you rarely need the models back. `insert` writes many rows in one statement and returns how many it inserted. Write each row with `row!`, which takes the same fields as `create!`, or pass a [fill struct](#fill-structs):
 
 ```rust
-use laravel::model::create;
+use laravel::model::row;
 
 use crate::models::User;
 
-let rows = [
-    create!(User { email: "taylor@laravel.com", name: "Taylor", password: "secret" }),
-    create!(User { email: "abigail@laravel.com", name: "Abigail", password: "secret" }),
-];
+let inserted = User::insert(row!([
+    User { email: "taylor@laravel.com", name: "Taylor", password: "secret" },
+    User { email: "abigail@laravel.com", name: "Abigail", password: "secret" },
+]))
+.await?;
+```
+
+`insert` sets both timestamps and hashes passwords, as `create!` does. `row!` checks the required columns at compile time, and a fill struct's row is checked before the statement runs.
+
+<a name="upserts"></a>
+Some of the rows may already exist. `upsert` inserts the rows in one statement, and updates the rows that already exist instead. Pass the rows, the columns that identify an existing row, and the columns to update. Pass columns of one type as an array, or columns of several types as a tuple, such as `(User::name, User::email_verified_at)`:
+
+```rust
+let rows = row!([
+    User { email: "taylor@laravel.com", name: "Taylor Otwell", password: "secret" },
+    User { email: "jess@laravel.com", name: "Jess", password: "secret" },
+]);
 
 let affected = User::upsert(rows, [User::email], [User::name]).await?;
 ```
 
-`upsert` inserts a user with a new email and sets both timestamps. For a user whose email exists, it updates only `name` and `updated_at` and keeps the rest of the row. The `email` column needs a unique index, as with the [query builder's `upsert`](queries.md#upserts).
+For a user whose email exists, `upsert` updates only `name` and `updated_at` and keeps the rest of the row. The `email` column needs a unique index, as with the [query builder's `upsert`](queries.md#upserts).
 
-`upsert` changes rows without reading them as models, so it runs no [hooks](#hooks) and dispatches no [events](#events). It can't create related models, so pass a parent that exists, such as `user: &user`.
+`insert` and `upsert` write rows without reading them back as models, so they run no [hooks](#hooks), dispatch no [events](#events), and can't create related models. They take `row!` instead of `create!` for that reason, and a related model's struct literal in `row!` doesn't compile. Pass a parent that exists, such as `user: &user`. Here's how the writes that create rows differ:
+
+| Write | Hooks and events | Statements | Returns |
+| --- | --- | --- | --- |
+| `create!(Post { .. })` | `creating` and `Created` | One insert, and the related models' | The `Post` |
+| `create!([..])` and a query's `create_many` | `creating` and `Created` for each row | One per row, in one transaction | A `Vec<Post>` |
+| `Post::insert(rows)` | None | One | How many rows it inserted |
+| `Post::upsert(rows, unique_by, updates)` | None | One | How many rows it inserted or updated. MySQL counts an updated row twice |
+
+All four set the timestamps, and an `upsert` that updates a row sets its `updated_at`.
 
 <a name="replicating-models"></a>
 ### Replicating models
@@ -1117,7 +1139,7 @@ model::without_events(async {
 <a name="which-writes-run-hooks-and-events"></a>
 ### Which writes run hooks and events
 
-Hooks and events run for writes of one model. Query writes and `upsert` change rows without reading them as models, so they run neither:
+Hooks and events run for writes of one model. Query writes, `insert`, and `upsert` change rows without reading them as models, so they run neither:
 
 | Write | Hooks | Event |
 | --- | --- | --- |
@@ -1125,7 +1147,7 @@ Hooks and events run for writes of one model. Query writes and `upsert` change r
 | `first_or_create` and `update_or_create` | `creating` when they insert, `updating` when they update | `Created` when they insert, `Updated` when they change a row |
 | `update!`, `update`, `increment`, and `decrement` | `updating` | `Updated` |
 | `delete` and `destroy` | `deleting` | `Deleted` for each model |
-| `upsert`, and `update!`, `update`, `update_values`, and `delete` on a query, and the query builder's `insert` | None | None |
+| `insert`, `upsert`, and `update!`, `update`, `update_values`, and `delete` on a query | None | None |
 
 <a name="testing"></a>
 ## Testing

@@ -67,7 +67,7 @@ pub use self::column::{__Text, QueryTable};
 pub use self::column::{Column, ComparableTo};
 #[doc(hidden)]
 pub use self::create::{__Related, __create_many, __require_columns, CreateBuilder, Parent};
-pub use self::create::{CreateMany, IntoCreate, IntoParent, Replica};
+pub use self::create::{CreateMany, IntoCreate, IntoParent, IntoRow, Replica};
 pub(crate) use self::factory::Factories;
 #[doc(hidden)]
 pub use self::factory::{__for_morph, Children, MorphShared, ParentQuery, Scope, Shared};
@@ -121,8 +121,8 @@ pub use self::update::{MassUpdateBuilder, UpdateBuilder, Updates};
 pub use self::users::Users;
 #[doc(hidden)]
 pub use self::write::{
-    __delete, __destroy, __first_or_create, __fresh, __refresh, __update_or_create, __upsert, Assignments, Decrement,
-    Increment, Null,
+    __delete, __destroy, __first_or_create, __fresh, __insert, __refresh, __update_or_create, __upsert, Assignments,
+    Decrement, Increment, Null,
 };
 pub use self::write::{Columns, Fill, FillValue, UpdateValue};
 #[doc(hidden)]
@@ -223,6 +223,7 @@ pub use laravel_rust_macros::Fill;
 /// # Ok(()) }
 /// ```
 pub use laravel_rust_macros::create;
+
 /// Make a unit struct the factory of a model: the model's default row, for tests and seeders.
 ///
 /// The struct's `definition` returns the row, usually as a [`create!`] literal, and its other
@@ -538,6 +539,57 @@ pub use laravel_rust_macros::model;
 /// }
 /// ```
 pub use laravel_rust_macros::morph;
+/// Write a row of a model for its `insert` and `upsert`, with the fields of [`create!`]: the
+/// columns, `user: &user` for a `#[belongs_to]` parent that exists, and `..input` to fill from a
+/// [`Fill`] struct. A list, `row!([Post { .. }, ..])`, returns an array of rows.
+///
+/// ```no_run
+/// # use laravel::model::{BelongsTo, model};
+/// # #[model] pub struct User { pub id: i64 }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub slug: String, pub title: String, #[belongs_to] pub user: BelongsTo<User> }
+/// # async fn example(user: User) -> laravel::Result<()> {
+/// use laravel::model::row;
+///
+/// Post::insert(row!([
+///     Post { slug: "hello", title: "Hello", user: &user },
+///     Post { slug: "again", title: "Again", user: &user },
+/// ]))
+/// .await?;
+///
+/// Post::upsert([row!(Post { slug: "hello", title: "Hello, world", user: &user })], [Post::slug], [Post::title]).await?;
+/// # Ok(()) }
+/// ```
+///
+/// `insert` and `upsert` run no hooks and create no related models, so they take no `create!`, and
+/// a related model's struct literal in `row!` is a compile error. Leaving out a required column is
+/// a compile error too, unless the fields end with `..input`. A fill struct's row is checked before
+/// the statement runs.
+///
+/// ```compile_fail
+/// # use laravel::model::{create, model};
+/// # #[model] pub struct Post { pub id: i64, pub title: String }
+/// # async fn example() -> laravel::Result<()> {
+/// Post::insert([create!(Post { title: "Hello" })]).await?;
+/// # Ok(()) }
+/// ```
+///
+/// ```compile_fail,E0080
+/// # use laravel::model::{model, row};
+/// # #[model] pub struct Post { pub id: i64, pub title: String, pub body: Option<String> }
+/// # async fn example() -> laravel::Result<()> {
+/// Post::insert([row!(Post { body: "No title" })]).await?;
+/// # Ok(()) }
+/// ```
+///
+/// ```compile_fail
+/// # use laravel::model::{BelongsTo, model, row};
+/// # #[model] pub struct User { pub id: i64, pub name: String }
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub title: String, #[belongs_to] pub user: BelongsTo<User> }
+/// # async fn example() -> laravel::Result<()> {
+/// Post::insert([row!(Post { title: "Hello", user: User { name: "Taylor" } })]).await?;
+/// # Ok(()) }
+/// ```
+pub use laravel_rust_macros::row;
 /// Update a model, or the rows of a model query, with struct syntax. For a model, it returns the
 /// model's update builder, so `.quietly()` chains, and awaiting it writes the columns that changed.
 ///

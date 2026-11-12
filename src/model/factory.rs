@@ -17,12 +17,16 @@ use super::faker::{Faker, UniqueValues};
 use super::join_row::{JoinItem, JoinRow, JoinValues};
 use super::many_to_many::runs;
 use super::morph::{Morph, MorphField, MorphParent, MorphQuery, Variant};
-use super::query::__query;
+use super::query::table_of;
 use super::relation::{Relation, RelationQuery};
 use super::{__BelongsTo, __Has, __HasMany, ManyToMany, Model};
 use crate::Result;
 use crate::context::Context;
 use crate::db::{Builder, Values};
+
+/// How to fix a factory's `insert` of rows that would create related models.
+const PARENTS_THAT_EXIST: &str =
+    "give the factory parents that exist with `for_` or `recycle`, and create children with `create`";
 use crate::hash::PasswordHash;
 
 /// What factories keep for one application: the values that `unique()` gave out, and the hashes
@@ -298,9 +302,9 @@ impl<M: Model> Many<M> {
     }
 
     /// Insert the rows with as few statements as the driver's limit on parameters allows, without
-    /// reading them back. It sets timestamps and generated keys, and runs no hooks, no events, and
-    /// no [`after_creating`](Self::after_creating) callbacks, like `upsert`. Give it parents that
-    /// exist, with `for_` or `recycle`.
+    /// reading them back, and return how many were inserted. It sets timestamps and generated keys,
+    /// and runs no hooks, no events, and no [`after_creating`](Self::after_creating) callbacks, like
+    /// a model's `insert`. Give it parents that exist, with `for_` or `recycle`.
     ///
     /// # Errors
     /// Fails when a row would create related models, when the factory has `after_creating`
@@ -309,21 +313,22 @@ impl<M: Model> Many<M> {
     /// # Panics
     /// Panics outside the application, which holds the factory's fake data.
     #[track_caller]
-    pub fn insert(self) -> impl Future<Output = Result<()>> + Send + 'static {
+    pub fn insert(self) -> impl Future<Output = Result<u64>> + Send + 'static {
         let location = Location::caller();
         let creates = self.builds();
         async move {
             let mut rows = Vec::with_capacity(creates.len());
             for create in creates {
-                rows.push(create.into_row().await?);
+                rows.push(create.into_row("insert", PARENTS_THAT_EXIST).await?);
             }
+            let mut inserted = 0;
             for run in runs(rows) {
                 let per_insert = (PARAMETERS / run[0].len().max(1)).max(1);
                 for rows in run.chunks(per_insert) {
-                    __query::<M>().called_at(location).insert(rows.to_vec()).await?;
+                    inserted += table_of::<M>().called_at(location).insert(rows.to_vec()).await?;
                 }
             }
-            Ok(())
+            Ok(inserted)
         }
     }
 
