@@ -352,18 +352,17 @@ impl<P: Model, N: Model, J: JoinItem<N>> RelationQuery for ManyToMany<P, N, J> {
 #[must_use = "an eager load does nothing until a query takes it"]
 pub struct Eager<M: Model, N: Model> {
     relation: &'static dyn AnyRelation<M, N>,
-    query: Builder<N>,
-    /// Whether `query` has clauses from [`Self::query`], which a later load of the relation keeps
-    /// unless it has clauses too.
-    has_clauses: bool,
+    related: RelatedQuery<N>,
 }
 
 impl<M: Model, N: Model> Eager<M, N> {
     const fn new(relation: &'static dyn AnyRelation<M, N>, query: Builder<N>) -> Self {
         Self {
             relation,
-            query,
-            has_clauses: false,
+            related: RelatedQuery {
+                query,
+                has_clauses: false,
+            },
         }
     }
 
@@ -373,15 +372,44 @@ impl<M: Model, N: Model> Eager<M, N> {
     /// Panics when one of `relations` isn't a relation method that `#[model]` generated.
     #[track_caller]
     pub fn with(mut self, relations: impl IntoEager<N>) -> Self {
-        self.query = self.query.with(relations);
+        self.related.query = self.related.query.with(relations);
         self
     }
 
     /// Add clauses to the related query, as [`Relation::query`] does.
     pub fn query(mut self, clauses: impl FnOnce(Builder<N>) -> Builder<N>) -> Self {
-        self.query = clauses(self.query);
-        self.has_clauses = true;
+        self.related.query = clauses(self.related.query);
+        self.related.has_clauses = true;
         self
+    }
+}
+
+/// The query that loads a relation's rows, with whether it has clauses from
+/// [`Relation::query`], which a later load of the relation keeps unless it has clauses too.
+pub(super) struct RelatedQuery<N> {
+    pub(super) query: Builder<N>,
+    pub(super) has_clauses: bool,
+}
+
+impl<N> RelatedQuery<N> {
+    /// One query that loads what this query and `later` load: the nested relations of both, with
+    /// the later clauses when both have clauses.
+    pub(super) fn merge(&self, later: &Self) -> Self {
+        let clauses = if later.has_clauses || !self.has_clauses {
+            later
+        } else {
+            self
+        };
+        let mut query = clauses.query.clone();
+        query.eager.clone_from(&self.query.eager);
+        for nested in &later.query.eager {
+            add(&mut query.eager, Arc::clone(nested));
+        }
+
+        Self {
+            query,
+            has_clauses: self.has_clauses || later.has_clauses,
+        }
     }
 }
 
@@ -538,7 +566,7 @@ pub(super) fn add<M>(loaders: &mut Vec<Arc<dyn Loader<M>>>, loader: Arc<dyn Load
 
 impl<M: Model, N: Model> Loader<M> for Eager<M, N> {
     fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
-        self.relation.load(models, self.query.clone(), location)
+        self.relation.load(models, self.related.query.clone(), location)
     }
 
     fn load_missing<'a>(
@@ -546,32 +574,19 @@ impl<M: Model, N: Model> Loader<M> for Eager<M, N> {
         models: &'a mut [&mut M],
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>> {
-        self.relation.load_missing(models, self.query.clone(), location)
+        self.relation.load_missing(models, self.related.query.clone(), location)
     }
 
-    /// The relation loaded once, with the nested loads of both, and the later clauses when both
-    /// have clauses.
+    /// The relation loaded once, as [`RelatedQuery::merge`] loads it.
     fn merge(&self, later: &dyn Loader<M>) -> Option<Arc<dyn Loader<M>>> {
         let later = later.as_any().downcast_ref::<Self>()?;
         if later.relation.name() != self.relation.name() {
             return None;
         }
 
-        let clauses = if later.has_clauses || !self.has_clauses {
-            later
-        } else {
-            self
-        };
-        let mut query = clauses.query.clone();
-        query.eager.clone_from(&self.query.eager);
-        for nested in &later.query.eager {
-            add(&mut query.eager, Arc::clone(nested));
-        }
-
         Some(Arc::new(Self {
             relation: self.relation,
-            query,
-            has_clauses: self.has_clauses || later.has_clauses,
+            related: self.related.merge(&later.related),
         }))
     }
 
@@ -590,7 +605,7 @@ impl<M: Model, N: Model> Loader<M> for Aggregated<M, N> {
     fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let mut models: Vec<&mut M> = models.iter_mut().collect();
-            let query = self.eager.query.clone();
+            let query = self.eager.related.query.clone();
             self.eager
                 .relation
                 .aggregate(&mut models, query, &self.aggregate, false, location)
@@ -603,7 +618,7 @@ impl<M: Model, N: Model> Loader<M> for Aggregated<M, N> {
         models: &'a mut [&mut M],
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>> {
-        let query = self.eager.query.clone();
+        let query = self.eager.related.query.clone();
         self.eager
             .relation
             .aggregate(models, query, &self.aggregate, true, location)
@@ -1397,7 +1412,7 @@ impl<M: Model, N: Model> fmt::Debug for Eager<M, N> {
         formatter
             .debug_struct("Eager")
             .field("relation", &self.relation.name())
-            .field("query", &self.query)
+            .field("query", &self.related.query)
             .finish()
     }
 }

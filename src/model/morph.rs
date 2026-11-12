@@ -17,7 +17,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::join_row::{JoinColumn, JoinRow};
 use super::loaded::{Aggregates, RelationKeys, deserialize_entries, not_loaded, serialize_entries};
 use super::query::__query;
-use super::relation::{__RelationMethod, CHUNK, IntoEager, IntoHas, Loader, add, correlated, load_all};
+use super::relation::{__RelationMethod, CHUNK, IntoEager, IntoHas, Loader, RelatedQuery, add, correlated, load_all};
 use super::{Column, ForeignKey, Model, ModelKey};
 use crate::Result;
 use crate::db::{AnyRow, Builder, Condition, Decode, IntoCondition, IntoExpr, Nullable, Value};
@@ -257,7 +257,7 @@ pub trait __MorphVariant<E: Morph>: Send + Sync {
     /// The model's type.
     fn model(&self) -> TypeId;
 
-    /// The models whose keys are `keys`, through `query`, a `VariantQuery` of the model, as
+    /// The models whose keys are `keys`, through `query`, a `RelatedQuery` of the model, as
     /// variants of `E`.
     fn load<'a>(
         &'a self,
@@ -275,7 +275,7 @@ pub trait __MorphVariant<E: Morph>: Send + Sync {
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>>;
 
-    /// One query that loads what `earlier` and `later` load, both `VariantQuery`s of the model.
+    /// One query that loads what `earlier` and `later` load, both `RelatedQuery`s of the model.
     fn merge(&self, earlier: &(dyn Any + Send + Sync), later: &(dyn Any + Send + Sync)) -> Arc<dyn Any + Send + Sync>;
 
     /// Whether a row of `parent_table` refers to a row of this model, through `id_column`.
@@ -295,13 +295,6 @@ impl<E, N> __Variant<E, N> {
     }
 }
 
-/// The query that loads one variant's models, with whether it has clauses, which a later load of
-/// the relation keeps unless it has clauses too.
-struct VariantQuery<N: Model> {
-    query: Builder<N>,
-    has_clauses: bool,
-}
-
 impl<E: Morph, N: Model<Key = E::Key>> __MorphVariant<E> for __Variant<E, N> {
     fn morph_name(&self) -> &'static str {
         N::META.morph
@@ -319,7 +312,7 @@ impl<E: Morph, N: Model<Key = E::Key>> __MorphVariant<E> for __Variant<E, N> {
     ) -> BoxFuture<'a, Result<Vec<E>>> {
         Box::pin(async move {
             let query = query
-                .and_then(|query| query.downcast_ref::<VariantQuery<N>>())
+                .and_then(|query| query.downcast_ref::<RelatedQuery<N>>())
                 .map_or_else(__query::<N>, |query| query.query.clone());
             let loaders = query.eager.clone();
             let rows = query.model_rows().called_at(location);
@@ -340,7 +333,7 @@ impl<E: Morph, N: Model<Key = E::Key>> __MorphVariant<E> for __Variant<E, N> {
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let Some(query) = query.downcast_ref::<VariantQuery<N>>() else {
+            let Some(query) = query.downcast_ref::<RelatedQuery<N>>() else {
                 return Ok(());
             };
             let mut models: Vec<&mut N> = related.into_iter().filter_map(self.unwrap).collect();
@@ -353,25 +346,12 @@ impl<E: Morph, N: Model<Key = E::Key>> __MorphVariant<E> for __Variant<E, N> {
 
     fn merge(&self, earlier: &(dyn Any + Send + Sync), later: &(dyn Any + Send + Sync)) -> Arc<dyn Any + Send + Sync> {
         let (Some(earlier), Some(later)) = (
-            earlier.downcast_ref::<VariantQuery<N>>(),
-            later.downcast_ref::<VariantQuery<N>>(),
+            earlier.downcast_ref::<RelatedQuery<N>>(),
+            later.downcast_ref::<RelatedQuery<N>>(),
         ) else {
             unreachable!("a variant's queries are queries of its model");
         };
-        let clauses = if later.has_clauses || !earlier.has_clauses {
-            later
-        } else {
-            earlier
-        };
-        let mut query = clauses.query.clone();
-        query.eager.clone_from(&earlier.query.eager);
-        for nested in &later.query.eager {
-            add(&mut query.eager, Arc::clone(nested));
-        }
-        Arc::new(VariantQuery {
-            query,
-            has_clauses: earlier.has_clauses || later.has_clauses,
-        })
+        Arc::new(earlier.merge(later))
     }
 
     fn exists(&self, parent_table: &'static str, id_column: crate::db::Expr) -> Condition {
@@ -779,7 +759,7 @@ impl<K: MorphField> __RelationMethod<K::Parent> for MorphQuery<K> {
 /// Build one with [`MorphRelation::morph_with`] or [`MorphRelation::query`].
 #[must_use = "an eager load does nothing until a query takes it"]
 pub struct MorphEager<K: MorphField> {
-    /// Each variant's `VariantQuery`, by the variant's model.
+    /// Each variant's `RelatedQuery`, by the variant's model.
     variants: Vec<(TypeId, Arc<dyn Any + Send + Sync>)>,
     field: PhantomData<fn() -> K>,
 }
@@ -800,7 +780,7 @@ impl<K: MorphField> MorphEager<K> {
         R: IntoEager<N>,
         K::Enum: Variant<N>,
     {
-        self.variant(VariantQuery {
+        self.variant(RelatedQuery {
             query: __query::<N>().with(relations),
             has_clauses: false,
         })
@@ -812,18 +792,18 @@ impl<K: MorphField> MorphEager<K> {
         N: Model,
         K::Enum: Variant<N>,
     {
-        self.variant(VariantQuery {
+        self.variant(RelatedQuery {
             query: clauses(__query::<N>()),
             has_clauses: true,
         })
     }
 
-    fn variant<N: Model>(mut self, query: VariantQuery<N>) -> Self {
+    fn variant<N: Model>(mut self, query: RelatedQuery<N>) -> Self {
         self.add(TypeId::of::<N>(), Arc::new(query));
         self
     }
 
-    /// Add `query`, the `VariantQuery` of `model`, merged into an earlier query of the model.
+    /// Add `query`, the `RelatedQuery` of `model`, merged into an earlier query of the model.
     fn add(&mut self, model: TypeId, query: Arc<dyn Any + Send + Sync>) {
         match self.variants.iter_mut().find(|(id, _)| *id == model) {
             Some((_, earlier)) => *earlier = Self::variant_of(model).merge(&**earlier, &*query),
