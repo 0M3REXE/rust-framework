@@ -263,14 +263,17 @@ impl Relation {
                         ),
                     ));
                 }
-                let mut hop = second.clone();
-                if let Some(last) = hop.segments.last_mut() {
-                    last.ident = format_ident!("__laravel_hop_{}", last.ident.unraw(), span = last.ident.span());
-                }
+                // The intermediate model's hidden `__laravel_hop_<field>` function, at the path of
+                // the relation it describes.
+                let leading = &second.leading_colon;
+                let init = second.segments.iter().take(second.segments.len().saturating_sub(1));
+                let last = second.segments.last().map(|last| {
+                    format_ident!("__laravel_hop_{}", last.ident.unraw(), span = last.ident.span())
+                });
                 let through = Through {
                     first: first.segments[1].ident.clone(),
                     second: second.to_token_stream(),
-                    hop: hop.to_token_stream(),
+                    hop: quote!(#leading #(#init ::)* #last),
                 };
                 (None, Some(through))
             }
