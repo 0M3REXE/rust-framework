@@ -130,6 +130,33 @@ async fn retry_after_longer_than_the_timeout_returns_the_response() {
 }
 
 #[tokio::test]
+async fn retry_after_without_a_timeout_returns_the_response_instead_of_waiting() {
+    let app = application();
+    app.scope(async || {
+        let http = client::fake().with(
+            "example.com/*",
+            client::sequence()
+                .push(client::response().status(429).header("retry-after", "259200"))
+                .push("done"),
+        );
+        let request = client::get("https://example.com/rates")
+            .retry(3, 100.milliseconds())
+            .timeout(0.seconds());
+
+        let error = tokio::time::timeout(Duration::from_secs(5), request)
+            .await
+            .expect("a 72 hour Retry-After without a timeout returns at once")
+            .unwrap_err();
+        assert_eq!(
+            error.response().map(|response| response.status()),
+            Some(StatusCode::TOO_MANY_REQUESTS)
+        );
+        http.assert_sent_count(1);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_total_timeout_cuts_an_attempt_short() {
     let (url, _) = server().await;
     let app = application();

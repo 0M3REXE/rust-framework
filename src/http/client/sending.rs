@@ -87,8 +87,9 @@ impl Prepared {
         let wait = asked.map_or(backoff, |asked| asked.max(backoff));
         let fits = match deadline {
             Some(deadline) => Instant::now().checked_add(wait).is_some_and(|resume| resume < deadline),
-            // A server asking for longer than a response may take mustn't hold the request that long...
-            None => asked.is_none_or(|asked| self.timeout.is_zero() || asked <= self.timeout),
+            // A server mustn't hold the request longer than a response may take, or, without a
+            // timeout, longer than the backoff would...
+            None => asked.is_none_or(|asked| asked <= backoff || (!self.timeout.is_zero() && asked <= self.timeout)),
         };
 
         fits.then_some(wait)
