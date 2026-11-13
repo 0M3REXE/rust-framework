@@ -988,6 +988,15 @@ async fn a_morph_to_takes_a_factory_or_a_create_which_is_created_first(app: Appl
         assert_eq!((on_post.commentable_type.name(), on_post.commentable_id), ("post", 1));
         assert_eq!(Video::query().count().await?, videos + 1);
 
+        let video = Video::find_or_fail(1).await?;
+        let recycled = create!(Comment::factory() { body: "late" }).recycle(&video).await?;
+        assert_eq!(recycled.commentable_id, video.id);
+        assert_eq!(
+            Video::query().count().await?,
+            videos + 1,
+            "the morph parent is recycled after the overrides"
+        );
+
         let on_new = create!(Comment {
             body: "first!",
             commentable: create!(Video { name: "Premiere" })

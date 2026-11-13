@@ -162,11 +162,17 @@ impl<M: Model> Factory<M> {
     #[doc(hidden)]
     pub fn __parent(self) -> Parent<M> {
         let scope = Scope::current();
-        match scope.recycled.pick::<M>() {
+        match scope.pick::<M>() {
             Some(model) => Parent::Model(model),
             // The factory builds its create once the row needs the parent, so a later value for
-            // the column leaves it unbuilt...
-            None => Parent::Later(Box::pin(async move { self.build(&scope, 0).run().await })),
+            // the column leaves it unbuilt, and a model that the create recycles after its
+            // overrides replaces it...
+            None => Parent::Later(Box::pin(async move {
+                match scope.pick::<M>() {
+                    Some(model) => Ok(model),
+                    None => self.build(&scope, 0).run().await,
+                }
+            })),
         }
     }
 
@@ -192,6 +198,7 @@ impl<M: Model> Factory<M> {
             let callback = Arc::clone(callback);
             create = create.created(move |model| callback(model.clone()));
         }
+        create.scope = Some(scope);
         create
     }
 }
@@ -379,6 +386,9 @@ impl<M: Model> fmt::Debug for Many<M> {
 #[doc(hidden)]
 pub struct Scope {
     recycled: Recycled,
+    /// The models that the create's `recycle` added after its factory built it, which every
+    /// factory of the create shares.
+    late: Arc<Mutex<Recycled>>,
     shared: Arc<Mutex<HashMap<u64, Box<dyn Any + Send>>>>,
 }
 
@@ -397,8 +407,21 @@ impl Scope {
     fn recycling(&self, recycled: &Recycled) -> Self {
         Self {
             recycled: self.recycled.merge(recycled),
+            late: Arc::clone(&self.late),
             shared: Arc::clone(&self.shared),
         }
+    }
+
+    /// One of the models of type `N` that the create recycles, at random.
+    fn pick<N: Model>(&self) -> Option<N> {
+        let late = self.late.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        self.recycled.merge(&late).pick()
+    }
+
+    /// Recycle `models` in every factory of the create, including the parents it already built.
+    pub(super) fn recycle<N: Model>(&self, models: Vec<N>) {
+        let mut late = self.late.lock().unwrap_or_else(PoisonError::into_inner);
+        *late = late.with(models);
     }
 
     /// The cell that holds the parent of the `for_` call `id`, for the rows of this create. It
@@ -407,7 +430,7 @@ impl Scope {
         let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
         let cell = shared
             .entry(id)
-            .or_insert_with(|| Box::new(Arc::new(OnceCell::new_with(self.recycled.pick::<N>()))));
+            .or_insert_with(|| Box::new(Arc::new(OnceCell::new_with(self.pick::<N>()))));
         Arc::clone(
             cell.downcast_ref::<Arc<OnceCell<N>>>()
                 .expect("each `for_` call holds one model type"),
@@ -447,9 +470,13 @@ impl<N: Model> Shared<N> {
                 }
                 let make = Arc::clone(make);
                 let scope = scope.clone();
-                Parent::Later(Box::pin(
-                    async move { cell.get_or_try_init(|| make(&scope)).await.cloned() },
-                ))
+                Parent::Later(Box::pin(async move {
+                    let make = async || match scope.pick::<N>() {
+                        Some(model) => Ok(model),
+                        None => make(&scope).await,
+                    };
+                    cell.get_or_try_init(make).await.cloned()
+                }))
             }
         }
     }
@@ -996,6 +1023,24 @@ impl<M: Model> CreateBuilder<M> {
         C: IntoChildren<M, Q>,
     {
         let children = children_of(relation, children);
-        Q::__create(self, relation, &children, &Scope::current())
+        let scope = self.scope.clone().unwrap_or_else(Scope::current);
+        Q::__create(self, relation, &children, &scope)
+    }
+
+    /// Use `models` for each parent of their type that the factories of the create would create,
+    /// as [`Factory::recycle`] does, such as after `create!(Comment::factory() { body: "Hi" })`.
+    ///
+    /// # Panics
+    /// Panics when the create doesn't come from a factory, which is what recycles models.
+    #[track_caller]
+    pub fn recycle<N: Model>(self, models: impl IntoModels<N>) -> Self {
+        let Some(scope) = &self.scope else {
+            panic!(
+                "`recycle` replaces the parents that a factory would create, so start the create from `{}::factory()`",
+                M::META.name
+            );
+        };
+        scope.recycle(models.__models());
+        self
     }
 }

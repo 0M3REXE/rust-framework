@@ -402,6 +402,67 @@ async fn recycle_gives_every_factory_the_same_parent() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn recycle_works_before_or_after_a_creates_overrides() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            migrate().await?;
+            let taylor = User::factory().create().await?;
+
+            let before = create!(Comment::factory().recycle(&taylor) { body: "Before" }).await?;
+            let after = create!(Comment::factory() { body: "After" }).recycle(&taylor).await?;
+            assert_eq!(
+                [
+                    (before.user_id, before.post.user_id),
+                    (after.user_id, after.post.user_id)
+                ],
+                [(taylor.id, taylor.id), (taylor.id, taylor.id)],
+                "the comment's user and its post's user are recycled in either order"
+            );
+
+            let post = Post::factory().create().await?;
+            let shared = create!(Comment::factory().for_(Comment::post, Post::factory()) { body: "Shared" })
+                .recycle(&post)
+                .recycle(&taylor)
+                .await?;
+            assert_eq!(
+                (shared.post_id, shared.user_id),
+                (post.id, taylor.id),
+                "a recycled model replaces the parent of `for_`"
+            );
+
+            let children = create!(User::factory() { name: "Jess" })
+                .has(User::posts, Post::factory().count(2))
+                .recycle(&taylor)
+                .await?;
+            assert_eq!(children.posts.len(), 2);
+            assert_eq!(count("users").await?, 3, "Taylor, the first post's user, and Jess");
+            assert_eq!(count("posts").await?, 5);
+
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+#[should_panic(expected = "start the create from `Comment::factory()`")]
+async fn recycle_on_a_create_without_a_factory_names_the_fix() {
+    app()
+        .scope(async || {
+            migrate().await?;
+            let taylor = User::factory().create().await?;
+            let _ = create!(Comment {
+                body: "Hi",
+                post_id: 1,
+                user_id: 1
+            })
+            .recycle(&taylor);
+            Ok::<_, laravel::Error>(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn recycle_replaces_the_parent_that_a_factory_given_to_for_would_create() -> laravel::Result<()> {
     app()
         .scope(async || {

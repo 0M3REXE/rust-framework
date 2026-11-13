@@ -336,6 +336,12 @@ let comments = Comment::factory().count(3).recycle(&user).create().await?;
 
 Every comment and every post belong to `user`. `recycle` also reaches the factory that you pass to `for_`, so `Comment::factory().for_(Comment::post, Post::factory()).recycle(&user)` creates one post for `user`. It also takes a list, such as `&users`, and picks one of its models at random for each parent.
 
+`recycle` works on a create with overrides too, before or after the braces:
+
+```rust
+let comment = create!(Comment::factory() { body: "Thanks!" }).recycle(&user).await?;
+```
+
 <a name="after-creating-callbacks"></a>
 ## After creating callbacks
 

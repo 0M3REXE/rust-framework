@@ -966,6 +966,16 @@ fn builders(
             {
                 Self(self.0.has(relation, children))
             }
+
+            /// Use `models` for each parent of their type that the create's factories would
+            /// create, as a factory's `recycle` does.
+            ///
+            /// # Panics
+            /// Panics when the create doesn't come from a factory.
+            #[track_caller]
+            #vis fn recycle<__N: #model::Model>(self, models: impl #model::IntoModels<__N>) -> Self {
+                Self(self.0.recycle(models))
+            }
         }
 
         impl ::core::convert::From<#model::CreateBuilder<#name>> for #create {

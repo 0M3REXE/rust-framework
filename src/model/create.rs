@@ -4,6 +4,7 @@ use std::any::{Any, TypeId};
 use std::panic::Location;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use super::factory::Scope;
 use super::lifecycle::{Created, Creates, Draft, Entries, fire};
 use super::loaded::Slot;
 use super::morph::{IntoMorphParent, Morph, MorphField, MorphParent, MorphSlot};
@@ -40,6 +41,8 @@ pub struct CreateBuilder<M: Model> {
     /// The connection to insert on: the model's, or that of the query the create goes through.
     on: On,
     quietly: bool,
+    /// The scope of the factory that built the create, which `recycle` adds models to.
+    pub(super) scope: Option<Scope>,
     location: &'static Location<'static>,
 }
 
@@ -87,6 +90,7 @@ impl<M: Model> CreateBuilder<M> {
             created: Vec::new(),
             on: on::<M>(),
             quietly: false,
+            scope: None,
             location,
         }
     }
@@ -387,6 +391,7 @@ impl<M: Model> CreateBuilder<M> {
             created: callbacks,
             on,
             quietly,
+            scope: _,
             location,
         } = self;
         let created = async move {
