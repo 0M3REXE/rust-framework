@@ -467,7 +467,9 @@ async fn only_failures_get_the_debug_page() {
     app.get("/disk")
         .await
         .assert_server_error()
-        .assert_see(type_name::<std::io::Error>());
+        .assert_see(type_name::<std::io::Error>())
+        .assert_see("Server Error")
+        .assert_dont_see("Internal Server Error");
     app.post("/users")
         .form([("name", "Taylor")])
         .await

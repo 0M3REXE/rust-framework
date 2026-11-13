@@ -32,7 +32,7 @@ pub(super) fn debug(error: &Error, status: StatusCode, request: &Request) -> Str
         upstream_style = include_str!("renderer/dist/styles.css"),
         style = STYLE,
         script = include_str!("renderer/dist/scripts.js"),
-        status_title = status.canonical_reason().unwrap_or("Error"),
+        status_title = crate::error::reason(status),
         error_type = escape(error.type_name()),
         location = escape(&location),
         message = message,

@@ -218,7 +218,7 @@ impl<T: ?Sized + Send + Sync + 'static> __Injectable for Inject<T> {
         async move {
             inject(&context)
                 .await
-                .map_err(|error| error.for_boot(format!("injecting `{owner}` failed")))
+                .map_err(|error| error.context(format!("injecting `{owner}` failed")))
         }
     }
 
