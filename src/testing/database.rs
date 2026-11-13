@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use crate::Application;
 use crate::db::identifier::{is_identifier_path, quote};
 use crate::db::sqlx::AssertSqlSafe;
-use crate::db::{AnyConnection, DatabaseManager, Driver};
+use crate::db::{AnyConnection, DatabaseManager, Driver, On};
 use crate::model::Model;
 use crate::numeric::Decimal;
 
@@ -216,7 +216,7 @@ impl DatabaseAssertion {
         let key = serde_json::to_value(M::META.key.get(model)).expect("a model's key serializes");
         let columns = Map::from_iter([(M::META.key.name().to_owned(), key)]);
         let assertion = Self::new(application, M::META.table, expectation(columns));
-        match M::META.connection {
+        match connection_of(model) {
             Some(connection) => assertion.connection(connection),
             None => assertion,
         }
@@ -365,6 +365,16 @@ fn column_values(columns: impl Serialize) -> Map<String, Value> {
     }
 
     columns
+}
+
+/// The connection `model` was read from, or else the one its `#[model]` names, as the model's
+/// own writes use.
+fn connection_of<M: Model>(model: &M) -> Option<String> {
+    // The model module keeps the remembered name private, and `relate` moves a default query onto it...
+    match model.__connection().relate(crate::db::table(M::META.table)).on {
+        On::Named(name) => Some(name),
+        On::Default | On::Connection(_) => M::META.connection.map(str::to_owned),
+    }
 }
 
 fn matching(row: &[Option<String>], columns: &Map<String, Value>) -> usize {
