@@ -38,7 +38,6 @@ impl Application {
     /// the process exits. `run` cuts the work off at that deadline, or on Ctrl+C
     /// or `SIGTERM`. The command's exit code is kept either way. The process
     /// exits without waiting for blocking work still running a second after that.
-    #[must_use]
     pub fn run(self) -> ExitCode {
         let mut arguments = std::env::args_os();
         let program = arguments.next().unwrap_or_else(|| OsString::from("app"));
