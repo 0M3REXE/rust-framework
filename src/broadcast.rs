@@ -35,7 +35,9 @@
 //! queue already accepted. The dispatcher evaluates the event's condition, channels, name, and
 //! payload once, and stores them in the delivery job, so every attempt publishes the same values.
 //! Credentials come from the worker's configuration. Delivery jobs allow three attempts, with
-//! one-second and five-second backoffs, and store the payload in queue storage. The `sync` queue
+//! one-second and five-second backoffs, and store the payload in queue storage. When Reverb
+//! refuses a broadcast with a `4xx` status other than `408`, `409`, or `429`, such as a `401` for
+//! a wrong secret, the job fails without another attempt. The `sync` queue
 //! connection publishes in the dispatching process. The `log` and `discard` connections follow
 //! the same queue and transaction rules, and issue no subscription grants.
 //!
@@ -510,14 +512,14 @@ impl Job for Delivery {
             .backoff([Duration::from_secs(1), Duration::from_secs(5)])
     }
 
-    async fn handle(self, _: &Attempt) -> Result<()> {
+    async fn handle(self, attempt: &Attempt) -> Result<()> {
         let config = crate::config();
         let connection = config
             .broadcasting
             .connection(&self.connection)
             .map_err(|error| crate::abort_with(500, error))?;
 
-        publish(connection, &self.message).await
+        delivery::settle(attempt, publish(connection, &self.message).await)
     }
 }
 
