@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use futures_util::future::{BoxFuture, join_all};
 use sqlx::pool::{PoolConnection, PoolOptions};
-use sqlx::{Pool, SqlStr};
+use sqlx::{Connection as _, Pool, SqlStr};
 use sqlx_core::transaction::TransactionManager;
 use tokio::sync::OnceCell;
 
@@ -347,6 +347,17 @@ fn lazy_pools<DB: Backend>(entry: &Entry, endpoint: Option<&Endpoint>, mode: &Mo
                     .acquire_timeout(*config.acquire_timeout)
                     .idle_timeout(config.idle_timeout.map(Duration::from))
                     .max_lifetime(config.max_lifetime.map(Duration::from))
+                    // SQLx pings every connection it hands out by default, a round trip per query.
+                    // Ping only a connection that sat idle long enough for the server or a proxy to drop it.
+                    .test_before_acquire(false)
+                    .before_acquire(|connection, metadata| {
+                        Box::pin(async move {
+                            if metadata.idle_for > PING_IDLE_AFTER {
+                                connection.ping().await?;
+                            }
+                            Ok(true)
+                        })
+                    })
                     .after_connect(move |connection, _| {
                         let statements = Arc::clone(&statements);
                         Box::pin(async move { DB::initialize(connection, &statements).await })
@@ -357,6 +368,9 @@ fn lazy_pools<DB: Backend>(entry: &Entry, endpoint: Option<&Endpoint>, mode: &Mo
         })
         .collect()
 }
+
+/// How long a pooled connection may sit idle before it's pinged on checkout.
+const PING_IDLE_AFTER: Duration = Duration::from_mins(1);
 
 /// How long a test waits for its one connection, which only an unfinished transaction or query
 /// can hold.
