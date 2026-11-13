@@ -1521,22 +1521,23 @@ fn search_mode_error(mode: &str, driver: &str) -> crate::Error {
 /// Updates and deletes change one table's filtered rows, so they reject every clause that would
 /// choose other rows.
 fn single_table(statement: &str, query: &Select) -> Result<()> {
-    if query.joins.is_empty()
-        && query.having.is_empty()
-        && query.unions.is_empty()
-        && query.order_by.is_empty()
-        && query.limit.is_none()
-        && query.offset.is_none()
-    {
-        return Ok(());
+    let clause = [
+        (!query.joins.is_empty(), "a join"),
+        (!query.having.is_empty(), "`having`"),
+        (!query.unions.is_empty(), "`union`"),
+        (!query.order_by.is_empty(), "`order_by`"),
+        (query.limit.is_some(), "`limit`"),
+        (query.offset.is_some(), "`offset`"),
+    ]
+    .into_iter()
+    .find_map(|(used, clause)| used.then_some(clause));
+    match clause {
+        None => Ok(()),
+        Some(clause) => Err(crate::abort_with(
+            500,
+            format!("`{statement}` can't use {clause}; filter with a subquery instead"),
+        )),
     }
-
-    Err(crate::abort_with(
-        500,
-        format!(
-            "`{statement}` can't use joins, `having`, `union`, `order_by`, `limit`, or `offset`; filter with a subquery instead"
-        ),
-    ))
 }
 
 fn different_columns(index: usize) -> crate::Error {
