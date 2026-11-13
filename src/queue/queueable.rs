@@ -530,7 +530,7 @@ pub(crate) fn store<Q: Queueable>(kind: &str, name: &str, value: &Q, rows: &mut 
         .__store(rows)
         .map_err(|error| match error.downcast_ref::<Undecodable>() {
             Some(Undecodable(message)) => {
-                crate::abort_with(500, format!("the {kind} `{name}` couldn't be encoded: {message}"))
+                crate::error::fail(format!("the {kind} `{name}` couldn't be encoded: {message}"))
             }
             None => error,
         })

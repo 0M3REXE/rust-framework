@@ -865,10 +865,14 @@ async fn same_origin_writes_are_allowed() {
 
 #[tokio::test]
 async fn cross_site_writes_without_the_csrf_token_are_rejected() {
-    cross_site(&app(Driver::Memory))
+    let app = app(Driver::Memory);
+
+    cross_site(&app).await.assert_status(419).assert_see("Page Expired");
+    cross_site(&app)
+        .header("accept", "application/json")
         .await
         .assert_status(419)
-        .assert_see("CSRF token mismatch.");
+        .assert_json(serde_json::json!({ "message": "CSRF token mismatch." }));
 }
 
 #[tokio::test]

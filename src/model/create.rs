@@ -359,7 +359,7 @@ impl<M: Model> CreateBuilder<M> {
             "`{writer}` can't create the related models of a `{}`; {fix}",
             M::META.name
         );
-        Err(crate::abort_with(500, message).at(self.location))
+        Err(crate::error::fail(message).at(self.location))
     }
 
     /// The values to insert as a row with the timestamps and a generated key, without the hooks,
@@ -371,7 +371,7 @@ impl<M: Model> CreateBuilder<M> {
                 "`{writer}` can't run the `after_creating` callbacks of a `{}`; create the rows with `create`",
                 M::META.name
             );
-            return Err(crate::abort_with(500, message).at(self.location));
+            return Err(crate::error::fail(message).at(self.location));
         }
         self.reject_related(writer, fix)?;
         let left_out = self.values.left_out.clone();
@@ -776,7 +776,7 @@ async fn insert<M: Model>(
             .await?
             .ok_or_else(|| {
                 let message = format!("can't read the new `{}` back by its key", M::META.name);
-                crate::abort_with(500, message).at(location)
+                crate::error::fail(message).at(location)
             })?
     };
     fire(Created { model: model.clone() }).await?;
@@ -791,7 +791,7 @@ fn row<M: Model>(draft: &Draft<M>, left_out: &[&'static str], location: &'static
     let key = M::META.key.name();
     let missing = missing_columns::<M>(&values);
     if !missing.is_empty() {
-        return Err(crate::abort_with(500, missing_message(&missing, left_out)).at(location));
+        return Err(crate::error::fail(missing_message(&missing, left_out)).at(location));
     }
     if values.get(key).is_none()
         && let KeySource::Generated(generated) = M::Key::source()

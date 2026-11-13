@@ -212,7 +212,7 @@ impl<P: Model, N: Model, J: JoinItem<N>> ManyToMany<P, N, J> {
             N::META.name.snake(),
             values.join(", "),
         );
-        Some(crate::abort_with(500, message).at(location))
+        Some(crate::error::fail(message).at(location))
     }
 
     /// The join row's timestamp columns, which inserts and updates set when the values don't.

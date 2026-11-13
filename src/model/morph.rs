@@ -527,13 +527,10 @@ pub trait MorphSlot<E>: Send + Sync + 'static {
 impl<E: Morph> MorphSlot<E> for MorphTo<E> {
     fn fill(&mut self, value: Option<E>, relation: &'static str) -> Result<()> {
         let Some(value) = value else {
-            return Err(crate::abort_with(
-                500,
-                format!(
-                    "{relation} found no row; declare the field `MorphTo<Option<{}>>` if it can be empty",
-                    short_name::<E>(),
-                ),
-            ));
+            return Err(crate::error::fail(format!(
+                "{relation} found no row; declare the field `MorphTo<Option<{}>>` if it can be empty",
+                short_name::<E>(),
+            )));
         };
         self.value = Some(Box::new(value));
         Ok(())
@@ -897,13 +894,10 @@ impl<K: MorphField> IntoEager<K::Parent> for MorphEager<K> {
 impl<K: MorphField> Loader<K::Parent> for MorphEager<K> {
     fn load<'a>(
         &'a self,
-        models: &'a mut [K::Parent],
+        models: &'a mut [&mut K::Parent],
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let mut parents: Vec<&mut K::Parent> = models.iter_mut().collect();
-            self.load_into(&mut parents, location).await
-        })
+        Box::pin(self.load_into(models, location))
     }
 
     fn load_missing<'a>(

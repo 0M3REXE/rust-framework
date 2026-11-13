@@ -45,6 +45,11 @@ impl __Connection {
         Self(Some(Arc::clone(name)))
     }
 
+    /// The name of the connection the model was read from, if it was read from a named one.
+    pub(crate) fn name(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+
     /// `query`, of the models related to a model read from this connection, on this connection,
     /// unless the query names its own, as a related model's `#[model(connection)]` does.
     pub(crate) fn relate<N>(&self, mut query: Builder<N>) -> Builder<N> {
@@ -386,7 +391,7 @@ impl<M: Model> Builder<M> {
     pub fn cursor(&self) -> BoxStream<'static, Result<M>> {
         if !self.eager.is_empty() {
             let message = "`cursor` reads one row at a time, so it can't load relations; use `lazy_by_id` instead";
-            let error = crate::abort_with(500, message).at(Location::caller());
+            let error = crate::error::fail(message).at(Location::caller());
             return Box::pin(futures_util::stream::once(async { Err(error) }));
         }
         self.model_rows().cursor::<M>()

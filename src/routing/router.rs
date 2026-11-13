@@ -325,8 +325,9 @@ impl Router {
     /// `404`.
     ///
     /// In a group with a prefix, the fallback handles the URIs under that prefix, so a fallback in
-    /// the API's routes handles `/api/...`. The longest matching prefix wins. A fallback accepts
-    /// the same methods as [`any`](Self::any).
+    /// the API's routes handles `/api/...`. The longest matching prefix wins. A later fallback for
+    /// the same domain and prefix replaces an earlier one, so the application's fallback takes the
+    /// place of a package's. A fallback accepts the same methods as [`any`](Self::any).
     ///
     /// Like other routes, a fallback can add or opt out of middleware. It has no URL of its own,
     /// so [`url::route`](crate::url::route) doesn't link to it.

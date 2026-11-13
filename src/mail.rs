@@ -218,13 +218,10 @@ pub fn render<M: Mailable>(mailable: M) -> Result<Email> {
 /// Reject text that would break a header onto another line...
 fn check_line(value: &str, what: &str) -> Result<()> {
     if value.chars().any(|c| c.is_control() && c != '\t') {
-        return Err(crate::abort_with(
-            500,
-            format!(
-                "{what} `{}` can't contain line breaks or control characters",
-                value.escape_debug()
-            ),
-        ));
+        return Err(crate::error::fail(format!(
+            "{what} `{}` can't contain line breaks or control characters",
+            value.escape_debug()
+        )));
     }
 
     Ok(())
@@ -238,13 +235,10 @@ fn check_token(value: &str, what: &str) -> Result<()> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
     if !valid {
-        return Err(crate::abort_with(
-            500,
-            format!(
-                "{what} `{}` must be 1 to 256 ASCII letters, digits, `_`, or `-`",
-                value.escape_debug()
-            ),
-        ));
+        return Err(crate::error::fail(format!(
+            "{what} `{}` must be 1 to 256 ASCII letters, digits, `_`, or `-`",
+            value.escape_debug()
+        )));
     }
 
     Ok(())
@@ -284,7 +278,7 @@ impl MailManager {
     fn mailer(&self, name: &str) -> Result<&Mailer> {
         self.mailers
             .get(name)
-            .ok_or_else(|| crate::abort_with(500, format!("mailer `{name}` isn't defined")))
+            .ok_or_else(|| crate::error::fail(format!("mailer `{name}` isn't defined")))
     }
 }
 

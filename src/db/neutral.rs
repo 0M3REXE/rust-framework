@@ -48,6 +48,7 @@ mod temporal;
 mod transaction;
 mod value;
 
+use std::fmt;
 use std::sync::Arc;
 
 use crate::Result;
@@ -81,6 +82,18 @@ pub enum Driver {
     MariaDb,
     /// SQLite.
     Sqlite,
+}
+
+/// The database's name, such as `PostgreSQL` or `MariaDB`.
+impl fmt::Display for Driver {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Postgres => "PostgreSQL",
+            Self::MySql => "MySQL",
+            Self::MariaDb => "MariaDB",
+            Self::Sqlite => "SQLite",
+        })
+    }
 }
 
 impl Driver {
@@ -145,13 +158,10 @@ impl AnyConnection {
             return Connection::<sqlx::Sqlite>::new(entry).map(Into::into);
         }
 
-        Err(crate::abort_with(
-            500,
-            format!(
-                "database connection `{}` uses an unsupported or disabled driver",
-                entry.name
-            ),
-        ))
+        Err(crate::error::fail(format!(
+            "database connection `{}` uses an unsupported or disabled driver",
+            entry.name
+        )))
     }
 
     /// Return a handle whose queries don't join a transaction open on this connection. See

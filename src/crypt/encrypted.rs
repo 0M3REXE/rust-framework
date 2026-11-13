@@ -18,7 +18,7 @@ use crate::model::FillValue;
 /// for another service.
 ///
 /// An `Encrypted<String>` stores its text, and an `Encrypted<Vec<T>>`, an `Encrypted` map, or an
-/// `Encrypted` struct that derives [`db::Json`](crate::db::Json) stores its JSON, each encrypted
+/// `Encrypted` struct that derives [`db::Json`](derive@crate::db::Json) stores its JSON, each encrypted
 /// as [`encrypt_string`](super::encrypt_string) encrypts it. Store
 /// the column as text. Wrap the field in `Option` when the column is nullable: NULL stays NULL.
 ///
@@ -128,7 +128,7 @@ impl<T: Eq> Eq for Encrypted<T> {}
 
 /// A plain value that an [`Encrypted`] column holds: a `String`, stored as its text, or a value
 /// stored as JSON: a `Vec`, a `HashMap` or `BTreeMap`, a `serde_json::Value`, a social login
-/// [`Token`](crate::auth::social::Token), or a type that derives [`db::Json`](crate::db::Json).
+/// [`Token`](crate::auth::social::Token), or a type that derives [`db::Json`](derive@crate::db::Json).
 #[diagnostic::on_unimplemented(
     message = "an `Encrypted` column can't hold a `{Self}`",
     label = "expected `String`, a list, a map, or a `db::Json` type",

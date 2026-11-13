@@ -424,7 +424,7 @@ async fn the_error_page_leaves_out_the_errors_context() {
 
 #[cfg(feature = "database")]
 #[tokio::test]
-async fn the_error_page_names_a_missing_model_only_in_debug_mode() {
+async fn the_error_page_shows_a_missing_models_status() {
     let app = |debug: &str| {
         Application::configure()
             .replace_env(Env::from_iter([("APP_DEBUG", debug)]))
@@ -450,10 +450,7 @@ async fn the_error_page_names_a_missing_model_only_in_debug_mode() {
             .create()
     };
 
-    for (debug, message) in [
-        ("true", "No query results for model `Post` with the key `abc`."),
-        ("false", "Not Found"),
-    ] {
+    for debug in ["true", "false"] {
         app(debug)
             .get("/posts/abc")
             .header("x-inertia", "true")
@@ -463,7 +460,7 @@ async fn the_error_page_names_a_missing_model_only_in_debug_mode() {
             .assert_inertia()
             .component("Error")
             .equals("status", 404)
-            .equals("message", message);
+            .equals("message", "Not Found");
     }
 }
 

@@ -135,17 +135,14 @@ fn scope<M: Model>(param: &__Parameter, parent: &__Parameter) -> Result<Option<&
     if chosen.is_none() && !between.is_empty() {
         let mut names: Vec<String> = between.iter().map(|scope| format!("`{}`", scope.name)).collect();
         names.sort();
-        return Err(crate::abort_with(
-            500,
-            format!(
-                "can't tell how `{{{}}}` belongs to `{{{}}}`: through {}. Name the parent's relationship after the \
+        return Err(crate::error::fail(format!(
+            "can't tell how `{{{}}}` belongs to `{{{}}}`: through {}. Name the parent's relationship after the \
                  parameter in the plural, as `{plural}`, or the child's after the parent's parameter, or call \
                  `without_scoped_bindings()` on the route",
-                param.name,
-                parent.name,
-                names.join(" or "),
-            ),
-        ));
+            param.name,
+            parent.name,
+            names.join(" or "),
+        )));
     }
 
     Ok(chosen)
@@ -255,7 +252,7 @@ pub mod __route_field {
 
     impl<M: Model, T> Unroutable<M> for &Field<M, T> {
         fn condition(&self, field: &str, _param: &__Parameter) -> Result<Condition> {
-            Err(crate::abort_with(500, unroutable::<M, T>(field)))
+            Err(crate::error::fail(unroutable::<M, T>(field)))
         }
 
         fn param(&self, field: &str, _model: &M) -> std::result::Result<String, String> {

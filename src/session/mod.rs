@@ -96,10 +96,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Session {
 }
 
 pub(crate) fn missing() -> Error {
-    crate::abort_with(
-        http::StatusCode::INTERNAL_SERVER_ERROR,
-        "there's no session: only routes in the `web` group have one, started by StartSession",
-    )
+    crate::error::fail("there's no session: only routes in the `web` group have one, started by StartSession")
 }
 
 #[derive(Debug)]
@@ -496,10 +493,7 @@ fn child<'a>(value: &'a mut Value, segment: &str) -> &'a mut Value {
 pub fn csrf_token() -> Result<String> {
     let context = crate::context::Context::expect("laravel::session::csrf_token()");
     context.session().map(|session| session.token()).ok_or_else(|| {
-        crate::abort_with(
-            http::StatusCode::INTERNAL_SERVER_ERROR,
-            "`csrf_token()` needs a session: use it in routes of the `web` group, which start one",
-        )
+        crate::error::fail("`csrf_token()` needs a session: use it in routes of the `web` group, which start one")
     })
 }
 

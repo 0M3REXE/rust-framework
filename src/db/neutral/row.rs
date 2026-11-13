@@ -83,8 +83,7 @@ pub(crate) fn read<T: FromRow>(row: &AnyRow, connection: Option<&Arc<str>>) -> R
 impl<T: Decode> FromRow for T {
     fn from_row(row: &AnyRow) -> Result<Self> {
         if row.len() != 1 {
-            return Err(crate::abort_with(
-                500,
+            return Err(crate::error::fail(
                 "a single-value database query must return exactly one column",
             ));
         }
@@ -99,9 +98,7 @@ macro_rules! tuple_from_row {
             fn from_row(row: &AnyRow) -> Result<Self> {
                 let expected = [$($index),+].len();
                 if row.len() != expected {
-                    return Err(crate::abort_with(
-                        500,
-                        format!(
+                    return Err(crate::error::fail(format!(
                             "a database query mapped to a tuple must return one column per element, {expected} expected and {} returned",
                             row.len()
                         ),
@@ -534,7 +531,7 @@ impl Decode for crate::db::Vector {
                         let bytes = value.as_bytes().map_err(anyhow::Error::from_boxed)?;
                         bytes
                             .get(4..)
-                            .ok_or_else(|| crate::abort_with(500, "a pgvector value is shorter than its header"))?
+                            .ok_or_else(|| crate::error::fail("a pgvector value is shorter than its header"))?
                             .as_chunks::<4>()
                             .0
                             .iter()
@@ -556,7 +553,7 @@ impl Decode for crate::db::Vector {
                 .map(|chunk| f32::from_le_bytes(*chunk))
                 .collect(),
             #[cfg(feature = "database-sqlite")]
-            AnyRow::Sqlite(_) => return Err(crate::abort_with(500, "SQLite has no vector columns")),
+            AnyRow::Sqlite(_) => return Err(crate::error::fail("SQLite has no vector columns")),
         };
 
         Ok(components.into())

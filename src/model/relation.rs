@@ -538,7 +538,7 @@ tuple_eager!(A a, B b, C c, D d, E e, F f, G g, H h);
 
 /// Puts what one `with` or `with_count` asked for into the models a query returned.
 pub(crate) trait Loader<M>: Send + Sync {
-    fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>>;
+    fn load<'a>(&'a self, models: &'a mut [&mut M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>>;
 
     /// What `load` puts into the models, put only into the models that don't hold it yet.
     fn load_missing<'a>(
@@ -565,7 +565,7 @@ pub(super) fn add<M>(loaders: &mut Vec<Arc<dyn Loader<M>>>, loader: Arc<dyn Load
 }
 
 impl<M: Model, N: Model> Loader<M> for Eager<M, N> {
-    fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
+    fn load<'a>(&'a self, models: &'a mut [&mut M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
         self.relation.load(models, self.related.query.clone(), location)
     }
 
@@ -602,15 +602,11 @@ struct Aggregated<M: Model, N: Model> {
 }
 
 impl<M: Model, N: Model> Loader<M> for Aggregated<M, N> {
-    fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let mut models: Vec<&mut M> = models.iter_mut().collect();
-            let query = self.eager.related.query.clone();
-            self.eager
-                .relation
-                .aggregate(&mut models, query, &self.aggregate, false, location)
-                .await
-        })
+    fn load<'a>(&'a self, models: &'a mut [&mut M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
+        let query = self.eager.related.query.clone();
+        self.eager
+            .relation
+            .aggregate(models, query, &self.aggregate, false, location)
     }
 
     fn load_missing<'a>(
@@ -850,8 +846,9 @@ pub(super) async fn load_all<M>(
     if models.is_empty() {
         return Ok(());
     }
+    let mut models: Vec<&mut M> = models.iter_mut().collect();
     for loader in loaders {
-        loader.load(models, location).await?;
+        loader.load(&mut models, location).await?;
     }
 
     Ok(())
@@ -1102,7 +1099,7 @@ pub trait AnyRelation<P: Model, N: Model>: Send + Sync + 'static {
 
     fn load<'a>(
         &'a self,
-        parents: &'a mut [P],
+        parents: &'a mut [&mut P],
         query: Builder<N>,
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>>;
@@ -1209,9 +1206,13 @@ impl<N: Model, P: Model> fmt::Debug for Inverse<N, P> {
 
 /// How a relation's parent and related rows share a key.
 enum Kind<P: Model, N: Model, K> {
-    /// The related table's column holds the parent's key. The function puts the key into the
-    /// values of a related row, as the column's type.
-    Has(fn(&mut Entries<N>, &'static str, K)),
+    /// The related table's column holds the parent's key. `fill` puts the key into the values of
+    /// a related row, as the column's type. A `#[morph_one]` or `#[morph_many]` relation's related
+    /// table also has a type column, `morph`.
+    Has {
+        fill: fn(&mut Entries<N>, &'static str, K),
+        morph: Option<MorphColumn<P, N>>,
+    },
     /// The parent's column holds the related row's key. The function sets the parent on a create.
     BelongsTo(fn(CreateBuilder<P>, Parent<N>) -> CreateBuilder<P>),
     /// A join table's rows hold both keys.
@@ -1224,7 +1225,7 @@ enum Kind<P: Model, N: Model, K> {
 impl<P: Model, N: Model, K> fmt::Debug for Kind<P, N, K> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Has(_) => formatter.write_str("Has"),
+            Self::Has { .. } => formatter.write_str("Has"),
             Self::BelongsTo(_) => formatter.write_str("BelongsTo"),
             Self::BelongsToMany(table) => formatter.debug_tuple("BelongsToMany").field(table).finish(),
             Self::Through(through) => formatter.debug_tuple("Through").field(&through.second.name()).finish(),
@@ -1398,8 +1399,6 @@ pub struct Definition<P: Model, N: Model, K, S> {
     /// The column of the related table that holds the shared key, or that the join table refers to.
     related_column: &'static str,
     field: fn(&mut P) -> &mut S,
-    /// The related table's type column of a `#[morph_one]` or `#[morph_many]` relation.
-    morph: Option<MorphColumn<P, N>>,
     /// How a relation that holds one model picks it from many related rows.
     of_many: Option<OfMany>,
     /// The condition that every related row meets, from the attribute's `filter` option.
@@ -1418,6 +1417,13 @@ struct MorphColumn<P: Model, N: Model> {
     name: &'static str,
     fill: fn(&mut Entries<N>, &'static str),
     hold: fn(&mut N, P) -> Result<()>,
+}
+
+impl<P: Model, N: Model> MorphColumn<P, N> {
+    /// Whether a related row's type column holds the parent's morph name.
+    fn condition(&self) -> Condition {
+        col(format!("{}.{}", N::META.table, self.name)).eq(P::META.morph)
+    }
 }
 
 impl<P: Model, N: Model, K, S> fmt::Debug for Definition<P, N, K, S> {
@@ -1457,12 +1463,14 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
     {
         Self {
             name,
-            kind: Kind::Has(fill_foreign_key::<N, K, F>),
+            kind: Kind::Has {
+                fill: fill_foreign_key::<N, K, F>,
+                morph: None,
+            },
             parent_column: local,
             parent_key,
             related_column: foreign.name(),
             field,
-            morph: None,
             of_many: None,
             filter: None,
             related: PhantomData,
@@ -1485,16 +1493,18 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
     {
         Self {
             name,
-            kind: Kind::Has(fill_foreign_key::<N, K, F>),
+            kind: Kind::Has {
+                fill: fill_foreign_key::<N, K, F>,
+                morph: Some(MorphColumn {
+                    name: pair.type_column.name(),
+                    fill: fill_morph::<P, N, E, T>,
+                    hold: pair.hold,
+                }),
+            },
             parent_column: local,
             parent_key,
             related_column: pair.id_column.name(),
             field,
-            morph: Some(MorphColumn {
-                name: pair.type_column.name(),
-                fill: fill_morph::<P, N, E, T>,
-                hold: pair.hold,
-            }),
             of_many: None,
             filter: None,
             related: PhantomData,
@@ -1518,7 +1528,6 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
             parent_key,
             related_column: owner.name(),
             field,
-            morph: None,
             of_many: None,
             filter: None,
             related: PhantomData,
@@ -1542,7 +1551,6 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
             parent_key,
             related_column: related,
             field,
-            morph: None,
             of_many: None,
             filter: None,
             related: PhantomData,
@@ -1558,9 +1566,9 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
         second: &'static dyn Hop<N>,
         field: fn(&mut P) -> &mut S,
     ) -> Self {
-        let morph = match &first.morph {
-            Some(morph) => Some(morph.name),
-            None => None,
+        let morph = match &first.kind {
+            Kind::Has { morph: Some(morph), .. } => Some(morph.name),
+            _ => None,
         };
         Self {
             name,
@@ -1573,7 +1581,6 @@ impl<P: Model, N: Model, K, S> Definition<P, N, K, S> {
             parent_key: first.parent_key,
             related_column: first.related_column,
             field,
-            morph: None,
             of_many: None,
             filter: None,
             related: PhantomData,
@@ -1610,7 +1617,7 @@ where
     /// [`Self::through_column`], with a through relation's intermediate table named `intermediate`.
     fn through_on(&self, intermediate: &str) -> Expr {
         match &self.kind {
-            Kind::Has(_) | Kind::BelongsTo(_) => col(format!("{}.{}", N::META.table, self.related_column)),
+            Kind::Has { .. } | Kind::BelongsTo(_) => col(format!("{}.{}", N::META.table, self.related_column)),
             Kind::BelongsToMany(JoinTable {
                 table, parent_column, ..
             }) => col(format!("{table}.{parent_column}")),
@@ -1651,11 +1658,9 @@ where
     /// only the intermediate rows that meet its first relation's `filter`.
     fn joined(&self, query: Builder<N>, intermediate: &str) -> Builder<N> {
         let query = query.filter(self.filter.and_then(|filter| filter()));
-        if let Some(morph) = &self.morph {
-            return query.filter(col(format!("{}.{}", N::META.table, morph.name)).eq(P::META.morph));
-        }
         match &self.kind {
-            Kind::Has(_) | Kind::BelongsTo(_) => query,
+            Kind::Has { morph: Some(morph), .. } => query.filter(morph.condition()),
+            Kind::Has { morph: None, .. } | Kind::BelongsTo(_) => query,
             Kind::BelongsToMany(JoinTable {
                 table,
                 related_column,
@@ -1853,11 +1858,11 @@ where
             return query.filter(Condition::never());
         };
         let mut creates = attributes(self.condition().as_ref());
-        if let Kind::Has(fill) = self.kind {
+        if let Kind::Has { fill, morph } = &self.kind {
             fill(&mut creates, self.related_column, key.clone());
-        }
-        if let Some(morph) = &self.morph {
-            (morph.fill)(&mut creates, morph.name);
+            if let Some(morph) = morph {
+                (morph.fill)(&mut creates, morph.name);
+            }
         }
         query.creates.extend(Creates::Sets(creates));
 
@@ -1866,14 +1871,11 @@ where
 
     fn load<'a>(
         &'a self,
-        parents: &'a mut [P],
+        parents: &'a mut [&mut P],
         query: Builder<N>,
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let mut parents: Vec<&mut P> = parents.iter_mut().collect();
-            self.load_into(&mut parents, query, location).await
-        })
+        Box::pin(self.load_into(parents, query, location))
     }
 
     fn aggregate<'a>(
@@ -1947,7 +1949,7 @@ where
     fn join_table(&self) -> Option<&JoinTable> {
         match &self.kind {
             Kind::BelongsToMany(table) => Some(table),
-            Kind::Has(_) | Kind::BelongsTo(_) | Kind::Through(_) => None,
+            Kind::Has { .. } | Kind::BelongsTo(_) | Kind::Through(_) => None,
         }
     }
 
@@ -1969,7 +1971,7 @@ where
     fn set_parent(&self, create: CreateBuilder<P>, parent: Parent<N>) -> Option<CreateBuilder<P>> {
         match self.kind {
             Kind::BelongsTo(set) => Some(set(create, parent)),
-            Kind::Has(_) | Kind::BelongsToMany(_) | Kind::Through(_) => None,
+            Kind::Has { .. } | Kind::BelongsToMany(_) | Kind::Through(_) => None,
         }
     }
 
@@ -1978,11 +1980,9 @@ where
     }
 
     fn inverse(&self) -> Option<Inverse<N, P>> {
-        if let Some(morph) = &self.morph {
-            return Some(Inverse::MorphTo(morph.hold));
-        }
-        match self.kind {
-            Kind::Has(_) => N::__inverse(TypeId::of::<P>(), self.related_column)?
+        match &self.kind {
+            Kind::Has { morph: Some(morph), .. } => Some(Inverse::MorphTo(morph.hold)),
+            Kind::Has { morph: None, .. } => N::__inverse(TypeId::of::<P>(), self.related_column)?
                 .downcast_ref::<&'static dyn AnyRelation<N, P>>()
                 .copied()
                 .map(Inverse::BelongsTo),
@@ -1991,13 +1991,13 @@ where
     }
 
     fn join_parent(&self, query: Builder<N>, parent: &str, through: &'static str) -> Builder<N> {
-        if !matches!(self.kind, Kind::Has(_)) || self.of_many.is_some() {
+        let (Kind::Has { morph, .. }, None) = (&self.kind, self.of_many) else {
             panic!(
                 "{through} reaches its rows through {}, which must be a `#[has_one]`, `#[has_many]`, `#[morph_one]`, \
                  or `#[morph_many]` relation without `of_many`",
                 self.name
             );
-        }
+        };
         let source = if parent == P::META.table {
             Source::from(parent)
         } else {
@@ -2009,10 +2009,7 @@ where
             self.related_column
         )));
         let query = query.join(source, on).filter(self.condition());
-        match &self.morph {
-            Some(morph) => query.filter(col(format!("{}.{}", N::META.table, morph.name)).eq(P::META.morph)),
-            None => query,
-        }
+        query.filter(morph.as_ref().map(MorphColumn::condition))
     }
 }
 

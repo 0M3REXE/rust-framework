@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::Result;
 
-use super::{Backend, Connection, DatabaseManager, Entry};
+use super::{Backend, Connection, DatabaseManager, Driver, Entry};
 use crate::time::ExactDuration;
 
 /// One bound value as a query listener sees it: its Rust type, and its value only when the query
@@ -26,8 +26,8 @@ pub struct Binding {
 pub struct QueryInfo {
     /// The name of the connection the query ran on.
     pub connection: String,
-    /// `SQLx`'s name for the backend, such as `PostgreSQL`.
-    pub driver: &'static str,
+    /// The connection's SQL dialect, which tells MariaDB from MySQL.
+    pub driver: Driver,
     /// The SQL as sent, with placeholders and without bound values.
     pub sql: String,
     /// The bound values, in placeholder order.

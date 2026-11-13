@@ -18,7 +18,7 @@ use crate::db::{AnyConnection, AnyQuery, AnyRow, Decode, Driver, FromRow, read};
 use crate::pagination::{CursorPaginator, Paginate, Paginator, SimplePaginator};
 
 /// The error when no row matched a query that needed one, such as [`Builder::sole`]. It responds
-/// with a 404, whose message is "Not Found" outside debug mode.
+/// with a 404.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, crate::exceptions::Status)]
 #[error("No query results.")]
 #[status(404)]
@@ -375,7 +375,7 @@ impl<M> Builder<M> {
 
     #[track_caller]
     fn failed(&self, message: String) -> AnyQuery<'static> {
-        AnyQuery::Failed(crate::abort_with(500, message).at(Location::caller()))
+        AnyQuery::Failed(crate::error::fail(message).at(Location::caller()))
     }
 }
 
@@ -428,10 +428,10 @@ impl Builder {
         Box::pin(async_stream::try_stream! {
             let execution = execution?;
             if query.order_by.is_empty() {
-                Err(crate::abort_with(500, "`chunk` needs an `order_by`, so pages don't overlap").at(location))?;
+                Err(crate::error::fail("`chunk` needs an `order_by`, so pages don't overlap").at(location))?;
             }
             if size == 0 {
-                Err(crate::abort_with(500, "`chunk` needs a size of at least 1").at(location))?;
+                Err(crate::error::fail("`chunk` needs a size of at least 1").at(location))?;
             }
             let mut offset = query.offset.unwrap_or(0);
             let mut remaining = query.limit;
@@ -507,13 +507,13 @@ impl Builder {
             let execution = execution?;
             let connection: Arc<str> = execution.connection.name().into();
             if size == 0 {
-                Err(crate::abort_with(500, "`chunk_by_id` needs a size of at least 1").at(location))?;
+                Err(crate::error::fail("`chunk_by_id` needs a size of at least 1").at(location))?;
             }
             if !query.unions.is_empty() {
-                Err(crate::abort_with(500, "`chunk_by_id` can't filter a `union`; filter each query").at(location))?;
+                Err(crate::error::fail("`chunk_by_id` can't filter a `union`; filter each query").at(location))?;
             }
             let Some(key) = key else {
-                Err(crate::abort_with(500, "the `chunk_by_id` key must be a column name, such as `\"id\"`").at(location))?;
+                Err(crate::error::fail("the `chunk_by_id` key must be a column name, such as `\"id\"`").at(location))?;
                 return;
             };
             let mut after: Option<i64> = None;
@@ -755,7 +755,7 @@ impl Builder {
             query
                 .insert_returning_id()
                 .await?
-                .ok_or_else(|| crate::abort_with(500, missing).at(location))
+                .ok_or_else(|| crate::error::fail(missing).at(location))
         }
     }
 
@@ -829,7 +829,7 @@ impl<M> Builder<M> {
             let row = query
                 .insert_returning()
                 .await?
-                .ok_or_else(|| crate::abort_with(500, "the insert returned no row").at(location))?;
+                .ok_or_else(|| crate::error::fail("the insert returned no row").at(location))?;
             read(&row)
         }
     }

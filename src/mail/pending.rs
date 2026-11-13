@@ -199,7 +199,7 @@ impl PendingMail {
             .clone();
         let email = render(context, mailable, self.envelope)?;
         if email.recipient_count() == 0 {
-            return Err(crate::abort_with(500, "the email has no recipients"));
+            return Err(crate::error::fail("the email has no recipients"));
         }
 
         Ok(Rendered {

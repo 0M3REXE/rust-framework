@@ -54,10 +54,11 @@ enum Side<'a> {
 impl<DB: Backend> Connection<DB> {
     pub(super) fn new(entry: Arc<Entry>) -> Result<Self> {
         if !DB::accepts(&entry.config.source) {
-            return Err(crate::abort_with(
-                500,
-                format!("database connection `{}` doesn't use {}", entry.name, DB::NAME),
-            ));
+            return Err(crate::error::fail(format!(
+                "database connection `{}` doesn't use {}",
+                entry.name,
+                DB::NAME
+            )));
         }
 
         Ok(Self {
@@ -183,15 +184,12 @@ impl<DB: Backend> Connection<DB> {
     /// [`outside_transaction`](Self::outside_transaction) for a connection beside it.
     pub async fn acquire(&self) -> Result<PoolConnection<DB>> {
         if self.joined(None)?.is_some() {
-            return Err(crate::abort_with(
-                500,
-                format!(
-                    "database connection `{}` has a transaction open, and a native connection from its pool \
+            return Err(crate::error::fail(format!(
+                "database connection `{}` has a transaction open, and a native connection from its pool \
                      would work outside it; use `Transaction::native` for the transaction's connection, or \
                      `outside_transaction()` for one beside it",
-                    self.entry.name
-                ),
-            ));
+                self.entry.name
+            )));
         }
         self.acquire_from(Side::Writer).await
     }
@@ -237,16 +235,13 @@ impl<DB: Backend> Connection<DB> {
             Enclosing::Joins(frame) => Ok(Joined::from_frame(frame)),
             Enclosing::OtherTask => {
                 let query = sql.map_or_else(|| "this query".to_owned(), |sql| format!("the query `{sql}`"));
-                Err(crate::abort_with(
-                    500,
-                    format!(
-                        "database connection `{}` has a transaction open in another task, such as the one that \
+                Err(crate::error::fail(format!(
+                    "database connection `{}` has a transaction open in another task, such as the one that \
                          spawned this task, and {query} can't join it from here; await the work inside the \
                          transaction instead of spawning it, spawn it after the transaction, or use \
                          `task::background` to run it outside the transaction",
-                        self.entry.name
-                    ),
-                ))
+                    self.entry.name
+                )))
             }
         }
     }
@@ -470,7 +465,7 @@ impl<DB: Backend> Connection<DB> {
             .use_write_connection()
             .scalar()
             .await?
-            .ok_or_else(|| crate::abort_with(500, "database server returned no version"))
+            .ok_or_else(|| crate::error::fail("database server returned no version"))
     }
 }
 

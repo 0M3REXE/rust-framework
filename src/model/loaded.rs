@@ -525,9 +525,7 @@ macro_rules! single {
 
             fn fill(&mut self, related: Vec<(N, ())>, relation: &'static str) -> Result<()> {
                 let Some((model, ())) = related.into_iter().next() else {
-                    return Err(crate::abort_with(
-                        500,
-                        format!(
+                    return Err(crate::error::fail(format!(
                             "{relation} found no `{}`; declare the field `{}<Option<{}>>` if it can be empty",
                             N::META.name,
                             stringify!($name),

@@ -688,24 +688,26 @@ async fn ensure_feature_is_active_answers_400_unless_every_feature_is_active() {
         .acting_as(&customer(2))
         .await
         .assert_status(400)
-        .assert_see("The `early_access` feature isn't active.");
+        .assert_see("Bad Request");
     app.get("/servers").await.assert_status(400);
 
     app.get("/tour").await.assert_ok();
     app.get("/tour")
         .acting_as(&customer(1))
+        .header("accept", "application/json")
         .await
         .assert_status(400)
-        .assert_see("The `welcome_tour` feature isn't active.");
+        .assert_json(serde_json::json!({ "message": "The `welcome_tour` feature isn't active." }));
 
     app.scope(async || feature::deactivate(maintenance_banner).await)
         .await
         .unwrap();
     app.get("/servers")
         .acting_as(&customer(1))
+        .header("accept", "application/json")
         .await
         .assert_status(400)
-        .assert_see("The `maintenance_banner` feature isn't active.");
+        .assert_json(serde_json::json!({ "message": "The `maintenance_banner` feature isn't active." }));
 }
 
 #[tokio::test]
