@@ -996,3 +996,35 @@ async fn mysql_treats_a_read_only_or_unavailable_server_as_a_lost_connection() -
     connection.close().await;
     Ok(())
 }
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+async fn mysql_hands_out_a_recently_used_connection_without_pinging_it() -> laravel::Result<()> {
+    use sqlx::{MySql, Row};
+    let mut config = ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?);
+    config.max_connections = 1;
+    let connection = DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(config)?
+        .typed::<MySql>()?;
+    // MySQL counts the pings each connection receives in `Com_admin_commands`.
+    let pings = async || -> laravel::Result<u64> {
+        let row = connection
+            .query("SHOW SESSION STATUS LIKE 'Com_admin_commands'")
+            .select_one()
+            .await?
+            .expect("MySQL reports the counter");
+        Ok(row.try_get::<String, _>(1)?.parse().expect("the counter is a number"))
+    };
+
+    let before = pings().await?;
+    let after = pings().await?;
+
+    assert_eq!(
+        after - before,
+        1,
+        "only the ping when the first query returns its connection"
+    );
+    connection.close().await;
+    Ok(())
+}
