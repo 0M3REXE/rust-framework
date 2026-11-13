@@ -382,7 +382,7 @@ Application::configure()
 <a name="expired-pages"></a>
 ### Expired pages
 
-A user who leaves a form open until their session expires gets a `419 Page Expired` when they submit it, because [CSRF protection](csrf.md) rejects the request. CSRF protection runs before your Inertia middleware, so the response is the built-in error page rather than your `Error` component, and Inertia's client shows it in a modal over the form. A better experience sends the user back to the form with a message. Add a [responder](errors.md#adjusting-every-error-response) in `src/app.rs`:
+A request that fails [CSRF protection](csrf.md#how-laravel-protects-your-application) gets a `419 Page Expired`. Modern browsers on HTTPS pass its origin check, but a browser that doesn't, such as one on plain HTTP, gets a `419` when the user's session expires while a form is open. CSRF protection runs before your Inertia middleware, so the response is the built-in error page rather than your `Error` component, and Inertia's client shows it in a modal over the form. A better experience sends the user back to the form with a message. Add a [responder](errors.md#adjusting-every-error-response) in `src/app.rs`:
 
 ```rust
 use laravel::prelude::*;
