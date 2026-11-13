@@ -885,43 +885,25 @@ impl Relation {
                 } else {
                     quote!(#related)
                 };
-                let own = quote!(__LARAVEL_PAIR.id_column);
-                let (parent_column, related_column) = if self.kind == Kind::MorphToMany {
+                let join = self.join.as_ref().map_or_else(|| quote!(_), |join| quote!(#join));
+                let table = if self.kind == Kind::MorphToMany {
                     let related_column = option("related_column", format!("{related_name}_id"));
-                    (own, quote!(#related_column))
+                    quote_spanned!(path.span()=> ::laravel::model::JoinTable::morph_to_many::<#join, #morphed, _>(#path, #related_column))
                 } else {
                     let parent_column = option("parent_column", format!("{parent}_id"));
-                    (quote!(#parent_column), own)
-                };
-                let pair = match &self.join {
-                    Some(join) => {
-                        quote_spanned!(path.span()=> ::laravel::model::__join_morph_of::<#join, #morphed, _>(#path))
-                    }
-                    None => quote_spanned!(path.span()=> ::laravel::model::__join_morph::<#morphed, _>(#path)),
+                    quote_spanned!(path.span()=> ::laravel::model::JoinTable::morphed_by_many::<#join, #morphed, _>(#path, #parent_column))
                 };
                 let key_ident = &key.ident;
-                quote! {{
-                    const __LARAVEL_PAIR: ::laravel::model::JoinMorphPair = #pair;
+                quote! {
                     ::laravel::model::Definition::<#model, #related, <#model as #model_trait>::Key, #ty>::belongs_to_many(
                         #name,
-                        ::laravel::model::JoinTable {
-                            table: __LARAVEL_PAIR.table,
-                            parent_column: #parent_column,
-                            related_column: #related_column,
-                            columns: __LARAVEL_PAIR.columns,
-                            created_at: __LARAVEL_PAIR.created_at,
-                            updated_at: __LARAVEL_PAIR.updated_at,
-                            morph: ::core::option::Option::Some(::laravel::model::JoinMorph {
-                                column: __LARAVEL_PAIR.type_column,
-                                name: <#morphed as #model_trait>::META.morph,
-                            }),
-                        },
+                        #table,
                         <#model as #model_trait>::META.key.name(),
                         |__laravel_model| ::core::option::Option::Some(&__laravel_model.#key_ident),
                         <#related as #model_trait>::META.key.name(),
                         #field,
                     )
-                }}
+                }
             }
             Kind::BelongsToMany => {
                 let option = |name: &str, default: String| {
@@ -931,31 +913,6 @@ impl Relation {
                 let mut names = [parent.clone(), related_name.clone()];
                 names.sort();
                 let model_trait = quote!(::laravel::model::Model);
-                let join_trait = quote!(::laravel::model::JoinRow);
-                let (table, columns, created_at, updated_at) = match &self.join {
-                    Some(join) => {
-                        if let Some(table) = self.option("table") {
-                            return Err(syn::Error::new_spanned(
-                                table,
-                                format!(
-                                    "`{}` reads its join table from `#[join_row(table)]` on its join row; remove `table`",
-                                    ident.unraw()
-                                ),
-                            ));
-                        }
-                        (
-                            quote!(<#join as #join_trait>::TABLE),
-                            quote!(<#join as #join_trait>::__COLUMNS),
-                            quote!(<#join as #join_trait>::__CREATED_AT),
-                            quote!(<#join as #join_trait>::__UPDATED_AT),
-                        )
-                    }
-                    None => {
-                        let table = option("table", names.join("_"));
-                        let none = quote!(::core::option::Option::None);
-                        (quote!(#table), quote!(&[]), none.clone(), none)
-                    }
-                };
                 let parent_column = option("parent_column", format!("{parent}_id"));
                 let related_column = option("related_column", format!("{related_name}_id"));
                 if parent_column.value() == related_column.value() {
@@ -969,19 +926,29 @@ impl Relation {
                         ),
                     ));
                 }
+                let table = match &self.join {
+                    Some(join) => {
+                        if let Some(table) = self.option("table") {
+                            return Err(syn::Error::new_spanned(
+                                table,
+                                format!(
+                                    "`{}` reads its join table from `#[join_row(table)]` on its join row; remove `table`",
+                                    ident.unraw()
+                                ),
+                            ));
+                        }
+                        quote!(::laravel::model::JoinTable::of::<#join>(#parent_column, #related_column))
+                    }
+                    None => {
+                        let table = option("table", names.join("_"));
+                        quote!(::laravel::model::JoinTable::new(#table, #parent_column, #related_column))
+                    }
+                };
                 let key_ident = &key.ident;
                 quote! {
                     ::laravel::model::Definition::<#model, #related, <#model as #model_trait>::Key, #ty>::belongs_to_many(
                         #name,
-                        ::laravel::model::JoinTable {
-                            table: #table,
-                            parent_column: #parent_column,
-                            related_column: #related_column,
-                            columns: #columns,
-                            created_at: #created_at,
-                            updated_at: #updated_at,
-                            morph: ::core::option::Option::None,
-                        },
+                        #table,
                         <#model as #model_trait>::META.key.name(),
                         |__laravel_model| ::core::option::Option::Some(&__laravel_model.#key_ident),
                         <#related as #model_trait>::META.key.name(),

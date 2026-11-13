@@ -89,9 +89,8 @@ pub use self::many_to_many::JoinRows;
 pub use self::many_to_many::{IntoKeys, ManyToMany, SyncChanges};
 #[doc(hidden)]
 pub use self::morph::{
-    __MorphVariant, __Variant, __distinct_morphs, __find, __join_morph, __join_morph_of, __key, __morph_pair,
-    IsMorphQuery, JoinMorphField, JoinMorphPair, JoinMorphPath, MorphField, MorphPair, MorphParent, MorphSlot,
-    MorphToRelation, Variant,
+    __MorphVariant, __Variant, __distinct_morphs, __find, __key, __morph_pair, IsMorphQuery, JoinMorphField,
+    JoinMorphPath, MorphField, MorphPair, MorphParent, MorphSlot, MorphToRelation, Variant,
 };
 pub use self::morph::{
     IntoMorph, IntoMorphParent, JoinMorphColumns, Morph, MorphEager, MorphKey, MorphOf, MorphQuery, MorphRelation,
