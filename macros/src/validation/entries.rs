@@ -208,11 +208,31 @@ fn unknown_rule(ident: &syn::Ident) -> syn::Error {
     let name = ident.to_string();
     // A two-letter name, such as `in`, is one edit from unrelated rules, such as `ip`...
     let candidates = BUILTINS.iter().map(|rule| rule.name).chain(FIELD_SETTINGS);
-    let message = match closest(&name, candidates).filter(|_| name.len() > 2) {
-        Some(candidate) => format!("validation rule `{name}` doesn't exist; did you mean `{candidate}`?"),
-        None => format!("validation rule `{name}` doesn't exist"),
+    let help = match (
+        rule_alternative(&name),
+        closest(&name, candidates).filter(|_| name.len() > 2),
+    ) {
+        (Some(alternative), _) => format!("; {alternative}"),
+        (None, Some(candidate)) => format!("; did you mean `{candidate}`?"),
+        (None, None) => String::new(),
     };
-    syn::Error::new(ident.span(), message)
+    syn::Error::new(ident.span(), format!("validation rule `{name}` doesn't exist{help}"))
+}
+
+/// What to write instead of a rule from other validation libraries that has no built-in here.
+fn rule_alternative(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "min" => "use `min_length`, `min_items` or `min_value`",
+        "max" => "use `max_length`, `max_items` or `max_value`",
+        "in" => "use `one_of`",
+        "not_in" => "use `not_one_of`",
+        "nullable" => "declare the field as `Option<T>`",
+        "sometimes" => "declare the field as `Sometimes<T>`",
+        "integer" | "numeric" => "declare the field with a numeric type, such as `u32` or `f64`",
+        "boolean" => "declare the field as `bool`",
+        "array" => "declare the field as a `Vec` or map",
+        _ => return None,
+    })
 }
 
 pub(super) fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {

@@ -334,7 +334,10 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
             quote!(#[validate(max_lenght)]),
             "validation rule `max_lenght` doesn't exist; did you mean `max_length`?",
         ),
-        (quote!(#[validate(min)]), "validation rule `min` doesn't exist"),
+        (
+            quote!(#[validate(min)]),
+            "validation rule `min` doesn't exist; use `min_length`, `min_items` or `min_value`",
+        ),
         (
             quote!(#[validate(length = 40)]),
             "validation rule `length` doesn't exist",
@@ -347,14 +350,17 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
             quote!(#[validate(size = "large")]),
             "validation rule `size` doesn't exist",
         ),
-        (quote!(#[validate(in("a"))]), "validation rule `in` doesn't exist"),
+        (
+            quote!(#[validate(in("a"))]),
+            "validation rule `in` doesn't exist; use `one_of`",
+        ),
         (
             quote!(#[validate(nullable)]),
-            "validation rule `nullable` doesn't exist",
+            "validation rule `nullable` doesn't exist; declare the field as `Option<T>`",
         ),
         (
             quote!(#[validate(sometimes)]),
-            "validation rule `sometimes` doesn't exist",
+            "validation rule `sometimes` doesn't exist; declare the field as `Sometimes<T>`",
         ),
         (
             quote!(#[validate(unique)]),
