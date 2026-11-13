@@ -30,6 +30,14 @@ impl S3 {
         }
     }
 
+    pub fn failed(&self, operation: &str, path: &str, error: Error) -> Error {
+        if error.is::<super::NotFound>() {
+            return error;
+        }
+
+        error.context(format!("can't {operation} `s3://{}/{path}`", self.config.bucket))
+    }
+
     pub fn public_url(&self) -> Result<String> {
         if let Some(url) = &self.config.public_url {
             return Ok(url.clone());

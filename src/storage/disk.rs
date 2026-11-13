@@ -569,7 +569,10 @@ impl Disk {
                 .await
                 .map_err(|error| local.failed("create", &path, error)),
             #[cfg(feature = "s3")]
-            Store::S3(s3) => s3.make_directory(&path).await,
+            Store::S3(s3) => s3
+                .make_directory(&path)
+                .await
+                .map_err(|error| s3.failed("create", &path, error)),
         }
     }
     /// Whether a directory exists. A read-through disk checks its primary, then its fallback.
@@ -614,7 +617,10 @@ impl Disk {
                 .await
                 .map_err(|error| local.failed("delete", &path, error)),
             #[cfg(feature = "s3")]
-            Backend::Store(Store::S3(s3)) => s3.delete_directory(&path).await,
+            Backend::Store(Store::S3(s3)) => s3
+                .delete_directory(&path)
+                .await
+                .map_err(|error| s3.failed("delete", &path, error)),
             Backend::ReadThrough { primary, fallback, .. } => {
                 if fallback.directory_exists(&path).await? {
                     Box::pin(fallback.delete_directory(&path)).await?;
@@ -681,7 +687,10 @@ impl Store {
                 .await
                 .map_err(|error| local.failed("read", path, error)),
             #[cfg(feature = "s3")]
-            Self::S3(s3) => s3.read_range(path, range).await,
+            Self::S3(s3) => s3
+                .read_range(path, range)
+                .await
+                .map_err(|error| s3.failed("read", path, error)),
         }
     }
 
@@ -692,7 +701,10 @@ impl Store {
                 .await
                 .map_err(|error| local.failed("write", path, error)),
             #[cfg(feature = "s3")]
-            Self::S3(s3) => s3.write(path, stream).await,
+            Self::S3(s3) => s3
+                .write(path, stream)
+                .await
+                .map_err(|error| s3.failed("write", path, error)),
         }
     }
 
@@ -703,7 +715,7 @@ impl Store {
                 .await
                 .map_err(|error| local.failed("read", path, error)),
             #[cfg(feature = "s3")]
-            Self::S3(s3) => s3.metadata(path).await,
+            Self::S3(s3) => s3.metadata(path).await.map_err(|error| s3.failed("read", path, error)),
         }
     }
 
@@ -714,7 +726,7 @@ impl Store {
                 .await
                 .map_err(|error| local.failed("delete", path, error)),
             #[cfg(feature = "s3")]
-            Self::S3(s3) => s3.delete(path).await,
+            Self::S3(s3) => s3.delete(path).await.map_err(|error| s3.failed("delete", path, error)),
         }
     }
 
