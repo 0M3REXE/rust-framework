@@ -42,12 +42,12 @@ pub(super) fn render_parse_error(
     let code = error.exit_code() as u8;
     let mut built = definition.clone().bin_name(bin_name);
     built.build();
+    let command = invoked(&mut built, arguments);
 
     if error.use_stderr() {
         // Clap's usage lists only the arguments parsed so far, and a derived command's arguments as one required group...
         if error.get(ContextKind::Usage).is_some() {
-            let usage = invoked(&mut built, arguments).render_usage();
-            error.insert(ContextKind::Usage, ContextValue::StyledStr(usage));
+            error.insert(ContextKind::Usage, ContextValue::StyledStr(command.render_usage()));
         }
         console.argument_error(&error);
 
@@ -59,14 +59,6 @@ pub(super) fn render_parse_error(
         console.set_verbosity(Verbosity::from_matches(&matches));
 
         if error.kind() == clap::error::ErrorKind::DisplayHelp {
-            let mut command = &mut built;
-            let mut current = &matches;
-            while let Some((name, child)) = current.subcommand() {
-                command = command
-                    .find_subcommand_mut(name)
-                    .expect("a parsed subcommand is registered");
-                current = child;
-            }
             let help = if matches.subcommand().is_some() {
                 command.render_long_help()
             } else {
