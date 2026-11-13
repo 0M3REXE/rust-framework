@@ -11,7 +11,7 @@
 //! struct OrderShipped { order_id: u64 }
 //!
 //! impl Mailable for OrderShipped {
-//!     fn build(self) -> laravel::Result<Message> {
+//!     fn build(&self) -> laravel::Result<Message> {
 //!         Ok(Message::new()
 //!             .subject(format!("Order #{} has shipped", self.order_id))
 //!             .view(view("mail.order-shipped", data! { order_id => self.order_id })))
@@ -72,7 +72,7 @@ pub use self::attachment::Attachment;
 pub(crate) use self::drivers::Factories;
 pub use self::drivers::{Drivers, MailerDefinition};
 pub use self::email::{Email, SentMessage, TransportOption};
-pub use self::fake::{MailFake, QueuedEmail, fake};
+pub use self::fake::{MailFake, QueuedEmail, SentEmail, fake};
 pub use self::message::{Body, Mailable, Message};
 
 pub use self::pending::{PendingMail, PendingQueue, PendingSend};
@@ -209,10 +209,14 @@ pub fn send_background<M: Mailable>(mailable: M) -> Result<()> {
 ///
 /// Panics outside an application context.
 #[track_caller]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "takes the mailable as `send` and `queue` do, so a preview reads like a send"
+)]
 pub fn render<M: Mailable>(mailable: M) -> Result<Email> {
     let context = Context::expect("laravel::mail::render()");
 
-    pending::render(&context, mailable, message::Envelope::default())
+    pending::render(&context, &mailable, message::Envelope::default())
 }
 
 /// Reject text that would break a header onto another line...

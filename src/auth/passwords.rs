@@ -289,7 +289,7 @@ pub struct ResetPasswordEmail {
 }
 
 impl Mailable for ResetPasswordEmail {
-    fn build(self) -> Result<Message> {
+    fn build(&self) -> Result<Message> {
         let minutes = LIFETIME.as_secs() / 60;
 
         Ok(Message::new()

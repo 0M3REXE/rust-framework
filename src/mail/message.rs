@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -19,7 +20,7 @@ use crate::{Error, Result};
 /// }
 ///
 /// impl Mailable for OrderShipped {
-///     fn build(self) -> laravel::Result<Message> {
+///     fn build(&self) -> laravel::Result<Message> {
 ///         Ok(Message::new()
 ///             .subject(format!("Order #{} has shipped", self.order_id))
 ///             .view(view("mail.order-shipped", data! {
@@ -31,21 +32,23 @@ use crate::{Error, Result};
 /// ```
 ///
 /// `build` runs once, when the email is sent or queued, in the context of the code that sent it.
-/// [`Message`] implements `Mailable` too, for email that needs no struct of its own. To pass a
-/// struct's fields to a view without writing `build`, derive [`Mailable`](macro@super::Mailable).
-pub trait Mailable: Send + 'static {
+/// It borrows the mailable, so a [mail fake](super::fake) can keep it and a test can assert on its
+/// fields. [`Message`] implements `Mailable` too, for email that needs no struct of its own. To
+/// pass a struct's fields to a view without writing `build`, derive
+/// [`Mailable`](macro@super::Mailable).
+pub trait Mailable: Send + Sync + 'static {
     /// Build the message to send.
     ///
     /// # Errors
     ///
     /// Return any error that keeps the message from being built, such as a route that can't be
     /// found. The send fails with it.
-    fn build(self) -> Result<Message>;
+    fn build(&self) -> Result<Message>;
 }
 
 impl Mailable for Message {
-    fn build(self) -> Result<Message> {
-        Ok(self)
+    fn build(&self) -> Result<Message> {
+        Ok(self.clone())
     }
 }
 
@@ -70,7 +73,7 @@ impl Mailable for Message {
 ///     .attach(Attachment::from_storage("invoices/42.pdf"))
 ///     .tag("category", "invoice");
 /// ```
-#[derive(Default)]
+#[derive(Default, Clone)]
 #[must_use = "a message does nothing until it's sent"]
 pub struct Message {
     from: Option<Address>,
@@ -84,7 +87,7 @@ pub struct Message {
     attachments: Vec<Attachment>,
     headers: Vec<(String, String)>,
     tags: Vec<(String, String)>,
-    options: Vec<(&'static str, serde_json::Result<Value>)>,
+    options: Vec<(&'static str, Result<Value, Arc<serde_json::Error>>)>,
 }
 
 /// The recipients a send adds to a message, from `mail::to`, `cc`, and `bcc`.
@@ -230,7 +233,8 @@ impl Message {
         reason = "options are builder arguments, as in `.with(resend::Topic::new(..))`"
     )]
     pub fn with<T: TransportOption>(mut self, option: T) -> Self {
-        self.options.push((T::NAME, serde_json::to_value(&option)));
+        self.options
+            .push((T::NAME, serde_json::to_value(&option).map_err(Arc::new)));
         self
     }
 
@@ -309,9 +313,11 @@ impl fmt::Debug for Message {
 
 /// An email body: a view rendered when the email renders, or text as it is.
 ///
-/// `View`, `Html`, `String`, and `&str` convert into a body.
+/// `View`, `Html`, `String`, `&String`, and `&str` convert into a body.
+#[derive(Clone)]
 pub struct Body(BodyKind);
 
+#[derive(Clone)]
 enum BodyKind {
     View(Box<View>),
     Text(String),
@@ -367,6 +373,12 @@ impl From<Html> for Body {
 impl From<String> for Body {
     fn from(text: String) -> Self {
         Self(BodyKind::Text(text))
+    }
+}
+
+impl From<&String> for Body {
+    fn from(text: &String) -> Self {
+        Self(BodyKind::Text(text.clone()))
     }
 }
 
