@@ -397,6 +397,7 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
             .session(|parts| parts.extensions.get::<crate::session::Session>().cloned());
         let shared = middleware.share(&request).await?;
         let error_page = middleware.error_page().map(str::to_owned);
+        let session = request.extension::<crate::session::Session>().cloned();
 
         let handled = OnceLock::new();
         let handled = &handled;
@@ -455,6 +456,13 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
         }
 
         let mut response = crate::http::Response::from_http(response.unwrap_or_else(|never| match never {}));
+        // A version reload renders no page, so keep the flash data for the full page load that follows...
+        if response.status() == http::StatusCode::CONFLICT
+            && response.headers().contains_key(::inertia::header::VERSION)
+            && let Some(session) = &session
+        {
+            session.reflash();
+        }
         if let Some(flash) = flashed.get().cloned() {
             response.extensions_mut().insert(flash);
         }
