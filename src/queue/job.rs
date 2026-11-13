@@ -246,7 +246,7 @@ impl JobTimedOut {
 
 impl fmt::Display for JobTimedOut {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the job ran longer than its timeout of {:?}", self.after)
+        write!(f, "the job ran longer than its timeout of {}", self.after())
     }
 }
 
