@@ -745,6 +745,9 @@ async fn with_current_route(
     if !limits.is_empty() {
         parts.extensions.insert(RouteLimits(limits));
     }
+    if let Err(error) = limits::check_length(&parts) {
+        return error.into_response();
+    }
 
     next.run(axum::extract::Request::from_parts(parts, body)).await
 }
