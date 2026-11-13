@@ -192,6 +192,7 @@ impl Middleware for EncryptCookies {
     }
 }
 
+#[track_caller]
 pub(crate) fn attach(target: &mut impl crate::http::response_headers::HeaderTarget, cookie: Cookie) {
     let mut cookie = ::cookie::Cookie::from(cookie);
     let context = crate::context::Context::current();
@@ -203,7 +204,10 @@ pub(crate) fn attach(target: &mut impl crate::http::response_headers::HeaderTarg
     apply_defaults(&mut cookie, &config);
 
     let Some(value) = to_header(&cookie) else {
-        target.fail(format!("the `{}` cookie isn't a valid header", cookie.name()));
+        target.fail(crate::http::response_headers::invalid(format!(
+            "the `{}` cookie isn't a valid header",
+            cookie.name()
+        )));
         return;
     };
 

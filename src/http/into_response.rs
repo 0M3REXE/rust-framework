@@ -68,6 +68,7 @@ pub trait IntoResponse: Sized {
     ///
     /// let response = Json(["ok"]).with_cookie(("theme", "dark"));
     /// ```
+    #[track_caller]
     fn with_cookie(self, cookie: impl Into<crate::cookie::Cookie>) -> Response {
         self.into_response().with_cookie(cookie)
     }
@@ -80,6 +81,7 @@ pub trait IntoResponse: Sized {
     ///
     /// let response = "Signed out".without_cookie("remember");
     /// ```
+    #[track_caller]
     fn without_cookie(self, cookie: impl Into<crate::cookie::Removal>) -> Response {
         self.into_response().without_cookie(cookie)
     }
