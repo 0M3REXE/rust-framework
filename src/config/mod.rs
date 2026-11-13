@@ -507,6 +507,19 @@ mod tests {
     }
 
     #[test]
+    fn lengths_of_time_that_arent_whole_numbers_name_their_unit() {
+        let env = Env::from_iter([("SESSION_LIFETIME", "2h"), ("SERVER_SHUTDOWN_TIMEOUT", "30s")]);
+        Config::from_env(&env);
+
+        assert_eq!(
+            env.validate().unwrap_err().to_string(),
+            "the environment is invalid:\n  \
+             - `SESSION_LIFETIME` is set to `2h`, which is invalid: it isn't a whole number of minutes\n  \
+             - `SERVER_SHUTDOWN_TIMEOUT` is set to `30s`, which is invalid: it isn't a whole number of seconds"
+        );
+    }
+
+    #[test]
     fn debug_output_names_the_sections() {
         let mut config = Config::default();
         config.set(Services { stripe_key: "sk_test" });
