@@ -376,7 +376,7 @@ pub struct Field<'a> {
     /// The complete input, including fields outside the current list entry.
     pub input: &'a Map<String, Value>,
     /// The dotted path of the object declaring the rule, empty at the root.
-    pub scope: &'a str,
+    scope: &'a str,
     rules: &'a Rules,
     presentation: &'a Presentation,
     request: Option<&'a Request>,
