@@ -8,7 +8,7 @@ use axum::routing::{MethodRouter, get};
 use laravel::Application;
 use laravel::config::Env;
 use laravel::http::client;
-use laravel::time::ToSpan;
+use laravel::time::{Timestamp, ToSpan};
 
 use crate::http_client::serve;
 
@@ -66,6 +66,52 @@ async fn retry_after_sets_the_shortest_wait_before_the_next_attempt() {
             "a shorter Retry-After keeps the backoff: {:?}",
             started.elapsed()
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn retry_after_longer_than_the_timeout_returns_the_response() {
+    let app = application();
+    app.travel_to(Timestamp::from_second(1_445_412_480).unwrap());
+    app.scope(async || {
+        let http = client::fake().with(
+            "example.com/*",
+            client::sequence()
+                .push(client::response().status(429).header("retry-after", "3600"))
+                .push(
+                    client::response()
+                        .status(503)
+                        .header("retry-after", "Wed, 21 Oct 2015 07:28:30 GMT"),
+                )
+                .push(
+                    client::response()
+                        .status(503)
+                        .header("retry-after", "Wed, 21 Oct 2015 07:28:05 GMT"),
+                )
+                .push("done"),
+        );
+        let request = client::get("https://example.com/rates")
+            .retry(3, 100.milliseconds())
+            .timeout(10.seconds());
+
+        let error = request.clone().await.unwrap_err();
+        assert_eq!(
+            error.response().map(|response| response.status()),
+            Some(StatusCode::TOO_MANY_REQUESTS)
+        );
+        http.assert_sent_count(1);
+
+        let error = request.clone().await.unwrap_err();
+        assert_eq!(
+            error.response().map(|response| response.status()),
+            Some(StatusCode::SERVICE_UNAVAILABLE),
+            "the date is 30 seconds after the application's clock"
+        );
+        http.assert_sent_count(2);
+
+        assert_eq!(request.await.unwrap().text(), "done", "5 seconds fits the timeout");
+        http.assert_sent_count(4);
     })
     .await;
 }

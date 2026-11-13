@@ -7,7 +7,7 @@ use http::StatusCode;
 use super::body::Outgoing;
 use super::error::redact;
 use super::fake::{Answer, Fakes, Recording};
-use super::retry::{Retry, RetryWhen};
+use super::retry::{Retry, RetryWhen, retry_after};
 use super::service::ConfigureTransport;
 use super::stream::{Body, StreamedResponse, within};
 use super::{Client, Error, InvalidRequest, Request};
@@ -33,19 +33,34 @@ impl Prepared {
         let mut attempt = 1;
         loop {
             let (outcome, faked) = self.attempt(client, fakes.active().as_deref()).await;
+            let Some(wait) = outcome.as_ref().err().and_then(|error| self.retry_wait(error, attempt)) else {
+                return outcome;
+            };
 
-            if let (Some(retry), Err(error @ (Error::Connection(_) | Error::Status(_)))) = (self.retry, &outcome)
-                && attempt < retry.times
-                && self.retry_when.as_ref().is_none_or(|when| when(error, attempt))
-            {
-                if !faked {
-                    tokio::time::sleep(retry.backoff.delay(attempt)).await;
-                }
-                attempt += 1;
-                continue;
+            if !faked {
+                tokio::time::sleep(wait).await;
             }
+            attempt += 1;
+        }
+    }
 
-            return outcome;
+    /// How long to wait before the next attempt after `error`, or `None` when the request
+    /// shouldn't be attempted again. A `Retry-After` header can lengthen the backoff's wait.
+    fn retry_wait(&self, error: &Error, attempt: u32) -> Option<Duration> {
+        let retry = self.retry?;
+        let retryable = matches!(error, Error::Connection(_) | Error::Status(_))
+            && attempt < retry.times
+            && self.retry_when.as_ref().is_none_or(|when| when(error, attempt));
+        if !retryable {
+            return None;
+        }
+
+        let backoff = retry.backoff.delay(attempt);
+        match error.response().and_then(retry_after) {
+            // A server asking for longer than a response may take mustn't hold the request that long...
+            Some(asked) if !self.timeout.is_zero() && asked > self.timeout => None,
+            Some(asked) => Some(asked.max(backoff)),
+            None => Some(backoff),
         }
     }
 

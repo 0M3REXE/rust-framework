@@ -475,6 +475,10 @@ impl PendingRequest {
     /// attempt. An invalid request, or a stray request that a fake
     /// [prevents](super::HttpFake::prevent_stray_requests), is never retried.
     ///
+    /// A `429` or `503` response's `Retry-After` header, in seconds or as an HTTP date, sets the
+    /// shortest wait before the next attempt. When the header asks for longer than the request's
+    /// [`timeout`](Self::timeout), sending returns that response's error without waiting.
+    ///
     /// ```no_run
     /// use laravel::http::client::{self, Backoff};
     /// use laravel::time::ToSpan;

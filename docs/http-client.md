@@ -305,6 +305,8 @@ client::get("https://example.com")
 
 When every attempt fails, the request returns the last attempt's error.
 
+A rate-limited or overloaded service often says when to come back. When a `429` or `503` response has a `Retry-After` header, the client waits at least that long before the next attempt, whether the header gives a number of seconds or a date. If the service asks for longer than the request's [timeout](#timeouts), the client stops retrying and returns that response's error, so you may read the header and try again later, such as from a queued job.
+
 > [!WARNING]
 > A retry sends the same request again. Retry only requests that are safe to repeat, such as a payment with an idempotency key.
 
