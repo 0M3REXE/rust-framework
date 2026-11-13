@@ -269,26 +269,34 @@ impl Config {
         }
     }
 
-    /// Adds a section of the application's own, replacing any section of
-    /// the same type. Returns `self` to chain more sections. Replacing a [derived](derive@Section) section drops the
-    /// invalid and missing variables recorded when it was read, so they no
-    /// longer stop the application from starting.
+    /// Adds a section of the application's own, replacing any section of the same type. Returns
+    /// `self` to chain more sections. Sections that [derive `Section`](derive@Section) are set
+    /// for you, so `set` is for a section built in code, such as from a provider's
+    /// [`config`](crate::foundation::ServiceProvider::config) method:
     ///
     /// ```
     /// use laravel::config::{Config, Env};
+    /// use laravel::foundation::ServiceProvider;
     ///
     /// pub struct Services {
     ///     pub stripe_key: String,
     ///     pub mailgun_domain: Option<String>,
     /// }
     ///
-    /// pub fn configure(config: &mut Config, env: &Env) {
-    ///     config.set(Services {
-    ///         stripe_key: env.require("STRIPE_KEY"),
-    ///         mailgun_domain: env.get("MAILGUN_DOMAIN"),
-    ///     });
+    /// pub struct ServicesProvider;
+    ///
+    /// impl ServiceProvider for ServicesProvider {
+    ///     fn config(&self, config: &mut Config, env: &Env) {
+    ///         config.set(Services {
+    ///             stripe_key: env.require("STRIPE_KEY"),
+    ///             mailgun_domain: env.get("MAILGUN_DOMAIN"),
+    ///         });
+    ///     }
     /// }
     /// ```
+    ///
+    /// Replacing a derived section drops the invalid and missing variables recorded when it was
+    /// read, so they no longer stop the application from starting.
     pub fn set<T: Send + Sync + 'static>(&mut self, section: T) -> &mut Self {
         self.sections.insert(section);
         self.section_problems.shift_remove(&TypeId::of::<T>());
@@ -369,15 +377,12 @@ impl Config {
     /// setting of a package's, leaving the rest as the package set them:
     ///
     /// ```
-    /// # use laravel::config::{Config, Env};
-    /// # #[derive(Clone, Default)]
-    /// # struct InspireConfig { header: bool }
-    /// pub fn configure(config: &mut Config, _env: &Env) {
+    /// # use laravel::Application;
+    /// # #[derive(Clone, laravel::config::Section)]
+    /// # struct InspireConfig { #[env("INSPIRE_HEADER", default = true)] header: bool }
+    /// Application::configure().with_config(|config, _env| {
     ///     config.section_mut::<InspireConfig>().header = false;
-    /// }
-    /// # let mut config = Config::default();
-    /// # config.set(InspireConfig::default());
-    /// # configure(&mut config, &Env::default());
+    /// });
     /// ```
     ///
     /// A config's clones share its sections. `section_mut` copies a shared
@@ -441,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "isn't set: add it in your config files with `config.set(..)`")]
+    #[should_panic(expected = "isn't set: derive `laravel::config::Section` for it, or set it with `config.set(..)`")]
     fn reading_a_missing_section_panics() {
         let _ = Config::default().section::<Services>();
     }
@@ -464,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "isn't set: add it in your config files with `config.set(..)`")]
+    #[should_panic(expected = "isn't set: derive `laravel::config::Section` for it, or set it with `config.set(..)`")]
     fn changing_a_missing_section_panics() {
         Config::default().section_mut::<Services>();
     }

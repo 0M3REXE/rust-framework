@@ -86,7 +86,8 @@ impl<T: Send + Sync + 'static> crate::container::__Dependency for Section<T> {
 
 pub(super) fn missing<T>() -> String {
     format!(
-        "the config section `{}` isn't set: add it in your config files with `config.set(..)`",
+        "the config section `{}` isn't set: derive `laravel::config::Section` for it, or set it with \
+         `config.set(..)` in `with_config`",
         type_name::<T>()
     )
 }
