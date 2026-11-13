@@ -834,6 +834,33 @@ async fn parser_errors_have_consistent_headlines_and_preserve_validation_details
         .assert_error_output_contains("\n\nUsage:");
 }
 
+#[tokio::test]
+async fn parser_errors_show_the_invoked_commands_usage_rather_than_the_arguments_used_so_far() {
+    let app = configure()
+        .with_commands(|commands, _| {
+            commands.add::<ParserProbe>().add::<SendEmails>();
+        })
+        .create();
+    for (command, usage) in [
+        ("parser:probe --right --nope", "Usage: app parser:probe [OPTIONS]"),
+        ("parser:probe -v --nope", "Usage: app parser:probe [OPTIONS]"),
+        ("parser:probe --left --right", "Usage: app parser:probe [OPTIONS]"),
+        ("mail:send 42 --nope", "Usage: app mail:send [OPTIONS] <USER>"),
+        ("-v mail:send", "Usage: app mail:send [OPTIONS] <USER>"),
+        ("list -q -v", "Usage: app list [OPTIONS]"),
+        ("rouet:list", "Usage: app [OPTIONS] <COMMAND>"),
+    ] {
+        let result = app.command(command).await;
+        result.assert_exit_code(2);
+        let shown = result
+            .error_output()
+            .lines()
+            .find(|line| line.starts_with("Usage:"))
+            .unwrap_or_else(|| panic!("{}", result.error_output()));
+        assert_eq!(shown, usage, "{command}");
+    }
+}
+
 #[derive(clap::Parser)]
 #[command(name = "mail:send")]
 struct Replacement;
