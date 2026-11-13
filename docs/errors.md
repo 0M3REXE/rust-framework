@@ -396,17 +396,19 @@ exceptions.render(|error: &PaymentError, request, status| {
 <a name="adjusting-every-error-response"></a>
 ### Adjusting every error response
 
-To change every rendered error response, use `respond`. It receives the rendered response, the error, and the request, and returns the response to send. This responder sends a user whose form expired back to the form with a message, instead of showing the `419` page:
+To change every rendered error response, use `respond`. It receives the rendered response, the error, and the request, and returns the response to send. This responder keeps browsers and proxies from caching error responses, so a page that failed once doesn't keep showing its error after you fix it:
 
 ```rust
-exceptions.respond(|response, _error, _request| {
-    if response.status() == 419 {
-        return Redirect::back().with("message", "The page expired. Please try again.").into_response();
-    }
+use laravel::http::{HeaderValue, header};
+
+exceptions.respond(|mut response, _error, _request| {
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
 
     response
 });
 ```
+
+An Inertia application may also use a responder to send users whose page expired back to the form with a message, instead of showing the `419` page. See [Expired pages](inertia.md#expired-pages).
 
 <a name="keeping-input-out-of-old-input"></a>
 ### Keeping input out of old input
