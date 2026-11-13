@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
@@ -7,17 +7,30 @@ use axum::response::IntoResponse;
 use axum::routing::{MethodRouter, get};
 use laravel::Application;
 use laravel::config::Env;
-use laravel::http::client;
+use laravel::http::client::{self, Backoff};
 use laravel::time::{Timestamp, ToSpan};
 
 use crate::http_client::serve;
 
-async fn server() -> String {
+async fn server() -> (String, Arc<AtomicUsize>) {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let unavailable = Arc::clone(&hits);
     let router = axum::Router::new()
         .route("/limited", fails_once(StatusCode::TOO_MANY_REQUESTS, "1"))
-        .route("/ready", fails_once(StatusCode::SERVICE_UNAVAILABLE, "0"));
+        .route("/ready", fails_once(StatusCode::SERVICE_UNAVAILABLE, "0"))
+        .route(
+            "/slow",
+            get(|| async { tokio::time::sleep(Duration::from_secs(5)).await }),
+        )
+        .route(
+            "/unavailable",
+            get(move || async move {
+                unavailable.fetch_add(1, Ordering::SeqCst);
+                StatusCode::SERVICE_UNAVAILABLE
+            }),
+        );
 
-    serve(router).await
+    (serve(router).await, hits)
 }
 
 /// A route that answers its first request with `status` and a `Retry-After` header, and later ones with `done`...
@@ -41,7 +54,7 @@ fn application() -> Application {
 
 #[tokio::test]
 async fn retry_after_sets_the_shortest_wait_before_the_next_attempt() {
-    let url = server().await;
+    let (url, _) = server().await;
     let app = application();
     app.scope(async || {
         let started = Instant::now();
@@ -114,4 +127,101 @@ async fn retry_after_longer_than_the_timeout_returns_the_response() {
         http.assert_sent_count(4);
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_total_timeout_cuts_an_attempt_short() {
+    let (url, _) = server().await;
+    let app = application();
+    app.scope(async || {
+        let started = Instant::now();
+        let error = client::get(format!("{url}/slow"))
+            .timeout(10.seconds())
+            .retry(3, Duration::ZERO)
+            .total_timeout(200.milliseconds())
+            .await
+            .unwrap_err();
+
+        assert!(error.is_timeout(), "{error:?}");
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn retries_stop_when_the_next_wait_would_outlast_the_total_timeout() {
+    let (url, hits) = server().await;
+    let app = application();
+    app.scope(async || {
+        let started = Instant::now();
+        let error = client::get(format!("{url}/unavailable"))
+            .retry(5, Backoff::exponential(100.milliseconds()))
+            .total_timeout(250.milliseconds())
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error.response().map(|response| response.status()),
+            Some(StatusCode::SERVICE_UNAVAILABLE)
+        );
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "the second wait of 200ms doesn't fit");
+        assert!(
+            started.elapsed() < Duration::from_millis(250),
+            "{:?}",
+            started.elapsed()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_total_timeout_bounds_retry_after_instead_of_the_timeout() {
+    let app = application();
+    app.scope(async || {
+        let http = client::fake().with(
+            "example.com/*",
+            client::sequence()
+                .push(client::response().status(429).header("retry-after", "30"))
+                .push("done")
+                .push(client::response().status(429).header("retry-after", "600")),
+        );
+        let request = client::get("https://example.com/rates")
+            .timeout(1.second())
+            .retry(3, 100.milliseconds())
+            .total_timeout(5.minutes());
+
+        let response = request.clone().await.unwrap();
+        assert_eq!(
+            response.text(),
+            "done",
+            "30 seconds is longer than the timeout but fits the total"
+        );
+        http.assert_sent_count(2);
+
+        let error = request.await.unwrap_err();
+        assert_eq!(
+            error.response().map(|response| response.status()),
+            Some(StatusCode::TOO_MANY_REQUESTS)
+        );
+        http.assert_sent_count(3);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_request_span_counts_its_resends() {
+    let (lines, _guard) = crate::logging::Lines::capture();
+    let app = application();
+    app.scope(async || {
+        let _http = client::fake().with("example.com/*", client::sequence().push(503).push(503).push("done"));
+
+        client::get("https://example.com/feed")
+            .retry(3, Duration::ZERO)
+            .await
+            .unwrap();
+    })
+    .await;
+
+    let line = lines.find("GET https://example.com/feed 200");
+    assert_eq!(line["span"]["http.request.resend_count"], 2, "{line:#}");
 }

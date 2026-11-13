@@ -307,6 +307,21 @@ When every attempt fails, the request returns the last attempt's error.
 
 A rate-limited or overloaded service often says when to come back. When a `429` or `503` response has a `Retry-After` header, the client waits at least that long before the next attempt, whether the header gives a number of seconds or a date. If the service asks for longer than the request's [timeout](#timeouts), the client stops retrying and returns that response's error, so you may read the header and try again later, such as from a queued job.
 
+Each attempt has its own [timeout](#timeouts), so five attempts that each take up to 10 seconds, plus the waits between them, can keep a page waiting for over a minute. To limit the attempts and the waits together, use `total_timeout`. Each attempt then gets the time that's left when that's shorter than its timeout, and the request stops retrying when the next wait wouldn't end in time:
+
+```rust
+use laravel::http::client::{self, Backoff};
+use laravel::prelude::*;
+
+client::get("https://api.github.com/users/taylorotwell")
+    .timeout(2.seconds())
+    .retry(5, Backoff::exponential(200.milliseconds()))
+    .total_timeout(5.seconds())
+    .await?;
+```
+
+With a total timeout, the client waits as long as a `Retry-After` header asks whenever the wait ends in time, even when it's longer than one attempt's timeout.
+
 > [!WARNING]
 > A retry sends the same request again. Retry only requests that are safe to repeat, such as a payment with an idempotency key.
 

@@ -19,6 +19,7 @@ pub(super) struct Prepared {
     pub(super) head: Request,
     pub(super) body: Outgoing,
     pub(super) timeout: Duration,
+    pub(super) total_timeout: Duration,
     pub(super) streaming: bool,
     pub(super) ensure_successful: bool,
     pub(super) retry: Option<Retry>,
@@ -30,23 +31,49 @@ pub(super) struct Prepared {
 impl Prepared {
     /// Send the request with `client`, attempting it again while it fails and its retries allow.
     pub(super) async fn send(&self, client: &Client, fakes: &Fakes) -> Result<StreamedResponse, Error> {
+        let deadline = Some(self.total_timeout)
+            .filter(|total| !total.is_zero())
+            .and_then(|total| Instant::now().checked_add(total));
         let mut attempt = 1;
         loop {
-            let (outcome, faked) = self.attempt(client, fakes.active().as_deref()).await;
-            let Some(wait) = outcome.as_ref().err().and_then(|error| self.retry_wait(error, attempt)) else {
+            let limit = self.attempt_timeout(deadline);
+            let (outcome, faked) = self.attempt(client, limit, fakes.active().as_deref()).await;
+            let Some(wait) = outcome
+                .as_ref()
+                .err()
+                .and_then(|error| self.retry_wait(error, attempt, deadline))
+            else {
                 return outcome;
             };
 
             if !faked {
                 tokio::time::sleep(wait).await;
             }
+            tracing::Span::current().record("http.request.resend_count", i64::from(attempt));
             attempt += 1;
+        }
+    }
+
+    /// How long an attempt starting now may take: its timeout, cut to what's left before `deadline`.
+    fn attempt_timeout(&self, deadline: Option<Instant>) -> Duration {
+        let Some(deadline) = deadline else {
+            return self.timeout;
+        };
+        // Zero means no limit, so an attempt that starts with no time left still gets the shortest one...
+        let left = deadline
+            .saturating_duration_since(Instant::now())
+            .max(Duration::from_nanos(1));
+
+        if self.timeout.is_zero() {
+            left
+        } else {
+            left.min(self.timeout)
         }
     }
 
     /// How long to wait before the next attempt after `error`, or `None` when the request
     /// shouldn't be attempted again. A `Retry-After` header can lengthen the backoff's wait.
-    fn retry_wait(&self, error: &Error, attempt: u32) -> Option<Duration> {
+    fn retry_wait(&self, error: &Error, attempt: u32, deadline: Option<Instant>) -> Option<Duration> {
         let retry = self.retry?;
         let retryable = matches!(error, Error::Connection(_) | Error::Status(_))
             && attempt < retry.times
@@ -56,19 +83,27 @@ impl Prepared {
         }
 
         let backoff = retry.backoff.delay(attempt);
-        match error.response().and_then(retry_after) {
+        let asked = error.response().and_then(retry_after);
+        let wait = asked.map_or(backoff, |asked| asked.max(backoff));
+        let fits = match deadline {
+            Some(deadline) => Instant::now().checked_add(wait).is_some_and(|resume| resume < deadline),
             // A server asking for longer than a response may take mustn't hold the request that long...
-            Some(asked) if !self.timeout.is_zero() && asked > self.timeout => None,
-            Some(asked) => Some(asked.max(backoff)),
-            None => Some(backoff),
-        }
+            None => asked.is_none_or(|asked| self.timeout.is_zero() || asked <= self.timeout),
+        };
+
+        fits.then_some(wait)
     }
 
     /// Send one attempt, and say whether a fake answered it rather than the network.
-    async fn attempt(&self, client: &Client, fake: Option<&Recording>) -> (Result<StreamedResponse, Error>, bool) {
+    async fn attempt(
+        &self,
+        client: &Client,
+        limit: Duration,
+        fake: Option<&Recording>,
+    ) -> (Result<StreamedResponse, Error>, bool) {
         let started = Instant::now();
         let (outcome, faked, sent) = match fake {
-            None => (self.dispatch(client).await, false, None),
+            None => (self.dispatch(client, limit).await, false, None),
             Some(recording) => {
                 let sent = match self.body.snapshot(self.head.clone()).await {
                     Ok(sent) => sent,
@@ -76,7 +111,7 @@ impl Prepared {
                 };
                 let (outcome, faked) = match recording.answer(&sent) {
                     Answer::Faked(outcome) => (outcome.map(StreamedResponse::from), true),
-                    Answer::Allowed => (self.dispatch(client).await, false),
+                    Answer::Allowed => (self.dispatch(client, limit).await, false),
                     Answer::Stray(error) => return (Err(error), true),
                 };
                 (outcome, faked, Some((recording, sent)))
@@ -108,7 +143,8 @@ impl Prepared {
         (outcome, faked)
     }
 
-    async fn dispatch(&self, client: &Client) -> Result<StreamedResponse, Error> {
+    /// Send the request over the network, waiting up to `limit` for the response, or for a streamed one to begin.
+    async fn dispatch(&self, client: &Client, limit: Duration) -> Result<StreamedResponse, Error> {
         let (url, timeout) = (&self.head.url, self.timeout);
         let transport = client
             .transport(self)
@@ -120,7 +156,7 @@ impl Prepared {
         let builder = self.body.apply(&self.head, builder).await?;
 
         // A stream's body is handed over unread, and its timeout limits each wait for more...
-        within(timeout, url, async {
+        within(limit, url, async {
             let response = builder.send().await?;
             let (status, headers, url) = (response.status(), response.headers().clone(), response.url().clone());
             let body = if self.streaming {
