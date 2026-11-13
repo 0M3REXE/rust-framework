@@ -152,7 +152,7 @@ Sometimes you want to stop checking a field after its first failure. Add `bail` 
 title: String,
 ```
 
-`bail` stops only its own field. Other fields keep validating, so the user still sees every field that needs fixing. When `required` or another [presence rule](#presence-and-acceptance) fails, Laravel skips the rest of that field's rules even without `bail`.
+`bail` stops only its own field. Other fields keep validating, so the user still sees every field that needs fixing. When a [presence rule](#presence-and-acceptance) such as `required` fails, Laravel skips the rest of that field's rules even without `bail`. `prohibited` is the exception.
 
 <a name="validation-responses"></a>
 ### Validation responses
@@ -800,7 +800,7 @@ Rust's regex syntax doesn't support look-around or backreferences.
 | `accepted` | `"yes"`, `"on"`, `"1"`, `1`, `true`, or `"true"` |
 | `declined` | `"no"`, `"off"`, `"0"`, `0`, `false`, or `"false"` |
 
-An empty value is `null`, blank text, or an empty list. Unlike other rules, these rules check fields that are missing or empty. When one fails, Laravel skips the field's later rules. Rules that apply only when another field has a value, such as `required_if`, are in [Conditional rules](#conditional-rules).
+An empty value is `null`, blank text, or an empty list. Unlike other rules, these rules check fields that are missing or empty. When one fails, Laravel skips the field's later rules. `prohibited` is the exception, so a prohibited field that's also malformed shows both errors. Rules that apply only when another field has a value, such as `required_if`, are in [Conditional rules](#conditional-rules).
 
 Use `accepted` for a checkbox that the user must tick, such as accepting your terms of service. A browser doesn't submit an unchecked checkbox at all, so give an optional checkbox's `bool` field `#[serde(default)]`. Without it, an unchecked box fails with "The newsletter field is required.":
 
