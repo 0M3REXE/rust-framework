@@ -1084,6 +1084,22 @@ async fn interleaved_domain_fallbacks_follow_registration_order() {
 }
 
 #[tokio::test]
+async fn a_later_fallback_for_the_same_prefix_replaces_an_earlier_one() {
+    let app = configure(|route| {
+        route.fallback(|| async { "package" });
+        route.prefix("/api").group(|route| {
+            route.fallback(|| async { "api" });
+        });
+        route.fallback(|| async { "application" });
+    })
+    .create();
+
+    app.get("/missing").await.assert_see("application");
+    app.get("/api/missing").await.assert_see("api");
+    assert_eq!(app.routes().len(), 2);
+}
+
+#[tokio::test]
 async fn optional_parameters_can_be_collected_as_named_pairs() {
     let app = configure(|route| {
         route.get("/archive/{year?}/{month?}", pairs);

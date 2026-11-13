@@ -511,6 +511,7 @@ fn partition(files: RouteFiles, middleware: &MiddlewareConfig) -> (RouteTable, I
             .push((order, route));
     }
 
+    // A later fallback for the same prefix, such as the application's after a package's, replaces it...
     let mut fallbacks = IndexMap::new();
     for route in files.fallbacks {
         fallbacks.insert((route.domain.clone(), route.uri.clone()), route);
