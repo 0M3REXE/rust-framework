@@ -112,13 +112,9 @@ impl Entry {
                 }
                 return Ok(Self::NamedCustom(ident, rule));
             }
-            if let Some(alternative) = rule_alternative(&name)
-                && (name == "in" || !lookahead.peek(syn::token::Paren))
-            {
-                return Err(syn::Error::new(
-                    ident.span(),
-                    format!("unknown validation rule `{name}`; {alternative}"),
-                ));
+            // `in` is a keyword, so it can't start a custom rule's expression.
+            if name == "in" {
+                return Err(unknown_rule(&ident));
             }
         }
         let expression: Expr = input.parse()?;
@@ -207,33 +203,16 @@ fn unknown_rule_name(expression: &Expr) -> Option<&syn::Ident> {
     (path.qself.is_none() && ident.to_string().starts_with(|c: char| c.is_ascii_lowercase())).then_some(ident)
 }
 
+/// The error for a rule name that's neither a built-in rule nor a field setting.
 fn unknown_rule(ident: &syn::Ident) -> syn::Error {
     let name = ident.to_string();
-    let help = match (
-        rule_alternative(&name),
-        closest(&name, BUILTINS.iter().map(|rule| rule.name).chain(FIELD_SETTINGS)),
-    ) {
-        (Some(alternative), _) => alternative.to_owned(),
-        (None, Some(candidate)) => format!("did you mean `{candidate}`?"),
-        (None, None) => "custom rules are types or expressions, such as `Slug` or `Slug::new()`".to_owned(),
+    // A two-letter name, such as `in`, is one edit from unrelated rules, such as `ip`...
+    let candidates = BUILTINS.iter().map(|rule| rule.name).chain(FIELD_SETTINGS);
+    let message = match closest(&name, candidates).filter(|_| name.len() > 2) {
+        Some(candidate) => format!("validation rule `{name}` doesn't exist; did you mean `{candidate}`?"),
+        None => format!("validation rule `{name}` doesn't exist"),
     };
-    syn::Error::new(ident.span(), format!("unknown validation rule `{name}`; {help}"))
-}
-
-fn rule_alternative(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "min" => "use `min_length`, `min_items` or `min_value`",
-        "max" => "use `max_length`, `max_items` or `max_value`",
-        "length" | "size" => "use `min_length` and `max_length`, as in `min_length = 40, max_length = 40`",
-        "in" => "use `one_of`",
-        "not_in" => "use `not_one_of`",
-        "nullable" => "declare the field as `Option<T>`",
-        "sometimes" => "declare the field as `Sometimes<T>`",
-        "integer" | "numeric" => "declare the field with a numeric type, such as `u32` or `f64`",
-        "boolean" => "declare the field as `bool`",
-        "array" => "declare the field as a `Vec` or map",
-        _ => return None,
-    })
+    syn::Error::new(ident.span(), message)
 }
 
 pub(super) fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
