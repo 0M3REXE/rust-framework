@@ -510,13 +510,17 @@ async fn domains_and_optional_parameters_work_together_with_links_and_redirects(
             laravel::url::route(page, [("account", "acme"), ("tab", "all")]).unwrap(),
             "http://acme.example.com:8000/posts?tab=all"
         );
-        assert!(
-            laravel::url::route(page, ())
-                .unwrap_err()
-                .to_string()
-                .contains("account")
+        assert_eq!(
+            laravel::url::route(page, ()).unwrap_err().to_string(),
+            "missing parameter `account` for `integration::routing::page` ({account}.example.com/posts/{page?})"
         );
-        assert!(laravel::url::route(page, [("account", "evil.com")]).is_err());
+        assert_eq!(
+            laravel::url::route(page, [("account", "evil.com")])
+                .unwrap_err()
+                .to_string(),
+            "parameter `account` for `integration::routing::page` ({account}.example.com/posts/{page?}) can't be \
+             filled: `evil.com` isn't a single host label"
+        );
     })
     .await;
 }
@@ -562,7 +566,10 @@ async fn urls_given_more_parameters_than_the_route_has_fail() {
             laravel::url::route(comment, (1, 2)).unwrap_err().to_string(),
             "unused parameter `2` for `integration::routing::comment` (/comments/{comment})"
         );
-        assert!(laravel::url::route(page, ("acme", 2, 3)).is_err());
+        assert_eq!(
+            laravel::url::route(page, ("acme", 2, 3)).unwrap_err().to_string(),
+            "unused parameter `3` for `integration::routing::page` ({account}.example.com/posts/{page?})"
+        );
         assert!(laravel::url::signed_route(comment, (1, 2)).is_err());
     })
     .await;
@@ -1074,6 +1081,22 @@ async fn interleaved_domain_fallbacks_follow_registration_order() {
         .header("host", "admin.example.com")
         .await
         .assert_see("specific");
+}
+
+#[tokio::test]
+async fn a_later_fallback_for_the_same_prefix_replaces_an_earlier_one() {
+    let app = configure(|route| {
+        route.fallback(|| async { "package" });
+        route.prefix("/api").group(|route| {
+            route.fallback(|| async { "api" });
+        });
+        route.fallback(|| async { "application" });
+    })
+    .create();
+
+    app.get("/missing").await.assert_see("application");
+    app.get("/api/missing").await.assert_see("api");
+    assert_eq!(app.routes().len(), 2);
 }
 
 #[tokio::test]
