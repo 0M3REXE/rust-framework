@@ -897,13 +897,10 @@ impl<K: MorphField> IntoEager<K::Parent> for MorphEager<K> {
 impl<K: MorphField> Loader<K::Parent> for MorphEager<K> {
     fn load<'a>(
         &'a self,
-        models: &'a mut [K::Parent],
+        models: &'a mut [&mut K::Parent],
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let mut parents: Vec<&mut K::Parent> = models.iter_mut().collect();
-            self.load_into(&mut parents, location).await
-        })
+        Box::pin(self.load_into(models, location))
     }
 
     fn load_missing<'a>(

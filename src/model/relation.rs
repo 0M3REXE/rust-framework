@@ -538,7 +538,7 @@ tuple_eager!(A a, B b, C c, D d, E e, F f, G g, H h);
 
 /// Puts what one `with` or `with_count` asked for into the models a query returned.
 pub(crate) trait Loader<M>: Send + Sync {
-    fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>>;
+    fn load<'a>(&'a self, models: &'a mut [&mut M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>>;
 
     /// What `load` puts into the models, put only into the models that don't hold it yet.
     fn load_missing<'a>(
@@ -565,7 +565,7 @@ pub(super) fn add<M>(loaders: &mut Vec<Arc<dyn Loader<M>>>, loader: Arc<dyn Load
 }
 
 impl<M: Model, N: Model> Loader<M> for Eager<M, N> {
-    fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
+    fn load<'a>(&'a self, models: &'a mut [&mut M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
         self.relation.load(models, self.related.query.clone(), location)
     }
 
@@ -602,15 +602,11 @@ struct Aggregated<M: Model, N: Model> {
 }
 
 impl<M: Model, N: Model> Loader<M> for Aggregated<M, N> {
-    fn load<'a>(&'a self, models: &'a mut [M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let mut models: Vec<&mut M> = models.iter_mut().collect();
-            let query = self.eager.related.query.clone();
-            self.eager
-                .relation
-                .aggregate(&mut models, query, &self.aggregate, false, location)
-                .await
-        })
+    fn load<'a>(&'a self, models: &'a mut [&mut M], location: &'static Location<'static>) -> BoxFuture<'a, Result<()>> {
+        let query = self.eager.related.query.clone();
+        self.eager
+            .relation
+            .aggregate(models, query, &self.aggregate, false, location)
     }
 
     fn load_missing<'a>(
@@ -850,8 +846,9 @@ pub(super) async fn load_all<M>(
     if models.is_empty() {
         return Ok(());
     }
+    let mut models: Vec<&mut M> = models.iter_mut().collect();
     for loader in loaders {
-        loader.load(models, location).await?;
+        loader.load(&mut models, location).await?;
     }
 
     Ok(())
@@ -1102,7 +1099,7 @@ pub trait AnyRelation<P: Model, N: Model>: Send + Sync + 'static {
 
     fn load<'a>(
         &'a self,
-        parents: &'a mut [P],
+        parents: &'a mut [&mut P],
         query: Builder<N>,
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>>;
@@ -1874,14 +1871,11 @@ where
 
     fn load<'a>(
         &'a self,
-        parents: &'a mut [P],
+        parents: &'a mut [&mut P],
         query: Builder<N>,
         location: &'static Location<'static>,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move {
-            let mut parents: Vec<&mut P> = parents.iter_mut().collect();
-            self.load_into(&mut parents, query, location).await
-        })
+        Box::pin(self.load_into(parents, query, location))
     }
 
     fn aggregate<'a>(
