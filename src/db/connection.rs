@@ -2,13 +2,12 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use sqlx::Pool;
 use sqlx::pool::PoolConnection;
 
 use crate::{Error, Result};
 
 use super::callbacks::Enclosing;
-use super::pools::Pools;
+use super::pools::{Lease, Pools};
 use super::query::Source;
 use super::routing::RoutingState;
 use super::transaction::Joined;
@@ -132,40 +131,24 @@ impl<DB: Backend> Connection<DB> {
         &self.entry.config
     }
 
-    /// Return the writer's native `SQLx` pool. The pool opens no connection until you acquire one.
-    ///
-    /// Queries on the native pool skip query listeners, sticky-read tracking, and lost-connection
-    /// failover. A pool that outlives every handle to this connection stays open until its own last
-    /// clone drops.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the writer's URL or pool settings are invalid, or the pool is closed.
-    pub async fn pool(&self) -> Result<Pool<DB>> {
-        self.entry
-            .pools()
+    /// The writer's `SQLx` pool, for tests that watch pools open and close.
+    #[cfg(test)]
+    pub(crate) async fn native_pool(&self) -> Result<sqlx::Pool<DB>> {
+        let pools = self.entry.pools();
+        pools
             .writer
-            .pool::<DB>(&self.entry, self.entry.config.write.as_ref(), None)
+            .native_pool::<DB>(&self.entry, self.entry.config.write.as_ref())
             .await
     }
 
-    /// Return the native `SQLx` pool a read would use now: a reader, or the writer when sticky
-    /// writes, [`use_write_connection_when_reading`](Self::use_write_connection_when_reading), or a
-    /// transaction send reads there. Outside an application context, it returns the writer's pool.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the chosen endpoint's configuration is invalid, or its pool is closed.
-    pub async fn read_pool(&self) -> Result<Pool<DB>> {
-        let state = self.entry.routing();
-        match &self.entry.pools().reader {
-            Some(reader) if !self.uses_writer(state.as_deref(), false) => {
-                reader
-                    .pool::<DB>(&self.entry, self.entry.config.read.as_ref(), state.as_deref())
-                    .await
-            }
-            _ => self.pool().await,
-        }
+    /// The reader's `SQLx` pool, for tests that watch pools open and close.
+    #[cfg(test)]
+    pub(crate) async fn native_read_pool(&self) -> Result<sqlx::Pool<DB>> {
+        let pools = self.entry.pools();
+        let reader = pools.reader.as_ref().expect("the connection has a reader");
+        reader
+            .native_pool::<DB>(&self.entry, self.entry.config.read.as_ref())
+            .await
     }
 
     fn uses_writer(&self, state: Option<&RoutingState>, force_write: bool) -> bool {
@@ -191,12 +174,24 @@ impl<DB: Backend> Connection<DB> {
                 self.entry.name
             )));
         }
+        Ok(self.acquire_from(Side::Writer).await?.into_native())
+    }
+
+    /// Lease a writer connection for the framework's own queries and transactions.
+    pub(super) async fn lease(&self) -> Result<Lease<DB>> {
+        if self.joined(None)?.is_some() {
+            return Err(crate::error::fail(format!(
+                "database connection `{}` has a transaction open, and a connection from its pool would work \
+                 outside it",
+                self.entry.name
+            )));
+        }
         self.acquire_from(Side::Writer).await
     }
 
     /// Acquire from `side`'s pools. A lost connection replaces the pools and closes the old ones,
     /// which fails every wait on them, so a closed wait moves to the new pools...
-    async fn acquire_from(&self, side: Side<'_>) -> Result<PoolConnection<DB>> {
+    async fn acquire_from(&self, side: Side<'_>) -> Result<Lease<DB>> {
         let pools = self.entry.pools();
         let acquired = self.acquire_in(&pools, side).await;
         let current = self.entry.pools();
@@ -211,7 +206,7 @@ impl<DB: Backend> Connection<DB> {
         }
     }
 
-    async fn acquire_in(&self, pools: &Pools, side: Side<'_>) -> Result<PoolConnection<DB>> {
+    async fn acquire_in(&self, pools: &Pools, side: Side<'_>) -> Result<Lease<DB>> {
         let config = &self.entry.config;
         let (group, endpoint, state) = match (side, &pools.reader, &pools.outside_transaction) {
             (Side::Reader(state), Some(reader), _) => (reader, config.read.as_ref(), state),
@@ -262,15 +257,11 @@ impl<DB: Backend> Connection<DB> {
         (attempts, DB::retryable)
     }
 
-    pub(super) async fn acquire_read(
-        &self,
-        state: Option<&RoutingState>,
-        force_write: bool,
-    ) -> Result<PoolConnection<DB>> {
+    pub(super) async fn acquire_read(&self, state: Option<&RoutingState>, force_write: bool) -> Result<Lease<DB>> {
         if self.entry.pools().reader.is_some() && !self.uses_writer(state, force_write) {
             return self.acquire_from(Side::Reader(state)).await;
         }
-        self.acquire().await
+        self.lease().await
     }
 
     /// Begin a transaction on one writer connection, which you commit or roll back yourself.
@@ -297,7 +288,7 @@ impl<DB: Backend> Connection<DB> {
         }
         self.entry.before_transaction(0)?;
         for attempt in 0..2 {
-            let result = Transaction::new(self.clone(), super::transaction::share(self.acquire().await?), None).await;
+            let result = Transaction::new(self.clone(), super::transaction::share(self.lease().await?), None).await;
             match result {
                 Err(error) if attempt == 0 && super::is_lost_connection(&error) => self.disconnect(),
                 result => return result,
@@ -504,7 +495,7 @@ impl<DB: Backend> Connection<DB> {
             return Ok((self.begin().await?, None));
         }
         self.entry.before_transaction(0)?;
-        let pinned = super::transaction::share(self.acquire().await?);
+        let pinned = super::transaction::share(self.lease().await?);
         let off = super::transaction::ForeignKeysOff::turn_off(&pinned).await?;
         Ok((Transaction::new(self.clone(), pinned, None).await?, off))
     }
