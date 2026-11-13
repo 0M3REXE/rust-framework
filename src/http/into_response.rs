@@ -143,7 +143,6 @@ macro_rules! from_axum {
 
 from_axum!(
     (),
-    Infallible,
     StatusCode,
     HeaderMap,
     http::response::Parts,
@@ -164,6 +163,12 @@ from_axum!(
 
 #[cfg(feature = "inertia")]
 from_axum!(::inertia::Response);
+
+impl IntoResponse for Infallible {
+    fn into_response(self) -> Response {
+        match self {}
+    }
+}
 
 impl<T: Serialize> IntoResponse for axum::Json<T> {
     fn into_response(self) -> Response {
