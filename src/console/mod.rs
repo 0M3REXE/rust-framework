@@ -495,23 +495,27 @@ impl Commands {
     ) -> Result<u8> {
         let definition = self.definition();
         let mut root = arguments::with_local_verbosity(definition.clone());
-        let input = || std::iter::once(program.clone()).chain(arguments.iter().cloned());
-        let mut matches = match root.try_get_matches_from_mut(input()) {
+        let input: Vec<_> = std::iter::once(program).chain(arguments).collect();
+        let parsed = root.try_get_matches_from_mut(&input).and_then(|matches| {
+            if matches.get_flag("quiet") && verbosity::verbose_count(&matches) > 0 {
+                Err(arguments::quiet_with_verbose(&root))
+            } else {
+                Ok(matches)
+            }
+        });
+        let mut matches = match parsed {
             Ok(matches) => matches,
-            Err(error) => return Ok(arguments::render_parse_error(&error, &definition, input(), console)),
+            Err(error) => {
+                let bin_name = root.get_bin_name().unwrap_or("app");
+                return Ok(arguments::render_parse_error(
+                    error,
+                    &definition,
+                    bin_name,
+                    &input,
+                    console,
+                ));
+            }
         };
-
-        if matches.get_flag("quiet") && verbosity::verbose_count(&matches) > 0 {
-            let error = clap::Error::raw(
-                clap::error::ErrorKind::ArgumentConflict,
-                "argument `--quiet` can't be used with `--verbose`",
-            )
-            .format(&mut root);
-
-            console.argument_error(&error);
-
-            return Ok(2);
-        }
 
         console.set_verbosity(Verbosity::from_matches(&matches));
 
