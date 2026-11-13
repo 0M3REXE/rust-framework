@@ -564,7 +564,10 @@ impl Disk {
     pub async fn make_directory(&self, path: &str) -> Result<()> {
         let path = normalize(path, false)?;
         match self.write_store() {
-            Store::Local(local) => local.make_directory(&path).await,
+            Store::Local(local) => local
+                .make_directory(&path)
+                .await
+                .map_err(|error| local.failed("create", &path, error)),
             #[cfg(feature = "s3")]
             Store::S3(s3) => s3.make_directory(&path).await,
         }
@@ -606,7 +609,10 @@ impl Disk {
     pub async fn delete_directory(&self, path: &str) -> Result<()> {
         let path = normalize(path, false)?;
         match &*self.0 {
-            Backend::Store(Store::Local(local)) => local.delete_directory(&path).await,
+            Backend::Store(Store::Local(local)) => local
+                .delete_directory(&path)
+                .await
+                .map_err(|error| local.failed("delete", &path, error)),
             #[cfg(feature = "s3")]
             Backend::Store(Store::S3(s3)) => s3.delete_directory(&path).await,
             Backend::ReadThrough { primary, fallback, .. } => {
@@ -670,7 +676,10 @@ impl Disk {
 impl Store {
     pub(crate) async fn read_range(&self, path: &str, range: Option<&str>) -> Result<ReadFile> {
         match self {
-            Self::Local(local) => local.read_range(path, range).await,
+            Self::Local(local) => local
+                .read_range(path, range)
+                .await
+                .map_err(|error| local.failed("read", path, error)),
             #[cfg(feature = "s3")]
             Self::S3(s3) => s3.read_range(path, range).await,
         }
@@ -678,7 +687,10 @@ impl Store {
 
     async fn write(&self, path: &str, stream: ByteStream) -> Result<()> {
         match self {
-            Self::Local(local) => local.write(path, stream).await,
+            Self::Local(local) => local
+                .write(path, stream)
+                .await
+                .map_err(|error| local.failed("write", path, error)),
             #[cfg(feature = "s3")]
             Self::S3(s3) => s3.write(path, stream).await,
         }
@@ -686,7 +698,10 @@ impl Store {
 
     async fn metadata(&self, path: &str) -> Result<Metadata> {
         match self {
-            Self::Local(local) => local.metadata(path).await,
+            Self::Local(local) => local
+                .metadata(path)
+                .await
+                .map_err(|error| local.failed("read", path, error)),
             #[cfg(feature = "s3")]
             Self::S3(s3) => s3.metadata(path).await,
         }
@@ -694,7 +709,10 @@ impl Store {
 
     async fn delete(&self, path: &str) -> Result<()> {
         match self {
-            Self::Local(local) => local.delete(path).await,
+            Self::Local(local) => local
+                .delete(path)
+                .await
+                .map_err(|error| local.failed("delete", path, error)),
             #[cfg(feature = "s3")]
             Self::S3(s3) => s3.delete(path).await,
         }
