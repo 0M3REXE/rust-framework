@@ -13,13 +13,11 @@
 //! middleware. Headers returned alongside an error, such as
 //! `([(header::RETRY_AFTER, "60")], abort(429))`, stay on the response.
 //!
-//! Outside debug mode, a response's message is only its status's reason, such
-//! as "Not Found" or "Content Too Large", and a failure's is "Server Error".
-//! The exception is invalid input, whose field messages are for the user who
-//! filled in the form. In debug mode, a client error's message is the message
-//! of the error that set its status: the `abort` message, or the message of
-//! the error whose type has the status, without its
-//! [context](crate::Error::context).
+//! A client error's message is the message of the error that set its status:
+//! the `abort` message, or the message of the error whose type has the status.
+//! [Context](crate::Error::context) is left out. Outside debug mode, a
+//! failure's message is "Server Error", and a missing row's, from
+//! `ModelNotFound` or `RecordNotFound`, is "Not Found".
 //!
 //! An error view for the status, such as `errors/404`, takes precedence over
 //! one for its class, such as `errors/4xx`. When no view matches, or the view
@@ -507,14 +505,14 @@ impl ExceptionHandler {
         request: &Request,
     ) -> Response {
         let is_failure = status.is_server_error();
-        // Messages are for developers, so outside debug mode a response says only what its status does...
+        // Context is for developers, so a client error shows the message of the error that set its status...
         let message = match (is_failure, cause) {
-            _ if !self.debug && is_failure => "Server Error".to_owned(),
-            // Field errors are for the user who filled in the form...
-            _ if !self.debug && !error.is::<crate::validation::InvalidInput>() => {
-                crate::error::reason(status).to_owned()
-            }
+            (true, _) if !self.debug => "Server Error".to_owned(),
             (true, _) => error.to_string(),
+            // A missing row's message names the model and echoes the key...
+            (false, _) if !self.debug && is_missing_row(error) => {
+                status.canonical_reason().unwrap_or("Error").to_owned()
+            }
             (false, Some(cause)) => cause.to_string(),
             (false, None) => error.without_context().to_string(),
         };
@@ -551,6 +549,16 @@ impl ExceptionHandler {
             |page| crate::http::IntoResponse::into_response((status, page)).into_http(),
         )
     }
+}
+
+#[cfg(feature = "database")]
+fn is_missing_row(error: &Error) -> bool {
+    error.is::<crate::model::ModelNotFound>() || error.is::<crate::db::RecordNotFound>()
+}
+
+#[cfg(not(feature = "database"))]
+fn is_missing_row(_: &Error) -> bool {
+    false
 }
 
 /// Give the request's head the error page's metadata, whichever renderer draws the page.

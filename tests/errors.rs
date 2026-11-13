@@ -210,7 +210,7 @@ async fn error_types_respond_with_their_status() {
 
     response
         .assert_status(402)
-        .assert_json(json!({ "message": "Payment Required" }))
+        .assert_json(json!({ "message": "The card was declined" }))
         .assert_nothing_reported();
     assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
 }
@@ -401,7 +401,7 @@ fn reporting_outside_the_application_logs_the_error() {
 
 #[tokio::test]
 async fn messages_on_the_built_in_error_page_are_escaped() {
-    app(true, &Arc::default())
+    quiet_app()
         .get("/names/%3Cscript%3Ealert(1)%3C%2Fscript%3E")
         .await
         .assert_status(StatusCode::CONFLICT)
@@ -818,7 +818,7 @@ async fn context_doesnt_hide_an_errors_type() {
     "The order can't be paid for"
 )]
 #[tokio::test]
-async fn client_errors_show_the_message_of_the_error_that_set_their_status_in_debug_mode(
+async fn client_errors_show_the_message_of_the_error_that_set_their_status(
     #[case] path: &str,
     #[case] status: u16,
     #[case] message: &str,
@@ -832,15 +832,12 @@ async fn client_errors_show_the_message_of_the_error_that_set_their_status_in_de
     json.assert_status(status).assert_json(json!({ "message": message }));
     assert!(json.error().is_some_and(|error| error.to_string().contains(context)));
 
-    let reason = StatusCode::from_u16(status).unwrap().canonical_reason().unwrap();
-    let production = quiet_app().post(path).await;
-    production
+    quiet_app()
+        .post(path)
+        .await
         .assert_status(status)
-        .assert_see(reason)
+        .assert_see(message)
         .assert_dont_see(context);
-    if message != reason {
-        production.assert_dont_see(message);
-    }
 }
 
 #[cfg(feature = "database")]
@@ -877,7 +874,7 @@ async fn missing_rows_are_a_plain_not_found_outside_debug_mode(#[case] path: &st
         .header("accept", "application/json")
         .await
         .assert_not_found()
-        .assert_json(json!({ "message": "Not Found" }));
+        .assert_json(json!({ "message": "That post was deleted." }));
 }
 
 #[tokio::test]
@@ -918,7 +915,7 @@ async fn errors_on_api_routes_render_as_json_whatever_the_client_accepts() {
     app.post("/api/checkout")
         .await
         .assert_status(402)
-        .assert_json(json!({ "message": "Payment Required" }));
+        .assert_json(json!({ "message": "The card was declined" }));
 
     app.post("/checkout")
         .await
@@ -1098,7 +1095,7 @@ async fn derived_statuses_respond_by_type_and_variant_unless_the_application_map
     app.post("/bookings")
         .header("accept", "application/json")
         .await
-        .assert_json(json!({ "message": "Conflict" }))
+        .assert_json(json!({ "message": "This time slot is already booked" }))
         .assert_nothing_reported();
 }
 

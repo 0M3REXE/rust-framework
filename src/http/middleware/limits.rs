@@ -26,7 +26,7 @@ use crate::time::ExactDuration;
 /// body.
 ///
 /// The default is 2 MB, because parsed JSON takes several times its size in memory. A larger body
-/// fails with `413 Content Too Large`, whether input, an extractor such as `Json`, or middleware
+/// fails with `413 Payload Too Large`, whether input, an extractor such as `Json`, or middleware
 /// reads it.
 ///
 /// Multipart forms, whose files stream to disk, are held to [`LimitUploads`] instead. Their text
@@ -82,7 +82,7 @@ impl IntoMiddleware for LimitBody {
 
 /// The most bytes a multipart form may have, counting its files, which stream to disk.
 ///
-/// The default is 16 MB. A larger form fails with `413 Content Too Large`. Like [`LimitBody`], the
+/// The default is 16 MB. A larger form fails with `413 Payload Too Large`. Like [`LimitBody`], the
 /// limit closest to the route wins.
 ///
 /// ```

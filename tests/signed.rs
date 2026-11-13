@@ -94,7 +94,7 @@ async fn changed_urls_are_forbidden() {
     app.get(path(&url).replace("/1?", "/2?"))
         .await
         .assert_forbidden()
-        .assert_see("Forbidden");
+        .assert_see("Invalid signature.");
     app.get("/unsubscribe/1").await.assert_forbidden();
 }
 

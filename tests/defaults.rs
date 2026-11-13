@@ -64,17 +64,12 @@ async fn requests_for_the_apps_host_and_subdomains_are_trusted() {
 
 #[tokio::test]
 async fn requests_for_other_hosts_are_rejected() {
-    let response = app(PRODUCTION).get("/").header("host", "evil.com").await;
-
-    response
+    app(PRODUCTION)
+        .get("/")
+        .header("host", "evil.com")
+        .await
         .assert_status(400)
-        .assert_see("Bad Request")
-        .assert_dont_see("evil.com");
-    assert!(
-        response
-            .error()
-            .is_some_and(|error| error.to_string().contains("The host `evil.com`"))
-    );
+        .assert_see("The host `evil.com`");
 }
 
 #[tokio::test]
@@ -395,12 +390,11 @@ async fn bodies_read_into_memory_are_limited_to_2_mb() {
     let app = sized_app();
     let body = form_of(3 * MB);
 
-    let response = app.post("/default").json(&body).await;
-    response.assert_status(413).assert_see("Content Too Large");
-    assert_eq!(
-        response.error().map(ToString::to_string).as_deref(),
-        Some("The request body is larger than its 2 MB limit (`LimitBody`).")
-    );
+    app.post("/default")
+        .json(&body)
+        .await
+        .assert_status(413)
+        .assert_see("The request body is larger than its 2 MB limit (`LimitBody`).");
     app.post("/default").form(form_of(3 * MB)).await.assert_status(413);
     app.post("/imports").json(&body).await.assert_ok().assert_see("1");
 }
@@ -440,15 +434,11 @@ async fn multipart_forms_may_be_up_to_16_mb() {
         .await
         .assert_ok()
         .assert_see(&(3 * MB).to_string());
-    let response = app
-        .post("/videos")
+    app.post("/videos")
         .attach("video", Attachment::from_data(vec![0; 17 * MB], "clip.mp4"))
-        .await;
-    response.assert_status(413).assert_see("Content Too Large");
-    assert_eq!(
-        response.error().map(ToString::to_string).as_deref(),
-        Some("The request body is larger than its 16 MB limit (`LimitUploads`).")
-    );
+        .await
+        .assert_status(413)
+        .assert_see("The request body is larger than its 16 MB limit (`LimitUploads`).");
 }
 
 #[tokio::test]

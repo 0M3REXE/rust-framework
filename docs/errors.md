@@ -34,7 +34,7 @@ To change how your application reports and renders errors, call `with_exceptions
 <a name="debug-mode"></a>
 ## Debug mode
 
-The `APP_DEBUG` environment variable decides how much detail a failure shows. With `APP_DEBUG=true`, a failure renders a detailed page with the error, where it happened, the errors that caused it, and the request, and JSON responses gain the error's type, file, and line. Without debug mode, an error response shows only its status: a failure's message is "Server Error", and any other error's message is its status's reason, such as "Not Found" or "Content Too Large". A message written for developers never reaches your users. [Invalid input](#invalid-input) is the exception, because its field messages are written for the user who filled in the form.
+The `APP_DEBUG` environment variable decides how much detail a failure shows. With `APP_DEBUG=true`, a failure renders a detailed page with the error, where it happened, the errors that caused it, and the request, and JSON responses gain the error's type, file, and line. Without debug mode, a failure's message shows as "Server Error", so a message written for your logs never reaches your users.
 
 New applications set `APP_DEBUG` to `true` in their `.env` file for local development:
 
@@ -145,7 +145,7 @@ let post = Post::find_or_fail(id)
 
 The context becomes the error's message, and the earlier message becomes its cause, so your logs read ``the post `42` can't be loaded: no such table: posts``. The error keeps its type and its status, so a `404` with context is still a `404`. Context that you add with anyhow's `Context` trait works the same way.
 
-Context is for you, not your users. Laravel logs and reports it, and the [debug page](#debug-mode) shows it, but responses leave it out, so it may name IDs and tenants. A `404` with context still tells the user "Not Found". To show users a message of your own, see [Error pages](#error-pages).
+Context is for you, not your users. Laravel logs and reports it, and the [debug page](#debug-mode) shows it, but responses leave it out, so it may name IDs and tenants. A `404` with context still tells the user "Not Found". To write a message for users, see [Error pages](#error-pages).
 
 <a name="http-errors"></a>
 ## HTTP errors
@@ -240,7 +240,7 @@ Laravel handles the error as a failed [validation](validation.md#adding-errors-a
 Laravel treats an error according to its status:
 
 - A **failure** has a server status, such as `500` or `503`. Laravel reports it, which means it logs the failure and passes it to your [reporters](#reporting-errors). It hides the failure's message from users.
-- An **expected outcome** has any other status, usually a client status such as `404`, `403`, or the `422` of invalid input. Laravel doesn't report it. Outside debug mode, the user sees only the status's reason, such as "Forbidden", except for the field messages of invalid input.
+- An **expected outcome** has any other status, usually a client status such as `404`, `403`, or the `422` of invalid input. Laravel doesn't report it, and it shows the message to the user.
 
 Each report includes where the error happened: the `?` that converted it, or the `abort` that created it.
 
@@ -285,15 +285,15 @@ When a handler panics, Laravel catches the panic and renders a `500`, as it does
 
 Requests that [expect JSON](requests.md#content-negotiation), and every request to a route in the `api` group, get errors as JSON, such as `{ "message": "Not Found" }`. Every other request gets an error page. Laravel's built-in page shows the status and the message.
 
-Outside debug mode, the message is the status's reason: "Not Found" for a `404`, "Conflict" for a `409`, and "Server Error" for any failure. The message you give `abort!` or `abort_with`, or the `#[error("...")]` of an error type that [has its own status](#errors-with-their-own-status), is for developers. It shows in debug mode, in your tests, and in your logs:
+A client error, such as a `404` or a `409`, shows the message of the error that set its status. You may write that message with `abort!` or `abort_with`, or with the `#[error("...")]` of an error type that [has its own status](#errors-with-their-own-status):
 
 ```rust
 laravel::abort!(404, "That post doesn't exist.");
 ```
 
-In debug mode, a `BookingConflict` [with a `409` status](#errors-with-their-own-status) shows "This time slot is already booked", even with context added, and a failure shows its whole message. In production, both show only their status's reason. To show a user a message of your own, such as why their booking failed, return it as a response, or as field messages with [`invalid!`](#invalid-input).
+A `BookingConflict` [with a `409` status](#errors-with-their-own-status) tells the user "This time slot is already booked", even with context added. A failure, such as a `500`, tells the user "Server Error" unless debug mode is on. A missing row is a client error that tells the user only "Not Found" unless debug mode is on, since the message of `ModelNotFound` names the model and the key.
 
-To give your error pages your application's look, add a [view](views.md) named for a status, such as `resources/views/errors/404.html`. You may also add a view for a whole class of statuses, `errors/4xx.html` or `errors/5xx.html`, which renders when no view matches the exact status. The view receives the `status` and the `message`, which is the status's reason outside debug mode:
+To give your error pages your application's look, add a [view](views.md) named for a status, such as `resources/views/errors/404.html`. You may also add a view for a whole class of statuses, `errors/4xx.html` or `errors/5xx.html`, which renders when no view matches the exact status. The view receives the `status` and the `message`, which is "Server Error" for a failure:
 
 ```html
 {% extends "layouts.app" %}

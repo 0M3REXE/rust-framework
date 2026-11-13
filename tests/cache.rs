@@ -1034,12 +1034,11 @@ async fn handlers_that_time_out_on_a_lock_respond_423() -> laravel::Result<()> {
     let holder = app.scope(async || cache::lock("reports", MINUTE)).await?;
     assert!(app.scope(async || holder.acquire().await).await?);
 
-    let busy = app.get("/reports").await;
-    busy.assert_status(423).assert_see("Locked").assert_dont_see("reports`");
-    assert!(
-        busy.error()
-            .is_some_and(|error| error.to_string() == "This resource is busy. Please try again.")
-    );
+    app.get("/reports")
+        .await
+        .assert_status(423)
+        .assert_see("This resource is busy. Please try again.")
+        .assert_dont_see("reports`");
 
     app.scope(async || holder.release().await).await?;
     app.get("/reports").await.assert_ok().assert_see("generated");

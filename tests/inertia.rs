@@ -375,7 +375,7 @@ async fn errors_render_as_the_error_page() {
         .assert_inertia()
         .component("Error")
         .equals("status", 403)
-        .equals("message", "Forbidden")
+        .equals("message", "Admins only.")
         .equals("appName", "Test");
 }
 
@@ -406,7 +406,7 @@ async fn unrelated_headers_do_not_override_the_configured_error_page() {
         .assert_inertia()
         .component("Error")
         .equals("status", 403)
-        .equals("message", "Forbidden");
+        .equals("message", "Admins only.");
 }
 
 #[tokio::test]
@@ -615,7 +615,7 @@ async fn errors_still_render_as_json_for_json_requests() {
         .header("accept", "application/json")
         .await
         .assert_status(403)
-        .assert_json(serde_json::json!({ "message": "Forbidden" }));
+        .assert_json(serde_json::json!({ "message": "Admins only." }));
 }
 
 #[tokio::test]
@@ -731,7 +731,7 @@ async fn failing_to_share_fails_the_request_with_the_plain_error_page() {
         .await
         .assert_status(403)
         .assert_header_missing("x-inertia")
-        .assert_see("Forbidden")
+        .assert_see("Banned.")
         .assert_nothing_reported();
 
     sharing_app()
