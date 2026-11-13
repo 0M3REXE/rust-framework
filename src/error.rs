@@ -350,11 +350,16 @@ impl fmt::Display for Error {
         for context in self.context.iter().rev() {
             write!(f, "{context}: ")?;
         }
-        if !f.alternate() {
-            return f.write_str(&message(&**self.inner));
+        // A failed query's message leads with the database's reason, which its causes only repeat...
+        #[cfg(feature = "database")]
+        let states_its_causes = self.inner.is::<crate::db::QueryError>();
+        #[cfg(not(feature = "database"))]
+        let states_its_causes = false;
+        if f.alternate() && !states_its_causes {
+            return f.write_str(&join_causes(self.inner.chain()));
         }
 
-        f.write_str(&join_causes(self.inner.chain()))
+        f.write_str(&message(&**self.inner))
     }
 }
 

@@ -7,7 +7,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::config::database::{ConnectionConfig, Database};
 use laravel::db::{
-    self, Connection, DatabaseManager, Driver, QueryInfo,
+    self, Connection, DatabaseManager, Driver, QueryError,
     sqlx::{self, Row, Sqlite},
 };
 
@@ -248,9 +248,14 @@ async fn query_errors_preserve_native_classification_and_binding_privacy() -> la
     assert!(error.is::<sqlx::Error>());
     assert!(db::is_unique_violation(&error));
     assert!(!db::is_lost_connection(&error));
-    let info = error
-        .downcast_ref::<QueryInfo>()
-        .expect("query context remains inspectable");
+    assert_eq!(
+        error.to_string(),
+        "UNIQUE constraint failed: users.id (Connection: on-demand, Driver: SQLite, SQL: INSERT INTO users VALUES (?, ?))"
+    );
+    let info = &error
+        .downcast_ref::<QueryError>()
+        .expect("query context remains inspectable")
+        .query;
     assert_eq!(info.connection, "on-demand");
     assert_eq!(info.bindings.len(), 2);
     assert!(info.bindings.iter().all(|binding| binding.value.is_none()));
