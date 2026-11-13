@@ -386,6 +386,7 @@ fn sized_app() -> Application {
         .with_routing(move |routing, _| {
             routing.routes(move |route: &mut Router| {
                 route.post("/default", count);
+                route.post("/ignores-input", || async { "ignored" });
                 route.post("/imports", count).middleware(LimitBody::megabytes(10));
                 let video =
                     |request: Request| async move { request.file("video").map_or(0, |video| video.size()).to_string() };
@@ -411,6 +412,17 @@ async fn bodies_read_into_memory_are_limited_to_2_mb() {
     );
     app.post("/default").form(form_of(3 * MB)).await.assert_status(413);
     app.post("/imports").json(&body).await.assert_ok().assert_see("1");
+}
+
+#[tokio::test]
+async fn bodies_over_the_limit_are_too_large_before_the_handler_runs() {
+    let response = sized_app().post("/ignores-input").json(form_of(3 * MB)).await;
+
+    response.assert_status(413).assert_dont_see("ignored");
+    assert_eq!(
+        response.error().map(ToString::to_string).as_deref(),
+        Some("the request body is larger than its 2 MB limit (`LimitBody`): The POST data is too large.")
+    );
 }
 
 #[tokio::test]
