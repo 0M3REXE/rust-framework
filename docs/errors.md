@@ -283,7 +283,7 @@ When a handler panics, Laravel catches the panic and renders a `500`, as it does
 <a name="error-pages"></a>
 ## Error pages
 
-Requests that [expect JSON](requests.md#content-negotiation), and every request to a route in the `api` group, get errors as JSON, such as `{ "message": "Not Found" }`. Every other request gets an error page. Laravel handles both as Laravel Classic does.
+Requests that [expect JSON](requests.md#content-negotiation), and every request to a route in the `api` group, get errors as JSON, such as `{ "message": "Not Found" }`. Every other request gets an error page.
 
 A JSON response's message is the message of the error that set its status. You may write that message with `abort!` or `abort_with`, or with the `#[error("...")]` of an error type that [has its own status](#errors-with-their-own-status):
 
