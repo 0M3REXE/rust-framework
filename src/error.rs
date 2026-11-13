@@ -348,28 +348,27 @@ impl fmt::Display for Error {
         if !f.alternate() {
             return fmt::Display::fmt(&self.inner, f);
         }
-        let mut previous: Option<&(dyn std::error::Error + 'static)> = None;
-        for cause in self.inner.chain() {
-            match previous {
-                None => write!(f, "{cause}")?,
-                Some(previous) if includes_its_source(previous) => {}
-                Some(_) => write!(f, ": {cause}")?,
-            }
-            previous = Some(cause);
-        }
-        Ok(())
+
+        f.write_str(&join_causes(self.inner.chain()))
     }
 }
 
-/// Whether an error's message already includes its source's, as a SQLx database error's does.
-#[cfg(feature = "database")]
-fn includes_its_source(error: &(dyn std::error::Error + 'static)) -> bool {
-    matches!(error.downcast_ref::<sqlx::Error>(), Some(sqlx::Error::Database(_)))
-}
+/// Errors' messages joined with `: `. A cause whose message ends the text already, as a SQLx
+/// database error's source does, is written once.
+pub(crate) fn join_causes<'a>(causes: impl Iterator<Item = &'a (dyn StdError + 'static)>) -> String {
+    let mut message = String::new();
+    for cause in causes {
+        let cause = cause.to_string();
+        if message.ends_with(&cause) {
+            continue;
+        }
+        if !message.is_empty() {
+            message.push_str(": ");
+        }
+        message.push_str(&cause);
+    }
 
-#[cfg(not(feature = "database"))]
-const fn includes_its_source(_: &(dyn std::error::Error + 'static)) -> bool {
-    false
+    message
 }
 
 impl fmt::Debug for Error {

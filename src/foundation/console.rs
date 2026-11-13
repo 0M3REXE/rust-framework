@@ -65,7 +65,8 @@ impl Application {
             Err(LoggingError::AlreadyInstalled) => None,
             Err(error) => {
                 let error: &(dyn std::error::Error + 'static) = &error;
-                Console::terminal().error(chain(std::iter::successors(Some(error), |cause| cause.source())));
+                let causes = std::iter::successors(Some(error), |cause| cause.source());
+                Console::terminal().error(clean(&crate::error::join_causes(causes)));
                 return ExitCode::FAILURE;
             }
         };
@@ -154,7 +155,7 @@ impl Application {
         }
 
         self.shared.exceptions.report_for_console(error);
-        console.error(chain(error.chain()));
+        console.error(clean(&format!("{error:#}")));
         1
     }
 
@@ -351,23 +352,6 @@ pub async fn shutdown_signal() {
         () = interrupt => {}
         () = terminate => {}
     }
-}
-
-/// The error and its causes, joined with `: `. A cause that ends the message already, as a
-/// wrapper that repeats its source's text does, is printed once.
-fn chain<'a>(causes: impl Iterator<Item = &'a (dyn std::error::Error + 'static)>) -> String {
-    let mut message = String::new();
-    for cause in causes {
-        let cause = cause.to_string();
-        if message.ends_with(&cause) {
-            continue;
-        }
-        if !message.is_empty() {
-            message.push_str(": ");
-        }
-        message.push_str(&cause);
-    }
-    clean(&message)
 }
 
 #[cfg(test)]
