@@ -339,6 +339,14 @@ fn misuse_names_the_expected_syntax_or_the_intended_rule() {
             "unknown validation rule `min`; use `min_length`, `min_items` or `min_value`",
         ),
         (
+            quote!(#[validate(length = 40)]),
+            "unknown validation rule `length`; use `min_length` and `max_length`, as in `min_length = 40, max_length = 40`",
+        ),
+        (
+            quote!(#[validate(max_lenght = 40)]),
+            "unknown validation rule `max_lenght`; did you mean `max_length`?",
+        ),
+        (
             quote!(#[validate(in("a"))]),
             "unknown validation rule `in`; use `one_of`",
         ),

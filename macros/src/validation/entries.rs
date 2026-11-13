@@ -105,7 +105,12 @@ impl Entry {
                 }
                 input.call(syn::Ident::parse_any)?;
                 input.parse::<Token![=]>()?;
-                return Ok(Self::NamedCustom(ident, input.parse()?));
+                let rule: Expr = input.parse()?;
+                // A literal is never a custom rule, so `length = 40` meant a built-in rule.
+                if matches!(rule, Expr::Lit(_)) {
+                    return Err(unknown_rule(&ident));
+                }
+                return Ok(Self::NamedCustom(ident, rule));
             }
             if let Some(alternative) = rule_alternative(&name)
                 && (name == "in" || !lookahead.peek(syn::token::Paren))
@@ -204,9 +209,13 @@ fn unknown_rule_name(expression: &Expr) -> Option<&syn::Ident> {
 
 fn unknown_rule(ident: &syn::Ident) -> syn::Error {
     let name = ident.to_string();
-    let help = match closest(&name, BUILTINS.iter().map(|rule| rule.name).chain(FIELD_SETTINGS)) {
-        Some(candidate) => format!("did you mean `{candidate}`?"),
-        None => "custom rules are types or expressions, such as `Slug` or `Slug::new()`".to_owned(),
+    let help = match (
+        rule_alternative(&name),
+        closest(&name, BUILTINS.iter().map(|rule| rule.name).chain(FIELD_SETTINGS)),
+    ) {
+        (Some(alternative), _) => alternative.to_owned(),
+        (None, Some(candidate)) => format!("did you mean `{candidate}`?"),
+        (None, None) => "custom rules are types or expressions, such as `Slug` or `Slug::new()`".to_owned(),
     };
     syn::Error::new(ident.span(), format!("unknown validation rule `{name}`; {help}"))
 }
@@ -215,6 +224,7 @@ fn rule_alternative(name: &str) -> Option<&'static str> {
     Some(match name {
         "min" => "use `min_length`, `min_items` or `min_value`",
         "max" => "use `max_length`, `max_items` or `max_value`",
+        "length" | "size" => "use `min_length` and `max_length`, as in `min_length = 40, max_length = 40`",
         "in" => "use `one_of`",
         "not_in" => "use `not_one_of`",
         "nullable" => "declare the field as `Option<T>`",
