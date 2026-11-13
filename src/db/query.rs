@@ -243,7 +243,7 @@ impl<'c, DB: Backend> Query<'c, DB> {
         let entry = self.source.entry();
         let mut info = QueryInfo {
             connection: entry.name.clone(),
-            driver: DB::NAME,
+            driver: entry.driver::<DB>(),
             sql: self.sql.as_str().to_owned(),
             bindings: self.bindings.clone(),
             read,
