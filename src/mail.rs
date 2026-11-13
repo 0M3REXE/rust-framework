@@ -75,6 +75,7 @@ pub use self::email::{Email, SentMessage, TransportOption};
 pub use self::fake::{MailFake, QueuedEmail, SentEmail, fake};
 pub use self::message::{Body, Mailable, Message};
 
+pub(crate) use self::fake::Built;
 pub use self::pending::{PendingMail, PendingQueue, PendingSend};
 pub(crate) use self::pending::{Rendered, queue_placement};
 pub use self::transport::Transport;

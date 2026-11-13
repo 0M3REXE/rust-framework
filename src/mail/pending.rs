@@ -309,7 +309,7 @@ impl<M: Mailable> IntoFuture for PendingQueue<M> {
 #[derive(Debug)]
 pub struct Rendered {
     mailer: Mailer,
-    mailable: Built,
+    pub(crate) mailable: Built,
     pub(crate) email: Email,
 }
 

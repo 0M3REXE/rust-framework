@@ -368,6 +368,13 @@ impl Built {
     }
 }
 
+impl Built {
+    /// The mailable, when it's an `M`.
+    pub(crate) fn downcast_ref<M: Mailable>(&self) -> Option<&M> {
+        self.value.downcast_ref()
+    }
+}
+
 impl fmt::Debug for Built {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name)
