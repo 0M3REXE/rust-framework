@@ -7,7 +7,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::config::database::{ConnectionConfig, Database};
 use laravel::db::{
-    self, Connection, DatabaseManager, QueryInfo,
+    self, Connection, DatabaseManager, Driver, QueryInfo,
     sqlx::{self, Row, Sqlite},
 };
 
@@ -146,7 +146,7 @@ async fn captured_transaction_queries_preserve_the_transaction_and_evaluate_the_
 #[tokio::test]
 async fn captured_queries_expose_driver_placeholders_and_redacted_bindings_to_guards() -> laravel::Result<()> {
     macro_rules! check_driver {
-        ($driver:ty, $url:literal, $sql:literal) => {{
+        ($driver:ty, $url:literal, $dialect:expr, $sql:literal) => {{
             let connection = DatabaseManager::new(&Database::default(), "/tmp")
                 .connect(ConnectionConfig::new($url))?
                 .typed::<$driver>()?;
@@ -154,6 +154,7 @@ async fn captured_queries_expose_driver_placeholders_and_redacted_bindings_to_gu
             connection.before_executing({
                 let observed = Arc::clone(&observed);
                 move |info| {
+                    assert_eq!(info.driver, $dialect);
                     assert_eq!(info.sql, $sql);
                     assert_eq!(info.bindings.len(), 4);
                     assert!(info.bindings.iter().all(|binding| binding.value.is_none()));
@@ -172,15 +173,28 @@ async fn captured_queries_expose_driver_placeholders_and_redacted_bindings_to_gu
         }};
     }
 
-    check_driver!(Sqlite, "sqlite::memory:", "SELECT ? IN (?, ?), ?");
+    check_driver!(Sqlite, "sqlite::memory:", Driver::Sqlite, "SELECT ? IN (?, ?), ?");
     #[cfg(feature = "database-postgres")]
     check_driver!(
         sqlx::Postgres,
         "postgres://localhost/unused",
+        Driver::Postgres,
         "SELECT $1 IN ($2, $3), $4"
     );
     #[cfg(feature = "database-mysql")]
-    check_driver!(sqlx::MySql, "mysql://localhost/unused", "SELECT ? IN (?, ?), ?");
+    check_driver!(
+        sqlx::MySql,
+        "mysql://localhost/unused",
+        Driver::MySql,
+        "SELECT ? IN (?, ?), ?"
+    );
+    #[cfg(feature = "database-mysql")]
+    check_driver!(
+        sqlx::MySql,
+        "mariadb://localhost/unused",
+        Driver::MariaDb,
+        "SELECT ? IN (?, ?), ?"
+    );
 
     Ok(())
 }
