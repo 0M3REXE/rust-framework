@@ -504,7 +504,7 @@ impl Entry {
 impl Drop for Entry {
     fn drop(&mut self) {
         let pools = self.pools.get_mut().unwrap_or_else(PoisonError::into_inner);
-        pools.release(&self.lifecycle);
+        pools.retire();
     }
 }
 
@@ -705,8 +705,7 @@ impl DatabaseManager {
     /// is `on-demand`.
     ///
     /// Creating it opens nothing. Keep the handle to reuse its pools, which close when the last
-    /// handle drops. A native pool taken with [`Connection::pool`] stays open until its own last
-    /// clone drops.
+    /// handle drops.
     ///
     /// # Errors
     ///
@@ -766,10 +765,8 @@ impl DatabaseManager {
     /// connections checked out of them are returned.
     ///
     /// Closing starts when you call this method, even if you drop the future. Open transactions may
-    /// finish, but no handle can acquire a connection afterward. Shutdown also closes native pools
-    /// taken from handles that still exist, and pools that [`disconnect`](Self::disconnect) or
-    /// [`purge`](Self::purge) replaced. A native pool that outlived every handle to its connection
-    /// stays open.
+    /// finish, but no handle can acquire a connection afterward. Shutdown also closes pools that
+    /// [`disconnect`](Self::disconnect) or [`purge`](Self::purge) replaced.
     ///
     /// The future waits for every checked-out connection, so don't await it while you hold one.
     /// When you call this yourself, bound the wait with a timeout.

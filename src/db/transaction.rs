@@ -7,13 +7,13 @@ use std::sync::{Arc, OnceLock, PoisonError, Weak};
 
 use futures_util::future::BoxFuture;
 
-use sqlx::pool::PoolConnection;
 use sqlx_core::transaction::TransactionManager;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::{Error, Result};
 
 use super::callbacks::{self, Frame};
+use super::pools::Lease;
 use super::query::Source;
 use super::routing::ActiveTransaction;
 use super::{Backend, Connection, Query, QueryInfo};
@@ -591,7 +591,7 @@ impl<DB: Backend> SharedState<DB> {
 }
 
 /// Share a pooled connection for a new root transaction.
-pub(super) fn share<DB: Backend>(connection: PoolConnection<DB>) -> Pinned<DB> {
+pub(super) fn share<DB: Backend>(connection: Lease<DB>) -> Pinned<DB> {
     let abandoned = Arc::<AtomicBool>::default();
     let shared: Arc<Shared<DB>> = Arc::new(SharedState {
         physical: Arc::new(Mutex::new(Physical {
@@ -826,6 +826,11 @@ impl<DB: Backend> Locked<DB> {
                 Lifecycle::Begin => self.physical.depth += 1,
                 Lifecycle::Commit | Lifecycle::Rollback => self.physical.depth -= 1,
             }
+            // The server confirmed the transaction ended, so the next query can reuse the connection
+            // as it is. A rollback that a dropped transaction only queued never reaches here.
+            if self.physical.depth == 0 {
+                self.physical.connection.mark_clean();
+            }
         }
         result
     }
@@ -913,7 +918,7 @@ impl<DB: Backend> Drop for Level<DB> {
 }
 
 pub(super) struct Physical<DB: Backend> {
-    connection: PoolConnection<DB>,
+    connection: Lease<DB>,
     state: State,
     /// The transaction levels open on the connection. Unlike the driver's depth, it changes as soon as
     /// a dropped level queues its rollback.

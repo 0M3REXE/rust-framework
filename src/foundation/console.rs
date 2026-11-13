@@ -703,7 +703,7 @@ mod tests {
                 .create();
             let manager = app.resolve::<DatabaseManager>().await;
             let connection = manager.default_connection()?.typed::<Sqlite>()?;
-            let pool = connection.pool().await?;
+            let pool = connection.native_pool().await?;
             let lease = if held_lease { Some(pool.acquire().await?) } else { None };
             let entered = Arc::new(Notify::new());
             let release = Arc::new(Notify::new());
@@ -806,7 +806,7 @@ mod tests {
             .await
             .default_connection()?
             .typed::<Sqlite>()?
-            .pool()
+            .native_pool()
             .await?;
 
         let finishing = run_and_finish(&app, "work", std::future::pending());

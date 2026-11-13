@@ -1000,7 +1000,7 @@ async fn mysql_treats_a_read_only_or_unavailable_server_as_a_lost_connection() -
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
-async fn mysql_hands_out_a_recently_used_connection_without_pinging_it() -> laravel::Result<()> {
+async fn mysql_reuses_a_connection_between_queries_and_transactions_without_pinging_it() -> laravel::Result<()> {
     use sqlx::{MySql, Row};
     let mut config = ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?);
     config.max_connections = 1;
@@ -1018,13 +1018,51 @@ async fn mysql_hands_out_a_recently_used_connection_without_pinging_it() -> lara
     };
 
     let before = pings().await?;
+    connection
+        .transaction(async |tx| {
+            tx.query("SELECT 1").scalar::<i64>().await?;
+            Ok(())
+        })
+        .await?;
     let after = pings().await?;
+    assert_eq!(after - before, 0, "queries and committed transactions reuse the connection as is");
 
-    assert_eq!(
-        after - before,
-        1,
-        "only the ping when the first query returns its connection"
-    );
+    // A dropped transaction only queues its rollback, so SQLx's ping on check-in sends it.
+    drop(connection.begin().await?);
+    assert_eq!(pings().await? - after, 1);
+    connection.close().await;
+    Ok(())
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+async fn mysql_does_not_reuse_a_connection_whose_query_was_cancelled() -> laravel::Result<()> {
+    use sqlx::MySql;
+    let mut config = ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?);
+    config.max_connections = 1;
+    let connection = DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(config)?
+        .typed::<MySql>()?;
+    assert_eq!(connection.query("SELECT 1").scalar::<i64>().await?, Some(1));
+
+    for attempt in 0..20_i64 {
+        // Polled once, the query sends its prepare and stops before reading the response, which MySQL's
+        // driver doesn't track, so a connection reused as is would read it as the next query's reply.
+        tokio::select! {
+            biased;
+            _ = connection
+                .query(sqlx::AssertSqlSafe(format!("SELECT ? AS a, 'b' AS b, 'c' AS c, {attempt} AS d")))
+                .bind(attempt)
+                .select() => {}
+            () = std::future::ready(()) => {}
+        }
+
+        assert_eq!(
+            connection.query("SELECT ?").bind(attempt).scalar::<i64>().await?,
+            Some(attempt)
+        );
+    }
     connection.close().await;
     Ok(())
 }

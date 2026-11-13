@@ -284,23 +284,26 @@ pub fn is_lost_connection(error: &crate::Error) -> bool {
                 | std::io::ErrorKind::BrokenPipe
                 | std::io::ErrorKind::NotConnected
         ),
-        Some(sqlx::Error::Database(error)) => {
-            is_lost_mysql_connection(error.as_ref())
-                || error.code().is_some_and(|code| {
-                    code.starts_with("08")
-                        || matches!(
-                            code.as_ref(),
-                            // A read-only server, a shutdown, and PostgreSQL's idle timeouts, which end
-                            // the session...
-                            "25006" | "25P03" | "57P01" | "57P02" | "57P03" | "57P05"
-                        )
-                })
-                || LOST_CONNECTION_MESSAGES
-                    .iter()
-                    .any(|message| error.message().contains(message))
-        }
+        Some(sqlx::Error::Database(error)) => is_lost_database_error(error.as_ref()),
         _ => false,
     }
+}
+
+/// Whether the server's error means the connection broke or reached a server that can't serve it.
+pub(super) fn is_lost_database_error(error: &dyn sqlx::error::DatabaseError) -> bool {
+    is_lost_mysql_connection(error)
+        || error.code().is_some_and(|code| {
+            code.starts_with("08")
+                || matches!(
+                    code.as_ref(),
+                    // A read-only server, a shutdown, and PostgreSQL's idle timeouts, which end
+                    // the session...
+                    "25006" | "25P03" | "57P01" | "57P02" | "57P03" | "57P05"
+                )
+        })
+        || LOST_CONNECTION_MESSAGES
+            .iter()
+            .any(|message| error.message().contains(message))
 }
 
 #[cfg(feature = "database-mysql")]
