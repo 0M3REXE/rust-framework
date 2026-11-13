@@ -39,8 +39,8 @@
 //! # Running jobs
 //!
 //! Each job runs in a fresh application context that starts with the dispatching context's
-//! values. Values a job adds carry on to its `failed` hook, the callbacks it causes, and the next
-//! job in its chain. Its log lines carry a `job` span with its ID, name, connection, queue and
+//! values. Values a job adds carry on to its error reports, its `failed` hook, the worker's
+//! [events] about it, the callbacks it causes, and the next job in its chain. Its log lines carry a `job` span with its ID, name, connection, queue and
 //! attempt number.
 //!
 //! Before each run, the worker fails a job for good, without running it, when its `retry_for`

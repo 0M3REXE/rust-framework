@@ -236,7 +236,7 @@ impl Payload {
                 Outcome::Failed { error, .. } => {
                     tracing::Span::current().record("otel.status_code", "error");
                     if let Err(error) = finished {
-                        self.report(error).await;
+                        self.report(error, context.as_ref()).await;
                     }
                     self.run_failed_hook(place, &error, context.as_ref()).await;
                     Err(error)
@@ -307,8 +307,8 @@ impl Payload {
         .await;
     }
 
-    pub(crate) async fn report(&self, error: Error) {
-        self.in_context(async { Context::expect("a failed job").report(error) })
+    pub(crate) async fn report(&self, error: Error, values: Option<&ContextValues>) {
+        self.in_context_with(values, async { Context::expect("a failed job").report(error) })
             .await;
     }
 
@@ -316,7 +316,9 @@ impl Payload {
         self.in_context_with(None, future).await
     }
 
-    async fn in_context_with<F: Future>(&self, values: Option<&ContextValues>, future: F) -> F::Output {
+    /// Run `future` in a fresh context with `values`, the values a run of the job ended with, or
+    /// without them, the values the job was dispatched with.
+    pub(crate) async fn in_context_with<F: Future>(&self, values: Option<&ContextValues>, future: F) -> F::Output {
         let context = Context::expect("a queued job").fresh();
         let (logged, hidden) = values.map_or_else(
             || (self.context.clone(), self.hidden_context.clone()),
