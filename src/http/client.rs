@@ -40,6 +40,7 @@ mod pending;
 mod request;
 mod response;
 mod retry;
+mod sending;
 mod service;
 mod stream;
 mod template;
