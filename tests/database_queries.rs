@@ -1025,7 +1025,11 @@ async fn mysql_reuses_a_connection_between_queries_and_transactions_without_ping
         })
         .await?;
     let after = pings().await?;
-    assert_eq!(after - before, 0, "queries and committed transactions reuse the connection as is");
+    assert_eq!(
+        after - before,
+        0,
+        "queries and committed transactions reuse the connection as is"
+    );
 
     // A dropped transaction only queues its rollback, so SQLx's ping on check-in sends it.
     drop(connection.begin().await?);
