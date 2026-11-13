@@ -353,13 +353,13 @@ impl fmt::Display for Error {
     }
 }
 
-/// Errors' messages joined with `: `. A cause whose message ends the text already, as a SQLx
-/// database error's source does, is written once.
+/// Errors' messages joined with `: `. A cause whose message is the last part of the text already,
+/// as a SQLx database error's source is, is written once.
 pub(crate) fn join_causes<'a>(causes: impl Iterator<Item = &'a (dyn StdError + 'static)>) -> String {
     let mut message = String::new();
     for cause in causes {
         let cause = cause.to_string();
-        if message.ends_with(&cause) {
+        if message == cause || message.ends_with(&format!(": {cause}")) {
             continue;
         }
         if !message.is_empty() {
@@ -620,6 +620,19 @@ mod tests {
         assert_eq!(error.to_string(), "disk full");
         assert_eq!(error.type_name(), type_name::<std::io::Error>());
         assert!(error.is::<std::io::Error>());
+    }
+
+    #[test]
+    fn the_alternate_format_writes_a_repeated_cause_once_and_keeps_one_that_only_ends_a_word() {
+        let repeated = anyhow::Error::new(std::io::Error::other("no such table: posts"))
+            .context("error returned from database: no such table: posts");
+        let partial = anyhow::Error::new(std::io::Error::other("error")).context("network error");
+
+        assert_eq!(
+            format!("{:#}", Error::from(repeated)),
+            "error returned from database: no such table: posts"
+        );
+        assert_eq!(format!("{:#}", Error::from(partial)), "network error: error");
     }
 
     #[test]
