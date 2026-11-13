@@ -19,7 +19,7 @@ use super::upload::{self, Files, UploadedFile};
 use crate::config::Config;
 use crate::crypt::Encrypter;
 use crate::error::{Error, Result};
-use crate::http::middleware::TrustedClient;
+use crate::http::middleware::{TrustedClient, limits};
 use crate::routing::{CurrentRoute, Group, RouteHandler, signed};
 use crate::session::Session;
 use crate::str::Str;
@@ -270,7 +270,7 @@ impl Request {
     }
 
     pub(crate) fn max_body(&self) -> Option<usize> {
-        crate::http::middleware::limits::max_body(&self.parts.extensions, &self.parts.headers)
+        limits::max_body(&self.parts.extensions, &self.parts.headers)
     }
 
     /// Read the body and merge its JSON or form input into the query input, with body values
@@ -292,10 +292,7 @@ impl Request {
         if let Some(loaded) = &self.loaded {
             // Global middleware may have read the body under a larger limit than the route's...
             if loaded.length() > limit {
-                return Err(crate::abort_with(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "length limit exceeded",
-                ));
+                return Err(limits::too_large(self.body_kind(), limit));
             }
             return Ok(());
         }
@@ -306,8 +303,7 @@ impl Request {
         if kind == BodyKind::Multipart {
             let content_type = self.header(header::CONTENT_TYPE).unwrap_or_default().to_owned();
             let server = &config_of(&self.parts.extensions).server;
-            let text_limit =
-                crate::http::middleware::limits::max_in_memory(&self.parts.extensions).unwrap_or(usize::MAX);
+            let text_limit = limits::max_in_memory(&self.parts.extensions).unwrap_or(usize::MAX);
             let (body, files, length) = upload::read(body, &content_type, limit, text_limit, server).await?;
             self.merge_body_input(body);
             self.files = files;
@@ -317,7 +313,7 @@ impl Request {
 
         let bytes = axum::body::to_bytes(body, limit).await.map_err(|error| {
             if is_over_limit(&error) {
-                crate::abort_with(StatusCode::PAYLOAD_TOO_LARGE, error.to_string())
+                limits::too_large(kind, limit)
             } else {
                 Error::new(StatusCode::BAD_REQUEST, error)
             }

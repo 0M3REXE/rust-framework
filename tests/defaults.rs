@@ -390,7 +390,11 @@ async fn bodies_read_into_memory_are_limited_to_2_mb() {
     let app = sized_app();
     let body = form_of(3 * MB);
 
-    app.post("/default").json(&body).await.assert_status(413);
+    app.post("/default")
+        .json(&body)
+        .await
+        .assert_status(413)
+        .assert_see("The request body is larger than its 2 MB limit (`LimitBody`).");
     app.post("/default").form(form_of(3 * MB)).await.assert_status(413);
     app.post("/imports").json(&body).await.assert_ok().assert_see("1");
 }
@@ -433,7 +437,8 @@ async fn multipart_forms_may_be_up_to_16_mb() {
     app.post("/videos")
         .attach("video", Attachment::from_data(vec![0; 17 * MB], "clip.mp4"))
         .await
-        .assert_status(413);
+        .assert_status(413)
+        .assert_see("The request body is larger than its 16 MB limit (`LimitUploads`).");
 }
 
 #[tokio::test]
