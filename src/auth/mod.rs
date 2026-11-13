@@ -455,15 +455,12 @@ pub trait UserProvider: Send + Sync + 'static {
     /// error that names the provider and says to.
     fn mark_email_as_verified(&self, user: &Self::User) -> impl Future<Output = Result<()>> + Send {
         let _ = user;
-        std::future::ready(Err(crate::abort_with(
-            500,
-            format!(
-                "`{}` derives `MustVerifyEmail`, so its provider must store verifications: implement \
+        std::future::ready(Err(crate::error::fail(format!(
+            "`{}` derives `MustVerifyEmail`, so its provider must store verifications: implement \
                  `mark_email_as_verified` in `impl UserProvider for {}`",
-                type_name::<Self::User>(),
-                type_name::<Self>(),
-            ),
-        )))
+            type_name::<Self::User>(),
+            type_name::<Self>(),
+        ))))
     }
 
     /// The column that holds the users' IDs, for rules that skip the logged-in user's row.
@@ -650,20 +647,17 @@ impl Registry {
     fn definition<U: Authenticatable>(&self) -> Result<Arc<guard::Definition<U>>> {
         self.find().ok_or_else(|| {
             let user = type_name::<U>();
-            crate::abort_with(
-                500,
-                format!(
-                    "no session guard logs in `{user}`: `with_auth` registers the application's one session guard, as in \
+            crate::error::fail(format!(
+                "no session guard logs in `{user}`: `with_auth` registers the application's one session guard, as in \
                      `auth.session::<Users>()`, and a `RequestGuard` authenticates other user types"
-                ),
-            )
+            ))
         })
     }
 
     fn guard(&self) -> Result<&Arc<dyn ErasedGuard>> {
         self.guard
             .as_ref()
-            .ok_or_else(|| crate::abort_with(500, "there's no session guard: register one with `with_auth`"))
+            .ok_or_else(|| crate::error::fail("there's no session guard: register one with `with_auth`"))
     }
 }
 
@@ -778,7 +772,7 @@ pub(crate) async fn check_password(request: &Request, password: &crate::hash::Pa
 fn services(extensions: &http::Extensions) -> Result<&Services> {
     extensions
         .get::<Services>()
-        .ok_or_else(|| crate::abort_with(500, "authentication needs the application's services"))
+        .ok_or_else(|| crate::error::fail("authentication needs the application's services"))
 }
 
 /// A user's ID as a string, as cache keys and links hold it.

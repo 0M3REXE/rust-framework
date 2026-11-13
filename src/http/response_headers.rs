@@ -27,7 +27,7 @@ where
 /// The `500` for a header that can't be sent, located where the header was given.
 #[track_caller]
 pub(crate) fn invalid(message: String) -> Error {
-    crate::abort_with(500, message).at(Location::caller())
+    crate::error::fail(message).at(Location::caller())
 }
 
 /// Send `headers` in `target`, replacing any of the same names it has.

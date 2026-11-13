@@ -420,10 +420,7 @@ impl Repository {
     /// Panics outside an application context.
     pub async fn decrement(&self, key: &str, by: i64) -> Result<Option<i64>> {
         let Some(by) = by.checked_neg() else {
-            return Err(crate::abort_with(
-                500,
-                format!("decrementing `{key}` by {by} overflows"),
-            ));
+            return Err(crate::error::fail(format!("decrementing `{key}` by {by} overflows")));
         };
 
         self.increment(key, by).await

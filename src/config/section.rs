@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::extract::FromRequestParts;
 use http::request::Parts;
 
-use crate::error::{Error, abort_with};
+use crate::error::Error;
 use crate::http::request::config_of;
 
 use super::{Config, Env};
@@ -74,7 +74,7 @@ impl<T: Send + Sync + 'static> Section<T> {
             .sections
             .shared()
             .map(Section)
-            .ok_or_else(|| abort_with(500, missing::<T>()))
+            .ok_or_else(|| crate::error::fail(missing::<T>()))
     }
 }
 

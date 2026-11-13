@@ -279,7 +279,7 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// Fails with `413 Payload Too Large` when the body is over its
+    /// Fails with `413 Content Too Large` when the body is over its
     /// [`LimitBody`](crate::http::middleware::LimitBody), 2 MB unless one says
     /// otherwise. It also fails with `413` when a multipart form is over its
     /// [`LimitUploads`](crate::http::middleware::LimitUploads), 16 MB, when the form's
@@ -867,11 +867,7 @@ impl Request {
     pub fn route_as<T: DeserializeOwned>(&self, name: &str) -> Result<T> {
         let caller = std::panic::Location::caller();
         let route = self.current_route().ok_or_else(|| {
-            crate::abort_with(
-                500,
-                format!("can't read the `{name}` route parameter: no route has matched"),
-            )
-            .at(caller)
+            crate::error::fail(format!("can't read the `{name}` route parameter: no route has matched")).at(caller)
         })?;
         let param: Vec<(String, String)> = route.params().iter().filter(|(key, _)| key == name).cloned().collect();
 
@@ -981,8 +977,7 @@ impl Request {
                 ));
             }
             None => {
-                return Err(crate::abort_with(
-                    StatusCode::INTERNAL_SERVER_ERROR,
+                return Err(crate::error::fail(
                     "the body hasn't been read: call `load_input` first in a middleware",
                 ));
             }
@@ -1348,10 +1343,9 @@ fn object(value: impl Serialize) -> Result<Map<String, Value>> {
     match serde_json::to_value(value)? {
         Value::Object(object) => Ok(object),
         Value::Null => Ok(Map::new()),
-        other => Err(crate::abort_with(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("input must be a JSON object, not `{other}`"),
-        )),
+        other => Err(crate::error::fail(format!(
+            "input must be a JSON object, not `{other}`"
+        ))),
     }
 }
 

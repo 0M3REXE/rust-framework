@@ -414,19 +414,15 @@ fn check_headers(headers: &[(String, String)]) -> Result<()> {
     for (name, value) in headers {
         let valid_name = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_graphic() && byte != b':');
         if !valid_name {
-            return Err(crate::abort_with(
-                500,
-                format!(
-                    "the header name `{}` must be printable ASCII without spaces or colons",
-                    name.escape_debug()
-                ),
-            ));
+            return Err(crate::error::fail(format!(
+                "the header name `{}` must be printable ASCII without spaces or colons",
+                name.escape_debug()
+            )));
         }
         if RESERVED_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
-            return Err(crate::abort_with(
-                500,
-                format!("the `{name}` header comes from the message's own fields, so it can't be set as a header"),
-            ));
+            return Err(crate::error::fail(format!(
+                "the `{name}` header comes from the message's own fields, so it can't be set as a header"
+            )));
         }
         super::check_line(value, &format!("the `{name}` header"))?;
     }
@@ -455,10 +451,9 @@ fn check_attachments(attachments: &[Attachment]) -> Result<()> {
         if let Some(content_id) = attachment.content_id()
             && !content_ids.insert(content_id)
         {
-            return Err(crate::abort_with(
-                500,
-                format!("the content ID `{content_id}` is used by more than one inline image"),
-            ));
+            return Err(crate::error::fail(format!(
+                "the content ID `{content_id}` is used by more than one inline image"
+            )));
         }
     }
 

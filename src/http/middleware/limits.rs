@@ -26,7 +26,7 @@ use crate::time::ExactDuration;
 /// body.
 ///
 /// The default is 2 MB, because parsed JSON takes several times its size in memory. A larger body
-/// fails with `413 Payload Too Large`, whether input, an extractor such as `Json`, or middleware
+/// fails with `413 Content Too Large`, whether input, an extractor such as `Json`, or middleware
 /// reads it.
 ///
 /// Multipart forms, whose files stream to disk, are held to [`LimitUploads`] instead. Their text
@@ -82,7 +82,7 @@ impl IntoMiddleware for LimitBody {
 
 /// The most bytes a multipart form may have, counting its files, which stream to disk.
 ///
-/// The default is 16 MB. A larger form fails with `413 Payload Too Large`. Like [`LimitBody`], the
+/// The default is 16 MB. A larger form fails with `413 Content Too Large`. Like [`LimitBody`], the
 /// limit closest to the route wins.
 ///
 /// ```
@@ -201,24 +201,23 @@ pub(crate) fn too_large(kind: BodyKind, limit: usize) -> Error {
         "LimitBody"
     };
 
-    crate::abort_with(
-        413,
-        format!(
-            "The request body is larger than its {} limit (`{middleware}`).",
-            size(limit)
-        ),
-    )
+    post_too_large(format!(
+        "the request body is larger than its {} limit (`{middleware}`)",
+        size(limit)
+    ))
 }
 
 /// The `413` for a multipart form whose text fields are over the body limit of `limit` bytes.
 pub(crate) fn text_fields_too_large(limit: usize) -> Error {
-    crate::abort_with(
-        413,
-        format!(
-            "The form's text fields are larger than their {} limit (`LimitBody`).",
-            size(limit)
-        ),
-    )
+    post_too_large(format!(
+        "the form's text fields are larger than their {} limit (`LimitBody`)",
+        size(limit)
+    ))
+}
+
+/// A `413` with Laravel Classic's message for the user, and the limit it broke for developers.
+pub(crate) fn post_too_large(limit: String) -> Error {
+    crate::abort_with(413, "The POST data is too large.").context(limit)
 }
 
 fn size(bytes: usize) -> String {

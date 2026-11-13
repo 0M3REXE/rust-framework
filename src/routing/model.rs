@@ -65,13 +65,10 @@ pub trait RouteModel: Clone + Send + Sync + 'static {
         _parents: &'a [__Parameter],
     ) -> impl Future<Output = Result<Option<Self>>> + Send + 'a {
         let key = match &param.field {
-            Some(field) => Err(crate::abort_with(
-                500,
-                format!(
-                    "can't find a `{}` by `{field}`: only a `#[model]` is found by the field a route names, as in `{{post:slug}}`",
-                    type_name::<Self>()
-                ),
-            )),
+            Some(field) => Err(crate::error::fail(format!(
+                "can't find a `{}` by `{field}`: only a `#[model]` is found by the field a route names, as in `{{post:slug}}`",
+                type_name::<Self>()
+            ))),
             None => parse::<Self::Key>(&[(param.name.clone(), param.value.clone())], |error| {
                 format!(
                     "the `{}` route parameter doesn't fit `{}`: {error}",
@@ -127,12 +124,10 @@ impl<T> DerefMut for Bound<T> {
 
 /// The `T` that the route parameter `name` holds the key of, found once per request.
 pub(crate) async fn find<T: RouteModel>(parts: &Parts, name: &str) -> Result<T> {
-    let route = parts.extensions.get::<CurrentRoute>().ok_or_else(|| {
-        crate::abort_with(
-            500,
-            format!("can't find a `{}`: no route has matched", type_name::<T>()),
-        )
-    })?;
+    let route = parts
+        .extensions
+        .get::<CurrentRoute>()
+        .ok_or_else(|| crate::error::fail(format!("can't find a `{}`: no route has matched", type_name::<T>())))?;
     let params: Vec<__Parameter> = route
         .params()
         .iter()
@@ -143,14 +138,11 @@ pub(crate) async fn find<T: RouteModel>(parts: &Parts, name: &str) -> Result<T> 
         })
         .collect();
     let Some(index) = params.iter().position(|param| param.name == name) else {
-        return Err(crate::abort_with(
-            500,
-            format!(
-                "can't find a `{}`: the route has no `{name}` parameter; to find it by another parameter, \
+        return Err(crate::error::fail(format!(
+            "can't find a `{}`: the route has no `{name}` parameter; to find it by another parameter, \
                  call `request.model(\"...\")`",
-                type_name::<T>()
-            ),
-        ));
+            type_name::<T>()
+        )));
     };
     let parents = if route.scopes_binding(&params[index]) {
         &params[..index]

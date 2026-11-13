@@ -225,14 +225,11 @@ fn ensure_browsers_keep(name: &str, value: &str, encrypter: &Encrypter, config: 
         return Ok(());
     }
 
-    let error = crate::abort_with(
-        500,
-        format!(
-            "the encrypted session cookie is {size} bytes, and browsers ignore cookies over \
+    let error = crate::error::fail(format!(
+        "the encrypted session cookie is {size} bytes, and browsers ignore cookies over \
              {BROWSER_COOKIE_LIMIT} bytes, so they won't keep this session: store less in it, \
              or choose another session driver"
-        ),
-    );
+    ));
     if config.app.debug || config.app.env == Environment::Testing {
         return Err(error);
     }

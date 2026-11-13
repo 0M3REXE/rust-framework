@@ -280,7 +280,7 @@ async fn browser_forms_without_a_session_receive_the_error_page() {
         .await
         .assert_status(422)
         .assert_header("content-type", "text/html; charset=utf-8")
-        .assert_see("The name field must not be greater than 5 characters.");
+        .assert_see("Unprocessable Content");
 }
 
 #[tokio::test]

@@ -380,13 +380,10 @@ pub async fn read(
 
         // Check the file count before writing so many tiny files can't fill the temporary directory first...
         if files.len() >= server.max_file_uploads {
-            return Err(crate::abort_with(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                format!(
-                    "The form uploads more than {} files (`SERVER_MAX_FILE_UPLOADS`).",
-                    server.max_file_uploads
-                ),
-            ));
+            return Err(crate::http::middleware::limits::post_too_large(format!(
+                "the form uploads more than {} files (`SERVER_MAX_FILE_UPLOADS`)",
+                server.max_file_uploads
+            )));
         }
 
         let file = store(field, first_chunk, client_name, limit).await?;
@@ -407,12 +404,7 @@ async fn store(
     let temporary = tempfile::Builder::new()
         .prefix("laravel-upload-")
         .tempfile()
-        .map_err(|error| {
-            crate::abort_with(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("can't store the upload: {error}"),
-            )
-        })?;
+        .map_err(|error| crate::error::fail(format!("can't store the upload: {error}")))?;
     let (file, path) = temporary.into_parts();
     let mut file = tokio::fs::File::from_std(file);
 

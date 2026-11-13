@@ -912,7 +912,7 @@ impl ModelKey for String {
 }
 
 /// No row has the key that a lookup such as `User::find_or_fail` needed. It responds with a 404,
-/// whose message names the model and the key in debug mode and is "Not Found" otherwise.
+/// whose JSON message names the model and the key. An error page says "Not Found".
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, crate::exceptions::Status)]
 #[error("No query results for model `{model}` with the key `{key}`.")]
 #[status(404)]

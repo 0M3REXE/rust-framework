@@ -106,10 +106,10 @@ where
             }
         };
         let Some(column) = M::META.columns.iter().find(|column| column.field == field) else {
-            return Err(crate::abort_with(
-                500,
-                format!("`{}`'s username field, `{field}`, isn't a column", M::META.name),
-            ));
+            return Err(crate::error::fail(format!(
+                "`{}`'s username field, `{field}`, isn't a column",
+                M::META.name
+            )));
         };
 
         __query::<M>()
@@ -139,10 +139,10 @@ where
 
     async fn mark_email_as_verified(&self, user: &M) -> Result<()> {
         let Some(verify) = crate::auth::verify_of::<M>() else {
-            return Err(crate::abort_with(
-                500,
-                format!("`{}` doesn't derive `MustVerifyEmail`", type_name::<M>()),
-            ));
+            return Err(crate::error::fail(format!(
+                "`{}` doesn't derive `MustVerifyEmail`",
+                type_name::<M>()
+            )));
         };
         let mut updated = user.clone();
         verify(&mut updated);

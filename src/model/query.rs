@@ -391,7 +391,7 @@ impl<M: Model> Builder<M> {
     pub fn cursor(&self) -> BoxStream<'static, Result<M>> {
         if !self.eager.is_empty() {
             let message = "`cursor` reads one row at a time, so it can't load relations; use `lazy_by_id` instead";
-            let error = crate::abort_with(500, message).at(Location::caller());
+            let error = crate::error::fail(message).at(Location::caller());
             return Box::pin(futures_util::stream::once(async { Err(error) }));
         }
         self.model_rows().cursor::<M>()

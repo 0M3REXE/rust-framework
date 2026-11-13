@@ -245,12 +245,8 @@ pub fn render(component: impl Into<String>, props: impl IntoProps) -> Result<Res
 pub fn flash(key: impl Into<String>, value: impl serde::Serialize) -> Result<()> {
     let inertia = current("laravel::inertia::flash()")?;
     let key = key.into();
-    let value = serde_json::to_value(value).map_err(|error| {
-        crate::abort_with(
-            500,
-            format!("the Inertia flash data `{key}` can't be serialized: {error}"),
-        )
-    })?;
+    let value = serde_json::to_value(value)
+        .map_err(|error| crate::error::fail(format!("the Inertia flash data `{key}` can't be serialized: {error}")))?;
 
     inertia.flash(key, value);
     Ok(())
@@ -310,13 +306,10 @@ pub fn on<E: Broadcast>(event: &E) -> Result<Vec<LiveListener>> {
     let channels = event.broadcast_on()?;
 
     if channels.is_empty() {
-        return Err(crate::abort_with(
-            500,
-            format!(
-                "the `{}` event broadcasts on no channels, so a live prop can't listen for it: return its channels from `broadcast_on`, or name one with `inertia::on_channel`",
-                type_name::<E>()
-            ),
-        ));
+        return Err(crate::error::fail(format!(
+            "the `{}` event broadcasts on no channels, so a live prop can't listen for it: return its channels from `broadcast_on`, or name one with `inertia::on_channel`",
+            type_name::<E>()
+        )));
     }
 
     let name = event.broadcast_as();
@@ -365,10 +358,9 @@ impl From<Channel> for LiveChannel {
 #[track_caller]
 fn current(helper: &str) -> Result<Inertia> {
     Context::expect(helper).inertia().ok_or_else(|| {
-        crate::abort_with(
-            http::StatusCode::INTERNAL_SERVER_ERROR,
-            format!("`{helper}` needs Inertia's middleware: use it in routes of the `web` group, which has it"),
-        )
+        crate::error::fail(format!(
+            "`{helper}` needs Inertia's middleware: use it in routes of the `web` group, which has it"
+        ))
     })
 }
 

@@ -163,6 +163,11 @@ impl Error {
     }
 
     /// The error's message without the [context](Self::context) added to it.
+    /// Whether `abort` or one of its relatives created the error, as an HTTP error for the user.
+    pub(crate) fn is_abort(&self) -> bool {
+        self.inner.is::<HttpError>()
+    }
+
     pub(crate) fn without_context(&self) -> &anyhow::Error {
         &self.inner
     }
@@ -533,9 +538,27 @@ pub fn abort_unless(condition: bool, status: impl IntoStatusCode) -> Result<()> 
     abort_if(!condition, status)
 }
 
+/// A `500` whose message is for developers. Unlike an `abort_with(500, ..)`, which the application
+/// raises for its users, its message stays out of responses outside debug mode.
+#[track_caller]
+pub(crate) fn fail(message: impl Into<String>) -> Error {
+    Error::new(StatusCode::INTERNAL_SERVER_ERROR, Message(message.into()))
+}
+
+/// The status's reason, as Laravel Classic's error pages show it.
+pub(crate) fn reason(status: StatusCode) -> &'static str {
+    match status.as_u16() {
+        413 => "Content Too Large",
+        419 => "Page Expired",
+        422 => "Unprocessable Content",
+        500 => "Server Error",
+        _ => status.canonical_reason().unwrap_or("Error"),
+    }
+}
+
 #[track_caller]
 fn http_error(status: StatusCode, message: Option<String>) -> Error {
-    let message = message.unwrap_or_else(|| status.canonical_reason().unwrap_or("Error").to_owned());
+    let message = message.unwrap_or_else(|| reason(status).to_owned());
 
     Error::new(status, HttpError(message))
 }
@@ -721,7 +744,7 @@ mod tests {
             (read().unwrap_err(), line - 4),
             (abort(404), line + 3),
             (None::<u8>.or_abort(404).unwrap_err(), line + 4),
-            (crate::abort_with(500, "broken"), line + 5),
+            (crate::error::fail("broken"), line + 5),
         ];
 
         for (error, line) in errors {

@@ -196,13 +196,10 @@ impl Channel {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"_-=@,.;".contains(&byte))
         {
-            return Err(crate::abort_with(
-                500,
-                format!(
-                    "the broadcast channel `{prefix}{}` must contain ASCII letters, digits, or _ - = @ , . ;, up to 200 bytes including its prefix",
-                    name.escape_debug()
-                ),
-            ));
+            return Err(crate::error::fail(format!(
+                "the broadcast channel `{prefix}{}` must contain ASCII letters, digits, or _ - = @ , . ;, up to 200 bytes including its prefix",
+                name.escape_debug()
+            )));
         }
         Ok(Self { kind, name })
     }
@@ -470,20 +467,16 @@ impl Message {
     /// A message with a checked event name and an object payload, before a socket is excluded.
     fn new(name: String, channels: Vec<String>, payload: impl Serialize) -> Result<Self> {
         if name.is_empty() || name.len() > 200 || name.starts_with("pusher:") || name.chars().any(char::is_control) {
-            return Err(crate::abort_with(
-                500,
-                format!(
-                    "the broadcast event name `{}` must contain 1 to 200 bytes, no control characters, and can't start with `pusher:`",
-                    name.escape_debug()
-                ),
-            ));
+            return Err(crate::error::fail(format!(
+                "the broadcast event name `{}` must contain 1 to 200 bytes, no control characters, and can't start with `pusher:`",
+                name.escape_debug()
+            )));
         }
         let payload = serde_json::to_value(payload)?;
         if !payload.is_object() {
-            return Err(crate::abort_with(
-                500,
-                format!("a broadcast payload must be a JSON object, not `{payload}`"),
-            ));
+            return Err(crate::error::fail(format!(
+                "a broadcast payload must be a JSON object, not `{payload}`"
+            )));
         }
 
         Ok(Self {
@@ -517,7 +510,7 @@ impl Job for Delivery {
         let connection = config
             .broadcasting
             .connection(&self.connection)
-            .map_err(|error| crate::abort_with(500, error))?;
+            .map_err(|error| crate::error::fail(error))?;
 
         delivery::settle(attempt, publish(connection, &self.message).await)
     }
@@ -628,9 +621,7 @@ fn deliver(
         let context = Context::expect("broadcast dispatch");
         let config = &context.config().broadcasting;
         let name = options.connection.unwrap_or_else(|| config.default.clone());
-        let connection = config
-            .connection(&name)
-            .map_err(|error| crate::abort_with(500, error))?;
+        let connection = config.connection(&name).map_err(|error| crate::error::fail(error))?;
         let queue = (!now)
             .then(|| {
                 let placement = &options.placement;

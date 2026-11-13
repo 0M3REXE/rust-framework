@@ -695,10 +695,9 @@ impl DatabaseManager {
 
         match entry {
             Some(entry) => Ok(entry),
-            None => Err(crate::abort_with(
-                500,
-                format!("database connection `{name}` isn't defined"),
-            )),
+            None => Err(crate::error::fail(format!(
+                "database connection `{name}` isn't defined"
+            ))),
         }
     }
 

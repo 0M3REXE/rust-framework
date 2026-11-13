@@ -1037,7 +1037,7 @@ async fn handlers_that_time_out_on_a_lock_respond_423() -> laravel::Result<()> {
     app.get("/reports")
         .await
         .assert_status(423)
-        .assert_see("This resource is busy. Please try again.")
+        .assert_see("Locked")
         .assert_dont_see("reports`");
 
     app.scope(async || holder.release().await).await?;

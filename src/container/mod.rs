@@ -403,14 +403,11 @@ pub(crate) fn built<T: ?Sized + Send + Sync + 'static>(helper: &str) -> Inject<T
 }
 
 pub(crate) fn unregistered(name: &str, needed_by: &str) -> Error {
-    crate::abort_with(
-        500,
-        format!(
-            "there's no `{name}` service{needed_by}: register it with a `#[singleton]` function, `app.singleton(..)` \
+    crate::error::fail(format!(
+        "there's no `{name}` service{needed_by}: register it with a `#[singleton]` function, `app.singleton(..)` \
          or `app.instance(..)` (use `#[singleton(as = ..)]`, `app.singleton_as(..)` or `app.instance_as(..)` for \
          trait objects)"
-        ),
-    )
+    ))
 }
 
 #[cfg(test)]

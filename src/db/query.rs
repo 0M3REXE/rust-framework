@@ -374,8 +374,7 @@ where
             .await?
             .map(|row| {
                 if row.columns().len() != 1 {
-                    return Err(crate::abort_with(
-                        500,
+                    return Err(crate::error::fail(
                         "a scalar database query must return exactly one column",
                     ));
                 }
@@ -425,8 +424,7 @@ where
     /// fails.
     pub async fn unprepared(self) -> Result<DB::QueryResult> {
         if !self.bindings.is_empty() {
-            return Err(crate::abort_with(
-                500,
+            return Err(crate::error::fail(
                 "unprepared database statements don't accept bindings",
             ));
         }
@@ -586,8 +584,7 @@ where
             .await?
             .map(|row| {
                 if row.columns().len() != 1 {
-                    return Err(crate::abort_with(
-                        500,
+                    return Err(crate::error::fail(
                         "an insert returning ID must return exactly one column",
                     ));
                 }

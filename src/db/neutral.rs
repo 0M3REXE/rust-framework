@@ -158,13 +158,10 @@ impl AnyConnection {
             return Connection::<sqlx::Sqlite>::new(entry).map(Into::into);
         }
 
-        Err(crate::abort_with(
-            500,
-            format!(
-                "database connection `{}` uses an unsupported or disabled driver",
-                entry.name
-            ),
-        ))
+        Err(crate::error::fail(format!(
+            "database connection `{}` uses an unsupported or disabled driver",
+            entry.name
+        )))
     }
 
     /// Return a handle whose queries don't join a transaction open on this connection. See

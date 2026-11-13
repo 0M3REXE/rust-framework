@@ -12,10 +12,13 @@ use crate::http::Request;
 const STYLE: &str = include_str!("page.css");
 
 pub(super) fn simple(status: StatusCode, message: &str) -> String {
+    let reason = crate::error::reason(status);
+
     format!(
-        r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{code} {message}</title><style>body{{margin:0}}{STYLE}</style></head><body><div class="laravel-error"><div class="center"><strong>{code}</strong><span>{message}</span></div></div></body></html>"#,
+        r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{code} {reason}</title><style>body{{margin:0}}{STYLE}</style></head><body><div class="laravel-error"><div class="center"><strong>{code}</strong><span>{shown}</span></div></div></body></html>"#,
         code = status.as_u16(),
-        message = escape(message),
+        reason = escape(reason),
+        shown = escape(message),
     )
 }
 

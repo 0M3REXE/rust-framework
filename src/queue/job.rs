@@ -312,10 +312,9 @@ impl __Registration {
 impl __Registration {
     pub(crate) fn find(name: &str) -> Result<&'static Self> {
         registry().get(name).copied().ok_or_else(|| {
-            crate::abort_with(
-                500,
-                format!("no job named `{name}` is registered: was it renamed, or removed, after it was dispatched?"),
-            )
+            crate::error::fail(format!(
+                "no job named `{name}` is registered: was it renamed, or removed, after it was dispatched?"
+            ))
         })
     }
 

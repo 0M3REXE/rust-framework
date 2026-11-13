@@ -251,22 +251,16 @@ impl RouteTable {
                     format!("did you mean {}?", similar.join(", "))
                 };
 
-                Err(crate::abort_with(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("no route's handler is `{name}`: {hint}"),
-                ))
+                Err(crate::error::fail(format!("no route's handler is `{name}`: {hint}")))
             }
-            _ => Err(crate::abort_with(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "`{name}` could be the handler of more than one route: name more of its path, such as {}",
-                    matches
-                        .iter()
-                        .map(|handler| format!("`{}`", handler.name))
-                        .collect::<Vec<_>>()
-                        .join(" or ")
-                ),
-            )),
+            _ => Err(crate::error::fail(format!(
+                "`{name}` could be the handler of more than one route: name more of its path, such as {}",
+                matches
+                    .iter()
+                    .map(|handler| format!("`{}`", handler.name))
+                    .collect::<Vec<_>>()
+                    .join(" or ")
+            ))),
         }
     }
 
@@ -282,10 +276,7 @@ impl RouteTable {
         let (uri, domain) = match destinations.as_slice() {
             [(uri, domain)] => (*uri, *domain),
             [] => {
-                return Err(crate::abort_with(
-                    500,
-                    format!("`{handler_name}` doesn't handle any route"),
-                ));
+                return Err(crate::error::fail(format!("`{handler_name}` doesn't handle any route")));
             }
             _ => {
                 let routes = destinations
@@ -297,13 +288,10 @@ impl RouteTable {
                     .collect::<Vec<_>>()
                     .join(", ");
 
-                return Err(crate::abort_with(
-                    500,
-                    format!(
-                        "`{handler_name}` handles more than one route ({routes}): give each its own handler, \
+                return Err(crate::error::fail(format!(
+                    "`{handler_name}` handles more than one route ({routes}): give each its own handler, \
                          or make the others redirects with `route.redirect(..)`"
-                    ),
-                ));
+                )));
             }
         };
 
@@ -320,7 +308,7 @@ impl RouteTable {
                     format!("parameter `{param}` for `{handler_name}` ({route}) can't be filled: {problem}")
                 }
             };
-            crate::abort_with(500, message)
+            crate::error::fail(message)
         };
 
         let root = match domain {
@@ -333,13 +321,10 @@ impl RouteTable {
         let path = fill(uri, &mut params).map_err(unfilled)?;
 
         if let Some(unused) = params.positional.first() {
-            return Err(crate::abort_with(
-                500,
-                format!(
-                    "unused parameter `{}` for `{handler_name}` ({route})",
-                    unused.to_route_param()
-                ),
-            ));
+            return Err(crate::error::fail(format!(
+                "unused parameter `{}` for `{handler_name}` ({route})",
+                unused.to_route_param()
+            )));
         }
 
         Ok(Destination { root, path })

@@ -244,10 +244,9 @@ impl JsonStream {
             .map(|(index, item)| {
                 let item = item.map_err(failed)?;
                 let json = serde_json::to_vec(&item).map_err(|error| {
-                    failed(crate::abort_with(
-                        500,
-                        format!("a streamed JSON item can't be serialized: {error}"),
-                    ))
+                    failed(crate::error::fail(format!(
+                        "a streamed JSON item can't be serialized: {error}"
+                    )))
                 })?;
 
                 let mut chunk = Vec::with_capacity(json.len() + 1);

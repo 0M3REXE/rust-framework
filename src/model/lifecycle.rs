@@ -223,7 +223,7 @@ impl<M> Creates<M> {
                 create_through,
             } => {
                 let message = format!("`{relation}` only reads, so it can't create; create through `{create_through}`");
-                Err(crate::abort_with(500, message).at(location))
+                Err(crate::error::fail(message).at(location))
             }
         }
     }

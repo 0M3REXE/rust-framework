@@ -645,7 +645,7 @@ impl<N: Model, J: JoinRow> JoinedQuery<N, J> {
         if !self.query.eager.is_empty() {
             let message =
                 "`cursor` reads one row at a time, so it can't load relations; use `get` or `paginate` instead";
-            let error = crate::abort_with(500, message).at(Location::caller());
+            let error = crate::error::fail(message).at(Location::caller());
             return Box::pin(futures_util::stream::once(async { Err(error) }));
         }
         Box::pin(

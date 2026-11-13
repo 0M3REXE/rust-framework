@@ -527,13 +527,10 @@ pub trait MorphSlot<E>: Send + Sync + 'static {
 impl<E: Morph> MorphSlot<E> for MorphTo<E> {
     fn fill(&mut self, value: Option<E>, relation: &'static str) -> Result<()> {
         let Some(value) = value else {
-            return Err(crate::abort_with(
-                500,
-                format!(
-                    "{relation} found no row; declare the field `MorphTo<Option<{}>>` if it can be empty",
-                    short_name::<E>(),
-                ),
-            ));
+            return Err(crate::error::fail(format!(
+                "{relation} found no row; declare the field `MorphTo<Option<{}>>` if it can be empty",
+                short_name::<E>(),
+            )));
         };
         self.value = Some(Box::new(value));
         Ok(())
