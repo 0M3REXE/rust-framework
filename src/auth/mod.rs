@@ -67,7 +67,6 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use subtle::ConstantTimeEq;
 
 use self::guard::ErasedRequestUser;
 pub use self::guard::{Auth, Authenticated, PendingAttempt, PendingLogin};
@@ -199,11 +198,9 @@ pub use laravel_rust_macros::auth_page as page;
 pub(crate) const INTENDED: &str = "url.intended";
 
 /// Whether `signature` is the keyed hash of `value`, in hex, with the application's current key or
-/// a previous one, compared in constant time.
+/// a previous one.
 fn signed(encrypter: &Encrypter, value: &[u8], signature: &str) -> bool {
-    encrypter
-        .keys()
-        .any(|key| bool::from(hmac::sign(key, [value]).as_bytes().ct_eq(signature.as_bytes())))
+    encrypter.keys().any(|key| hmac::verify(key, [value], signature))
 }
 
 /// A user that can log in.
