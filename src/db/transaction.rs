@@ -76,7 +76,7 @@ impl State {
 
 /// An earlier statement error with where it ran, for an error about its consequences.
 fn describe(error: &Error) -> String {
-    let message = error.chain().map(ToString::to_string).collect::<Vec<_>>().join(": ");
+    let message = format!("{error:#}");
     match error.location() {
         Some(location) => format!("at {location} failed: {message}"),
         None => format!("failed: {message}"),

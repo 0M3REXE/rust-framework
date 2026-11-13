@@ -510,6 +510,20 @@ async fn query_contract(app: Application) -> laravel::Result<()> {
                 .await?,
             2
         );
+        let newest = Member::query().latest(Member::id).limit(1).update().points(5).await?;
+        assert_eq!(newest, 1);
+        let older = Member::query().latest(Member::id).offset(1).limit(2).delete().await?;
+        assert_eq!(older, 2);
+        let members = Member::query().get().await?;
+        let rows: Vec<(&str, i64)> = members
+            .iter()
+            .map(|member| (member.name.as_str(), member.points))
+            .collect();
+        assert_eq!(
+            rows,
+            [("Cy", 5)],
+            "an ordered, limited update and delete change only the rows the query selects"
+        );
 
         let leaves = Node::query().doesnt_have(Node::children).delete().await?;
         assert_eq!(leaves, 1, "a delete with a subquery of the deleted table");

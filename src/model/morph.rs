@@ -14,7 +14,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::join_row::{JoinColumn, JoinRow};
+use super::join_row::JoinRow;
 use super::loaded::{Aggregates, RelationKeys, deserialize_entries, not_loaded, serialize_entries};
 use super::query::{__Connection, __query};
 use super::relation::{__RelationMethod, CHUNK, IntoEager, IntoHas, Loader, RelatedQuery, add, correlated, load_all};
@@ -1396,50 +1396,4 @@ impl<K: JoinMorphField> JoinMorphPath for JoinMorphColumns<K> {
     type Enum = K::Enum;
     const TYPE: &'static str = K::TYPE;
     const ID: &'static str = K::ID;
-}
-
-/// A join row's table and columns, with the type and key columns of its [`MorphKey`] field.
-/// Every relation that names the field writes the row's columns, whether or not it reads them.
-#[doc(hidden)]
-#[derive(Clone, Copy, Debug)]
-pub struct JoinMorphPair {
-    pub table: &'static str,
-    pub columns: &'static [JoinColumn],
-    pub created_at: Option<&'static str>,
-    pub updated_at: Option<&'static str>,
-    pub type_column: &'static str,
-    pub id_column: &'static str,
-}
-
-/// The join table and morph columns that `#[morph_to_many(Tagging::taggable)]` or
-/// `#[morphed_by_many(Tagging::taggable)]` names, where `M` is the model whose morph name the
-/// relation's rows hold, which the field's `#[morph]` enum must list.
-#[doc(hidden)]
-pub const fn __join_morph<M, C>(path: C) -> JoinMorphPair
-where
-    M: Model,
-    C: JoinMorphPath,
-    C::Enum: Variant<M>,
-{
-    std::mem::forget(path);
-    JoinMorphPair {
-        table: C::Row::TABLE,
-        columns: C::Row::__COLUMNS,
-        created_at: C::Row::__CREATED_AT,
-        updated_at: C::Row::__UPDATED_AT,
-        type_column: C::TYPE,
-        id_column: C::ID,
-    }
-}
-
-/// [`__join_morph`] for a relation whose field reads the join row `J`, as `MorphToMany<Tag, Tagging>`
-/// does, which must be the join row whose field the attribute names.
-#[doc(hidden)]
-pub const fn __join_morph_of<J, M, C>(path: C) -> JoinMorphPair
-where
-    M: Model,
-    C: JoinMorphPath<Row = J>,
-    C::Enum: Variant<M>,
-{
-    __join_morph::<M, C>(path)
 }

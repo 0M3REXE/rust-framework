@@ -154,20 +154,20 @@ impl Session {
     }
 
     /// The input flashed by a previous form submission, such as one that failed validation, at
-    /// a dot-notation path, or `None` when the field wasn't submitted. Reading it doesn't
-    /// consume it.
+    /// a dot-notation path, or `None` when the field wasn't submitted or its value isn't a `T`.
+    /// Reading it doesn't consume it.
     ///
     /// ```
     /// # fn form(session: &laravel::session::Session) {
-    /// let email = session.old("email");
-    /// let city = session.old("address.city");
+    /// let email: Option<String> = session.old("email");
+    /// let tags = session.old::<Vec<String>>("tags").unwrap_or_default();
     /// # }
     /// ```
     #[must_use]
-    pub fn old(&self, path: &str) -> Option<Value> {
+    pub fn old<T: DeserializeOwned>(&self, path: &str) -> Option<T> {
         let input = self.get::<Map<String, Value>>("_old_input")?;
 
-        crate::http::input::get(&input, path).cloned()
+        T::deserialize(crate::http::input::get(&input, path)?).ok()
     }
 
     /// Whether the session has a non-null value for the key.
@@ -838,9 +838,9 @@ mod tests {
             serde_json::json!({ "address": { "city": "Little Rock" } }),
         );
 
-        assert_eq!(session.old("address.city"), Some(Value::from("Little Rock")));
-        assert_eq!(session.old("address.city"), Some(Value::from("Little Rock")));
-        assert_eq!(session.old("email"), None);
+        assert_eq!(session.old("address.city"), Some("Little Rock".to_owned()));
+        assert_eq!(session.old("address.city"), Some("Little Rock".to_owned()));
+        assert_eq!(session.old::<String>("email"), None);
     }
 
     #[test]

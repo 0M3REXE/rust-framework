@@ -421,13 +421,20 @@ impl<M: Model> std::fmt::Debug for MassUpdateBuilder<M> {
     }
 }
 
-/// `query`, or, when it joins other tables or filters with a subquery, the query of the rows whose
-/// keys it selects. An update changes one table, so a join, such as to the join table of a
-/// `#[belongs_to_many]` relation's query, moves into the subquery. The subquery reads the keys
-/// through a derived table, since MySQL can't update a table that a subquery reads directly, as a
-/// self-relation's `has` does.
+/// `query`, or, when it joins other tables, filters with a subquery, orders, or limits, the query
+/// of the rows whose keys it selects. An update changes one table's filtered rows, so a join, such
+/// as to the join table of a `#[belongs_to_many]` relation's query, an ordering, a limit, and an
+/// offset move into the subquery. The subquery reads the keys through a derived table, since MySQL
+/// can't update a table that a subquery reads directly, as a self-relation's `has` does, and
+/// rejects a `LIMIT` directly inside `IN`.
 fn single_table<M: Model>(query: Builder<M>) -> Builder<M> {
-    if query.select.joins.is_empty() && !query.select.filter.iter().any(Condition::has_subquery) {
+    let select = &query.select;
+    let filters_its_table = select.joins.is_empty()
+        && !select.filter.iter().any(Condition::has_subquery)
+        && select.order_by.is_empty()
+        && select.limit.is_none()
+        && select.offset.is_none();
+    if filters_its_table {
         return query;
     }
     let key = format!("{}.{}", M::META.table, M::META.key.name());
@@ -516,12 +523,11 @@ impl<M: Model> Builder<M> {
     /// # Ok(()) }
     /// ```
     ///
-    /// A query that joins other tables, such as a `#[belongs_to_many]` relation's query, updates
-    /// the rows whose keys it selects.
+    /// A query that joins other tables, such as a `#[belongs_to_many]` relation's query, or that
+    /// orders, limits, or offsets, updates the rows whose keys it selects.
     ///
     /// # Errors
-    /// Fails when the query has a `having`, a union, an ordering, a limit, or an offset, or on query
-    /// errors. A setter's value fails as it does in a model's update, such as a password that
+    /// Fails when the query has a `having` or a union, or on query errors. A setter's value fails as it does in a model's update, such as a password that
     /// can't be hashed.
     #[track_caller]
     pub fn update(&self) -> M::MassUpdate {
@@ -562,9 +568,10 @@ impl<M: Model> Builder<M> {
     }
 
     /// Delete every row that the query matches, without loading the rows, and return how many were
-    /// deleted. It runs no hooks and dispatches no events. A query that joins other tables or
-    /// filters with a subquery, such as a `#[belongs_to_many]` relation's query, deletes the rows
-    /// whose keys it selects, as [`update`](Self::update) does.
+    /// deleted. It runs no hooks and dispatches no events. A query that joins other tables, filters
+    /// with a subquery, orders, limits, or offsets, such as a `#[belongs_to_many]` relation's query
+    /// or `Post::query().oldest(Post::created_at).limit(1000)`, deletes the rows whose keys it
+    /// selects, as [`update`](Self::update) does.
     ///
     /// ```no_run
     /// # use laravel::model::{HasMany, model};
@@ -576,8 +583,7 @@ impl<M: Model> Builder<M> {
     /// ```
     ///
     /// # Errors
-    /// Fails when the query has a `having`, a union, an ordering, a limit, or an offset, or on query
-    /// errors.
+    /// Fails when the query has a `having` or a union, or on query errors.
     #[track_caller]
     pub fn delete(&self) -> impl Future<Output = Result<u64>> + use<M> {
         single_table(self.clone().called_at(self.call_site())).delete_rows()

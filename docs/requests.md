@@ -337,13 +337,14 @@ let signature = request.header("stripe-signature").or_abort(400)?;
 <a name="old-input"></a>
 ### Old input
 
-When a form fails validation, Laravel flashes its input to the session, so you can refill the form with what the user typed. Templates read it with `old`, as [Displaying errors and old input](validation.md#errors-and-old-input) shows. In a handler, call `old` on the request:
+When a form fails validation, Laravel flashes its input to the session, so you can refill the form with what the user typed. Templates read it with `old`, as [Displaying errors and old input](validation.md#errors-and-old-input) shows. In a handler, call `old` on the request with the type you expect:
 
 ```rust
-let name = request.old("name"); // Option<Value>
+let name: Option<String> = request.old("name");
+let tags = request.old::<Vec<String>>("tags").unwrap_or_default();
 ```
 
-`old` returns `None` when the field is absent or the request has no session. To flash input yourself, such as after a check of your own fails, redirect with `Redirect::back().with_input(request.all())`. [Inertia](inertia.md) forms keep their own input, so they don't need `old`.
+`old` returns `None` when the field is absent, its value isn't the type you asked for, or the request has no session. To flash input yourself, such as after a check of your own fails, redirect with `Redirect::back().with_input(request.all())`. [Inertia](inertia.md) forms keep their own input, so they don't need `old`.
 
 <a name="files"></a>
 ## Files

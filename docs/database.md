@@ -487,7 +487,7 @@ while let Some(row) = cursor.try_next().await? {
 <a name="metadata-errors-and-escaping"></a>
 ### Handling errors
 
-Query errors are ordinary `laravel::Error` values, so `?` returns them from a handler as a `500` response. They carry the connection's name and the line of your code that built the query. To act on a specific failure, such as a duplicate email address, check the error with `db::is_unique_violation`:
+Query errors are ordinary `laravel::Error` values, so `?` returns them from a handler as a `500` response. Their message leads with the database's reason, followed by the connection, the driver, and the SQL, such as ``no such table: subscribers (Connection: primary, Driver: SQLite, SQL: INSERT INTO subscribers (email) VALUES (?))``. Bound values stay out of the message, and the error points at the line of your code that built the query. To act on a specific failure, such as a duplicate email address, check the error with `db::is_unique_violation`:
 
 ```rust
 use laravel::db;

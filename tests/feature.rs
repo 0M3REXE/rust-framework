@@ -8,7 +8,7 @@ use laravel::container::Inject;
 use laravel::feature::{self, EnsureFeatureIsActive, FeatureStore, HasFeatures, ScopeKey, StoredValues, flag};
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::PasswordHash;
-use laravel::http::{Json, NoContent, Request, StatusCode};
+use laravel::http::{Json, NoContent, Request, StatusCode, header};
 use laravel::routing::Params;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::{Application, OrAbort};
@@ -764,6 +764,41 @@ async fn a_missing_service_fails_the_check_naming_the_feature() {
         .to_string();
 
     assert!(error.contains("injecting `single_sign_on` failed"), "{error}");
+}
+
+struct Billing;
+
+#[flag]
+fn billing_portal(_organization: &Organization, _billing: Inject<Billing>) -> bool {
+    true
+}
+
+#[tokio::test]
+async fn a_failed_service_keeps_its_status_and_headers_when_a_feature_injects_it() {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_services(|services| {
+            services.bind(|_| async {
+                Err::<Billing, _>(laravel::abort_with(503, "Billing is down.").with_header(header::RETRY_AFTER, "60"))
+            });
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/billing", || async {
+                    Organization { id: 1 }
+                        .features()
+                        .active(billing_portal)
+                        .await
+                        .map(|active| active.to_string())
+                });
+            });
+        })
+        .create();
+
+    app.get("/billing")
+        .await
+        .assert_status(503)
+        .assert_header("retry-after", "60");
 }
 
 #[tokio::test]

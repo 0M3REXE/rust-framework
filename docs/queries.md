@@ -708,7 +708,7 @@ db::table("users").filter(col("id").eq(1)).update(values! { "options->theme": "d
 
 `update_or_insert(attributes, values)` updates the rows that match `attributes`, or inserts a row when none match. It checks first and writes second, so two requests at the same moment can both insert. Use `upsert` when that matters.
 
-An update or delete can't have joins, a `having`, a union, an ordering, or a limit. Filter with a subquery instead, such as `col("id").is_in(db::table(..))`.
+An update or delete can't have joins, a `having`, a union, an ordering, or a limit. Filter with a subquery instead, such as `col("id").is_in(db::table(..))`. A [model query](models.md#deleting-models) writes that subquery for you, so it may join, order, and limit.
 
 <a name="deletes"></a>
 ## Deletes
