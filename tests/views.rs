@@ -1529,7 +1529,7 @@ async fn error_pages_are_the_apps_views_when_it_has_them() {
     app.get("/forbidden")
         .await
         .assert_status(403)
-        .assert_see_html("<h1>403: Only admins may see this.</h1>");
+        .assert_see_html("<h1>403: Forbidden</h1>");
     app.get("/broken")
         .await
         .assert_server_error()

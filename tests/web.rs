@@ -868,7 +868,7 @@ async fn cross_site_writes_without_the_csrf_token_are_rejected() {
     cross_site(&app(Driver::Memory))
         .await
         .assert_status(419)
-        .assert_see("CSRF token mismatch.");
+        .assert_see("Page Expired");
 }
 
 #[tokio::test]

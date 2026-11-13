@@ -279,7 +279,7 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// Fails with `413 Payload Too Large` when the body is over its
+    /// Fails with `413 Content Too Large` when the body is over its
     /// [`LimitBody`](crate::http::middleware::LimitBody), 2 MB unless one says
     /// otherwise. It also fails with `413` when a multipart form is over its
     /// [`LimitUploads`](crate::http::middleware::LimitUploads), 16 MB, when the form's

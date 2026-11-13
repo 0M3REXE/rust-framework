@@ -212,7 +212,7 @@ let credentials = request.only(&["email", "password"]);
 let everything_else = request.except(&["password"]);
 ```
 
-The default middleware trim whitespace from input, except passwords, and turn empty strings into `null`, in the query string and the body alike. You may turn either off, or exempt a field, as [Customizing the defaults](middleware.md#customizing-the-defaults) shows. A body over the route's [size limit](middleware.md#body-size) gets a `413 Payload Too Large` response before your handler runs.
+The default middleware trim whitespace from input, except passwords, and turn empty strings into `null`, in the query string and the body alike. You may turn either off, or exempt a field, as [Customizing the defaults](middleware.md#customizing-the-defaults) shows. A body over the route's [size limit](middleware.md#body-size) gets a `413 Content Too Large` response before your handler runs.
 
 <a name="determining-if-input-is-present"></a>
 ### Determining if input is present

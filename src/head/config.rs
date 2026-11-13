@@ -82,9 +82,7 @@ impl HeadConfig {
     /// An error page's layer: the status reason as the title, then every error's metadata, then
     /// the status's own.
     pub(crate) fn error_layer(&self, status: StatusCode) -> Head {
-        let reason = status
-            .canonical_reason()
-            .map_or_else(Head::new, |reason| Head::new().title(reason));
+        let reason = Head::new().title(crate::error::reason(status));
         let layer = reason.overlay(self.errors.clone());
 
         match self.statuses.get(&status) {

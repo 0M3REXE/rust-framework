@@ -233,9 +233,10 @@ impl Error {
     /// The error keeps everything else: its type for [`is`](Self::is),
     /// its status, its headers, its causes, and its [location](Self::location).
     ///
-    /// Responses leave the context out. A client error, such as a `404`, shows
-    /// the message of the error that set its status, and a server error shows
-    /// the context only on the debug page.
+    /// Responses leave the context out. Outside debug mode, a response shows
+    /// only its status's reason. In debug mode, a client error, such as a
+    /// `404`, shows the message of the error that set its status, and a server
+    /// error shows the context on the debug page.
     pub fn context(mut self, context: impl fmt::Display) -> Self {
         self.context.push(Message(context.to_string()));
 
@@ -463,7 +464,8 @@ pub fn abort(status: impl IntoStatusCode) -> Error {
     http_error(status.into_status_code(), None)
 }
 
-/// An HTTP error with the given status and message. A client error's response shows the message.
+/// An HTTP error with the given status and message. A client error's response shows the message in
+/// debug mode, and only the status's reason otherwise.
 ///
 /// ```
 /// fn store(taken: bool) -> laravel::Result<()> {
@@ -533,9 +535,20 @@ pub fn abort_unless(condition: bool, status: impl IntoStatusCode) -> Result<()> 
     abort_if(!condition, status)
 }
 
+/// The status's reason phrase, with RFC 9110's names for `413` and `422` and Laravel's `419`, as
+/// Laravel Classic uses.
+pub(crate) fn reason(status: StatusCode) -> &'static str {
+    match status.as_u16() {
+        413 => "Content Too Large",
+        419 => "Page Expired",
+        422 => "Unprocessable Content",
+        _ => status.canonical_reason().unwrap_or("Error"),
+    }
+}
+
 #[track_caller]
 fn http_error(status: StatusCode, message: Option<String>) -> Error {
-    let message = message.unwrap_or_else(|| status.canonical_reason().unwrap_or("Error").to_owned());
+    let message = message.unwrap_or_else(|| reason(status).to_owned());
 
     Error::new(status, HttpError(message))
 }

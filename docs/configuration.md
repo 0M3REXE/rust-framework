@@ -241,7 +241,7 @@ The Rustdoc of each section's `from_env`, such as `App::from_env`, lists every v
 <a name="debug-mode"></a>
 ## Debug mode
 
-`APP_DEBUG` controls how much the user sees when something goes wrong. With debug mode on, server errors render a detailed page with the error, its causes, the route, and the request. Debug mode also rereads your views, [the root view](inertia.md#the-root-view), and your Vite manifest on each request, so your edits show up without a restart. The skeleton's `.env.example` turns debug mode on for local development.
+`APP_DEBUG` controls how much the user sees when something goes wrong. With debug mode on, server errors render a detailed page with the error, its causes, the route, and the request, and other errors show their messages. With it off, an error response shows only its status's reason, such as "Not Found" or "Server Error". Debug mode also rereads your views, [the root view](inertia.md#the-root-view), and your Vite manifest on each request, so your edits show up without a restart. The skeleton's `.env.example` turns debug mode on for local development.
 
 > [!WARNING]
 > Always set `APP_DEBUG` to `false` in production. Debug pages can show your users sensitive details about your application.

@@ -84,7 +84,7 @@ The response a denied user gets depends on the constructor:
 | Constructor | What a denied user gets |
 | --- | --- |
 | `Access::allow()` | Nothing. The action is allowed. |
-| `Access::deny("...")` | A `403` with the message. |
+| `Access::deny("...")` | A `403`. The message shows in debug mode and your tests, and production shows "Forbidden". |
 | `Access::deny_as_not_found()` | A `404`, as if the record didn't exist. |
 | `Access::deny_with_status(401)` | The status, with the status's own message. |
 
