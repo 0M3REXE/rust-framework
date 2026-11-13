@@ -220,7 +220,7 @@ impl Application {
 
         let deadline = async {
             if stopped.await.is_ok() {
-                console.info(format!("Stopping. Waiting up to {grace:?} for requests in progress."));
+                console.info(format!("Stopping. Waiting up to {grace} for requests in progress."));
                 tokio::time::sleep(*grace).await;
             } else {
                 std::future::pending::<()>().await;
@@ -239,7 +239,7 @@ impl Application {
                 result
             } => result,
             () = deadline => {
-                console.warn(format!("Stopped with work still in progress after {grace:?}."));
+                console.warn(format!("Stopped with work still in progress after {grace}."));
 
                 // Connections outlive the server future, so cut off requests before allowing connections to close...
                 self.shared.shutdown.cut_off();
@@ -278,13 +278,13 @@ async fn finish(shared: &App, interrupted: impl Future<Output = ()>) {
     }
     shared.shutdown.begin();
 
-    let grace = *shared.config.server.shutdown_timeout;
-    let mut deadline = tokio::time::Instant::now() + grace;
+    let grace = shared.config.server.shutdown_timeout;
+    let mut deadline = tokio::time::Instant::now() + *grace;
     let finished = tokio::select! {
         biased;
         () = shared.shutdown.background_finished() => true,
         () = tokio::time::sleep_until(deadline) => {
-            tracing::warn!(target: super::logging::COMMAND_TARGET, "Cutting off background work still in progress after {grace:?}");
+            tracing::warn!(target: super::logging::COMMAND_TARGET, "Cutting off background work still in progress after {grace}");
             false
         }
         () = interrupted => {
