@@ -908,6 +908,19 @@ let deleted = Post::destroy([1, 2, 3]).await?;
 
 To delete many rows without loading them, call `delete` on a query, such as `Post::query().filter(..).delete()`. It returns how many rows it deleted, and, like a [query update](#updating-many-rows), it runs no hooks and dispatches no events. A relationship's query works too. `post.tags().delete()` deletes the post's tags themselves, so to only unlink them, [`detach`](model-relationships.md#attaching-and-syncing-join-rows) them instead.
 
+The query's ordering and limit pick the rows, so you may prune a table in batches. This deletes the 1,000 oldest posts:
+
+```rust
+let deleted = Post::query().oldest(Post::created_at).limit(1000).delete().await?;
+```
+
+A [query update](#updating-many-rows) orders and limits the same way. This publishes the ten oldest drafts:
+
+```rust
+let drafts = Post::query().filter(Post::published_at.is_null()).oldest(Post::created_at).limit(10);
+update!(drafts { published_at: laravel::now() }).await?;
+```
+
 <a name="route-model-binding"></a>
 ## Route model binding
 
