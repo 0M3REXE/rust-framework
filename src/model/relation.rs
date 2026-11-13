@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use futures_util::future::BoxFuture;
 
 use super::aggregate::{Aggregate, Function, Numeric, Ordered, RelationCount};
-use super::join_row::{JoinColumn, JoinItem};
+use super::join_row::{JoinColumn, JoinItem, JoinRow};
 use super::loaded::Slot;
-use super::morph::{MorphPair, MorphType, fill_morph};
+use super::morph::{JoinMorphPath, MorphPair, MorphType, Variant, fill_morph};
 use super::query::__query;
 use super::write::attributes;
 use super::{Column, CreateBuilder, Creates, Entries, ManyToMany, Model, Parent, QueryTable};
@@ -1376,6 +1376,78 @@ pub struct JoinTable {
     /// The type column of a `#[morph_to_many]` or `#[morphed_by_many]` relation's join table, with
     /// the morph name that the relation's rows hold in it.
     pub morph: Option<JoinMorph>,
+}
+
+impl JoinTable {
+    /// The join table `table` of a `#[belongs_to_many]` relation without a join row.
+    pub const fn new(table: &'static str, parent_column: &'static str, related_column: &'static str) -> Self {
+        Self {
+            table,
+            parent_column,
+            related_column,
+            columns: &[],
+            created_at: None,
+            updated_at: None,
+            morph: None,
+        }
+    }
+
+    /// The table of the join row `J`, for a `#[belongs_to_many]` relation that reads it.
+    pub const fn of<J: JoinRow>(parent_column: &'static str, related_column: &'static str) -> Self {
+        Self {
+            table: J::TABLE,
+            parent_column,
+            related_column,
+            columns: J::__COLUMNS,
+            created_at: J::__CREATED_AT,
+            updated_at: J::__UPDATED_AT,
+            morph: None,
+        }
+    }
+
+    /// The table of the join row `J` whose `MorphKey` field `path` names, for
+    /// `#[morph_to_many(Tagging::taggable)]`, which holds the parent's morph name and key. The
+    /// field's `#[morph]` enum must list the parent `M`. A relation whose field reads a join row, as
+    /// `MorphToMany<Tag, Tagging>` does, passes it as `J`, which must be the row of `path`.
+    pub const fn morph_to_many<J, M, C>(path: C, related_column: &'static str) -> Self
+    where
+        J: JoinRow,
+        M: Model,
+        C: JoinMorphPath<Row = J>,
+        C::Enum: Variant<M>,
+    {
+        Self::morph::<J, M, C>(path, C::ID, related_column)
+    }
+
+    /// The table of the join row `J` whose `MorphKey` field `path` names, for
+    /// `#[morphed_by_many(Tagging::taggable)]`, which holds the related model's morph name and key.
+    /// The field's `#[morph]` enum must list the related model `M`, and `J` is as in
+    /// [`morph_to_many`](Self::morph_to_many).
+    pub const fn morphed_by_many<J, M, C>(path: C, parent_column: &'static str) -> Self
+    where
+        J: JoinRow,
+        M: Model,
+        C: JoinMorphPath<Row = J>,
+        C::Enum: Variant<M>,
+    {
+        Self::morph::<J, M, C>(path, parent_column, C::ID)
+    }
+
+    const fn morph<J, M, C>(path: C, parent_column: &'static str, related_column: &'static str) -> Self
+    where
+        J: JoinRow,
+        M: Model,
+        C: JoinMorphPath<Row = J>,
+    {
+        std::mem::forget(path);
+        Self {
+            morph: Some(JoinMorph {
+                column: C::TYPE,
+                name: M::META.morph,
+            }),
+            ..Self::of::<J>(parent_column, related_column)
+        }
+    }
 }
 
 /// A join table's type column, such as `taggable_type`, with the morph name that one relation's
