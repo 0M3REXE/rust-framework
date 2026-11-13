@@ -87,7 +87,7 @@ fn app() -> Application {
                 route.get("/form", |request: Request| async move {
                     Json(json!({
                         "errors": request.session().unwrap().get::<Value>("errors.default"),
-                        "old": request.old("name"),
+                        "old": request.old::<String>("name"),
                     }))
                 });
                 route.post("/login", login);

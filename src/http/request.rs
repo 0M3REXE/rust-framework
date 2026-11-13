@@ -1031,17 +1031,17 @@ impl Request {
         input::get(&self.input, path)
     }
 
-    /// Input flashed for this request after a previous form submission.
-    /// Reads dotted paths without consuming the value. Returns `None` when
-    /// the field was absent or this request has no session.
+    /// Input flashed for this request after a previous form submission, by dot-notation path.
+    /// Reading it doesn't consume it. `None` when the field was absent, its value isn't a `T`,
+    /// or this request has no session.
     ///
     /// ```
     /// # fn form(request: laravel::http::Request) {
-    /// let name = request.old("name");
-    /// let first_tag = request.old("tags.0");
+    /// let name: Option<String> = request.old("name");
+    /// let tags = request.old::<Vec<String>>("tags").unwrap_or_default();
     /// # }
     /// ```
-    pub fn old(&self, path: &str) -> Option<Value> {
+    pub fn old<T: DeserializeOwned>(&self, path: &str) -> Option<T> {
         self.extension::<Session>()?.old(path)
     }
 
@@ -1431,11 +1431,11 @@ mod tests {
     #[test]
     fn old_input_reads_the_requests_session_without_context_or_consuming_values() {
         let mut request = Request::from_http(http::Request::get("/?name=Current").body(Body::empty()).unwrap());
-        assert_eq!(request.old("name"), None);
+        assert_eq!(request.old::<String>("name"), None);
 
         let session = Session::start("old-input-test".to_owned(), Map::new(), crate::session::Write::New).unwrap();
         request.extensions_mut().insert(session.clone());
-        assert_eq!(request.old("name"), None);
+        assert_eq!(request.old::<String>("name"), None);
         session.flash(
             "_old_input",
             serde_json::json!({
@@ -1446,13 +1446,14 @@ mod tests {
             }),
         );
 
-        assert_eq!(request.old("name"), Some(Value::from("Previous")));
-        assert_eq!(request.old("name"), Some(Value::from("Previous")));
+        assert_eq!(request.old("name"), Some("Previous".to_owned()));
+        assert_eq!(request.old("name"), Some("Previous".to_owned()));
         assert_eq!(request.input("name"), Some(&Value::from("Current")));
-        assert_eq!(request.old("users.7.name"), Some(Value::from("Sparse")));
-        assert_eq!(request.old("tags.0"), Some(Value::from("rust")));
+        assert_eq!(request.old("users.7.name"), Some("Sparse".to_owned()));
+        assert_eq!(request.old("tags"), Some(vec!["rust".to_owned()]));
+        assert_eq!(request.old::<u32>("name"), None);
         assert_eq!(request.old("blank"), Some(Value::Null));
-        assert_eq!(request.old("missing"), None);
+        assert_eq!(request.old::<Value>("missing"), None);
     }
 
     #[rstest]
