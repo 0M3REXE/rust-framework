@@ -307,30 +307,36 @@ impl RouteTable {
             }
         };
 
-        let root = match domain {
-            Some(pattern) => Domain::parse(pattern)
-                .map_err(|error| crate::abort_with(500, error))?
-                .root(root, &mut params)?,
-            None => root.to_owned(),
-        };
-        let path = fill(uri, &mut params).map_err(|unfilled| {
+        let route = domain
+            .as_ref()
+            .map_or_else(|| uri.clone(), |domain| format!("{domain}{uri}"));
+        let unfilled = |unfilled: Unfilled| {
             let message = match unfilled {
-                Unfilled::Missing(param) => format!("missing parameter `{param}` for `{handler_name}` ({uri})"),
+                Unfilled::Missing(param) => format!("missing parameter `{param}` for `{handler_name}` ({route})"),
                 Unfilled::AfterOmitted { param, omitted } => format!(
-                    "parameter `{param}` for `{handler_name}` ({uri}) can't be filled while `{omitted}` before it is left out"
+                    "parameter `{param}` for `{handler_name}` ({route}) can't be filled while `{omitted}` before it is left out"
                 ),
-                Unfilled::Field { param, problem } => {
-                    format!("parameter `{param}` for `{handler_name}` ({uri}) can't be filled: {problem}")
+                Unfilled::Invalid { param, problem } => {
+                    format!("parameter `{param}` for `{handler_name}` ({route}) can't be filled: {problem}")
                 }
             };
             crate::abort_with(500, message)
-        })?;
+        };
+
+        let root = match domain {
+            Some(pattern) => {
+                let domain = Domain::parse(pattern).expect("the application checked its domains when it started");
+                super::domain::root_on(&domain.host(&mut params).map_err(unfilled)?, root)?
+            }
+            None => root.to_owned(),
+        };
+        let path = fill(uri, &mut params).map_err(unfilled)?;
 
         if let Some(unused) = params.positional.first() {
             return Err(crate::abort_with(
                 500,
                 format!(
-                    "unused parameter `{}` for `{handler_name}` ({uri})",
+                    "unused parameter `{}` for `{handler_name}` ({route})",
                     unused.to_route_param()
                 ),
             ));
@@ -356,15 +362,16 @@ impl Destination {
     }
 }
 
-/// Why [`fill`] couldn't fill a URI's parameters.
+/// Why a route's domain or URI parameters couldn't be filled.
 #[derive(Debug)]
-enum Unfilled<'a> {
+pub(super) enum Unfilled<'a> {
     /// A required parameter has no value.
     Missing(&'a str),
     /// An optional parameter has a value, but one before it doesn't, so the URL would read it as that one.
     AfterOmitted { param: &'a str, omitted: &'a str },
-    /// The value can't fill the field that the parameter names, as `{post:slug}` does.
-    Field { param: &'a str, problem: String },
+    /// The value can't fill the parameter, such as a domain label with a dot, or a model without
+    /// the field the parameter names, as `{post:slug}` does.
+    Invalid { param: &'a str, problem: String },
 }
 
 /// Fill a URI's parameters, by name, then in order. Named parameters that
@@ -394,7 +401,7 @@ fn fill<'a>(uri: &'a str, params: &mut Params<'_>) -> std::result::Result<String
             .take(name)
             .map(|value| value.__to_route_field(field))
             .transpose()
-            .map_err(|problem| Unfilled::Field { param: name, problem })?
+            .map_err(|problem| Unfilled::Invalid { param: name, problem })?
             .filter(|value| !value.is_empty());
         if optional && value.is_none() {
             omitted.get_or_insert(name);
