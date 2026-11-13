@@ -87,7 +87,7 @@ fn diagnostics(error: &Error, base_path: &Path) -> String {
     if causes.peek().is_some() {
         diagnostics.push_str(r#"<div class="flex flex-col gap-3"><h2 class="text-lg font-semibold">Caused by</h2><ol class="causes font-mono text-sm">"#);
         for cause in causes {
-            let _ = write!(diagnostics, "<li>{}</li>", escape(&cause.to_string()));
+            let _ = write!(diagnostics, "<li>{}</li>", escape(&crate::error::message(cause)));
         }
         diagnostics.push_str("</ol></div>");
     }

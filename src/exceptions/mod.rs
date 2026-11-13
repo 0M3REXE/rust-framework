@@ -530,7 +530,7 @@ impl ExceptionHandler {
                 body["causes"] = error
                     .chain()
                     .skip(1)
-                    .map(|cause| Value::from(cause.to_string()))
+                    .map(|cause| Value::from(crate::error::message(cause)))
                     .collect();
             }
 
@@ -577,7 +577,7 @@ fn origin(error: &Error) -> Option<(&str, u32)> {
 }
 
 pub(crate) fn log(error: &Error, console_rendered: bool) {
-    let causes: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
+    let causes: Vec<String> = error.chain().skip(1).map(crate::error::message).collect();
     tracing::error!(
         error = %error,
         r#type = error.type_name(),
