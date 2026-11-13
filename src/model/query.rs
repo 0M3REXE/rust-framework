@@ -45,6 +45,11 @@ impl __Connection {
         Self(Some(Arc::clone(name)))
     }
 
+    /// The name of the connection the model was read from, if it was read from a named one.
+    pub(crate) fn name(&self) -> Option<&str> {
+        self.0.as_deref()
+    }
+
     /// `query`, of the models related to a model read from this connection, on this connection,
     /// unless the query names its own, as a related model's `#[model(connection)]` does.
     pub(crate) fn relate<N>(&self, mut query: Builder<N>) -> Builder<N> {

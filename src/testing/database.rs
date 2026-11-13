@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use crate::Application;
 use crate::db::identifier::{is_identifier_path, quote};
 use crate::db::sqlx::AssertSqlSafe;
-use crate::db::{AnyConnection, DatabaseManager, Driver, On};
+use crate::db::{AnyConnection, DatabaseManager, Driver};
 use crate::model::Model;
 use crate::numeric::Decimal;
 
@@ -370,11 +370,7 @@ fn column_values(columns: impl Serialize) -> Map<String, Value> {
 /// The connection `model` was read from, or else the one its `#[model]` names, as the model's
 /// own writes use.
 fn connection_of<M: Model>(model: &M) -> Option<String> {
-    // The model module keeps the remembered name private, and `relate` moves a default query onto it...
-    match model.__connection().relate(crate::db::table(M::META.table)).on {
-        On::Named(name) => Some(name),
-        On::Default | On::Connection(_) => M::META.connection.map(str::to_owned),
-    }
+    model.__connection().name().or(M::META.connection).map(str::to_owned)
 }
 
 fn matching(row: &[Option<String>], columns: &Map<String, Value>) -> usize {
