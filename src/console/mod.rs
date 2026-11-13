@@ -402,7 +402,7 @@ impl Commands {
             .version(crate::VERSION)
             .styles(styles)
             .help_template(format!(
-                "{{name}}\n\n{{usage-heading}} {{usage}}\n\n{heading}Options:{heading:#}\n{{options}}{{after-help}}"
+                "{{name}} {{version}}\n\n{{usage-heading}} {{usage}}\n\n{heading}Options:{heading:#}\n{{options}}{{after-help}}"
             ))
             .after_help(self.listing())
             .disable_help_subcommand(true)

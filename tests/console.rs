@@ -357,6 +357,12 @@ async fn builtins_and_custom_commands_share_help_and_listings() {
             .assert_output_contains("route:list")
             .assert_output_contains("key:generate")
             .assert_output_contains("serve");
+        assert!(
+            result
+                .output()
+                .starts_with(&format!("Laravel for Rust {}\n\n", laravel::VERSION)),
+            "{invocation}"
+        );
         assert_eq!(result.output().matches("mail:send").count(), 1);
         assert!(!result.output().contains('\x1b'));
         assert!(result.error_output().is_empty());
