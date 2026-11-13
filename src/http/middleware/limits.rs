@@ -193,6 +193,44 @@ pub(crate) fn max_in_memory(extensions: &http::Extensions) -> Option<usize> {
         .0
 }
 
+/// The `413` for a body over its limit of `limit` bytes, naming the middleware that raises it.
+pub(crate) fn too_large(kind: BodyKind, limit: usize) -> Error {
+    let middleware = if kind == BodyKind::Multipart {
+        "LimitUploads"
+    } else {
+        "LimitBody"
+    };
+
+    crate::abort_with(
+        413,
+        format!(
+            "The request body is larger than its {} limit (`{middleware}`).",
+            size(limit)
+        ),
+    )
+}
+
+/// The `413` for a multipart form whose text fields are over the body limit of `limit` bytes.
+pub(crate) fn text_fields_too_large(limit: usize) -> Error {
+    crate::abort_with(
+        413,
+        format!(
+            "The form's text fields are larger than their {} limit (`LimitBody`).",
+            size(limit)
+        ),
+    )
+}
+
+fn size(bytes: usize) -> String {
+    const MEGABYTE: usize = 1024 * 1024;
+
+    if bytes >= MEGABYTE && bytes.is_multiple_of(MEGABYTE) {
+        format!("{} MB", bytes / MEGABYTE)
+    } else {
+        format!("{bytes}-byte")
+    }
+}
+
 /// The limits closest to a request's route, known once it's routed.
 /// They're kept apart from the limits that middleware record as the request
 /// passes them. So a group's limit can't replace the route's own limit

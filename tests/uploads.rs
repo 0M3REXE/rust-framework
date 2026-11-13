@@ -260,7 +260,8 @@ async fn uploads_are_held_to_the_routes_upload_limit() {
         .post("/small")
         .attach("avatar", Attachment::from_data(vec![0; 1000], "photo.png"))
         .await
-        .assert_status(413);
+        .assert_status(413)
+        .assert_see("The request body is larger than its 100-byte limit (`LimitUploads`).");
 }
 
 #[tokio::test]
@@ -270,7 +271,8 @@ async fn text_fields_are_held_to_the_body_limit_and_files_to_the_upload_limit() 
         .form([("note", "x".repeat(60)), ("title", "y".repeat(60))])
         .attach("photo", Attachment::from_data(vec![0; 5000], "photo.png"))
         .await
-        .assert_status(413);
+        .assert_status(413)
+        .assert_see("The form's text fields are larger than their 100-byte limit (`LimitBody`).");
     app.post("/notes")
         .form([("note", "x".repeat(60))])
         .attach("photo", Attachment::from_data(vec![0; 5000], "photo.png"))
