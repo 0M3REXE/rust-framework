@@ -361,6 +361,15 @@ async fn builtins_and_custom_commands_share_help_and_listings() {
         assert!(!result.output().contains('\x1b'));
         assert!(result.error_output().is_empty());
     }
+    for invocation in ["--version", "-V", "-v --version"] {
+        let result = app.command(invocation).await;
+        result.assert_successful();
+        assert_eq!(
+            result.output(),
+            format!("Laravel for Rust {}\n", laravel::VERSION),
+            "{invocation}"
+        );
+    }
     for name in [
         "mail:send",
         "email:send",

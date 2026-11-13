@@ -398,10 +398,11 @@ impl Commands {
             .error(Tone::Error.clap(colors));
 
         clap::Command::new("app")
-            .about("Laravel for Rust")
+            .display_name("Laravel for Rust")
+            .version(crate::VERSION)
             .styles(styles)
             .help_template(format!(
-                "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{heading}Options:{heading:#}\n{{options}}{{after-help}}"
+                "{{name}}\n\n{{usage-heading}} {{usage}}\n\n{heading}Options:{heading:#}\n{{options}}{{after-help}}"
             ))
             .after_help(self.listing())
             .disable_help_subcommand(true)

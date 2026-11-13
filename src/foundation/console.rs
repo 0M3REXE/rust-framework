@@ -310,9 +310,9 @@ fn default_to_serve(arguments: &mut Vec<OsString>) {
         .iter()
         .position(|argument| !crate::console::is_global_option(argument));
     if input.is_none_or(|index| {
-        arguments[index]
-            .to_str()
-            .is_some_and(|argument| argument.starts_with('-') && !matches!(argument, "-h" | "--help"))
+        arguments[index].to_str().is_some_and(|argument| {
+            argument.starts_with('-') && !matches!(argument, "-h" | "--help" | "-V" | "--version")
+        })
     }) {
         arguments.insert(input.unwrap_or(arguments.len()), OsString::from("serve"));
     }
