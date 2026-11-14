@@ -1,25 +1,25 @@
 # Processes
 
 - [Introduction](#introduction)
-- [Running processes](#running-processes)
-    - [Failed processes](#failed-processes)
-    - [Shell commands](#shell-commands)
-- [Process options](#process-options)
-    - [Working directory](#working-directory)
+- [Running Processes](#running-processes)
+    - [Failed Processes](#failed-processes)
+    - [Shell Commands](#shell-commands)
+- [Process Options](#process-options)
+    - [Working Directory](#working-directory)
     - [Timeouts](#timeouts)
-    - [Environment variables](#environment-variables)
+    - [Environment Variables](#environment-variables)
     - [Input](#input)
-- [Reading output while a process runs](#process-output)
-- [Starting processes](#starting-processes)
-    - [Reading output as it arrives](#reading-output-as-it-arrives)
-    - [Waiting for output](#waiting-for-output)
-    - [Signals and stopping](#signals-and-stopping)
-- [Concurrent processes](#concurrent-processes)
+- [Reading Output While a Process Runs](#process-output)
+- [Starting Processes](#starting-processes)
+    - [Reading Output as It Arrives](#reading-output-as-it-arrives)
+    - [Waiting for Output](#waiting-for-output)
+    - [Signals and Stopping](#signals-and-stopping)
+- [Concurrent Processes](#concurrent-processes)
 - [Testing](#testing)
-    - [Faking results](#faking-results)
-    - [Faking failures](#faking-failures)
-    - [Preventing stray processes](#preventing-stray-processes)
-    - [Available assertions](#available-assertions)
+    - [Faking Results](#faking-results)
+    - [Faking Failures](#faking-failures)
+    - [Preventing Stray Processes](#preventing-stray-processes)
+    - [Available Assertions](#available-assertions)
 
 <a name="introduction"></a>
 ## Introduction
@@ -27,7 +27,7 @@
 Sometimes your application needs another program to do part of its work, such as `ffmpeg` to make a thumbnail of an uploaded video, or `git` to pull the latest code during a deploy. The `laravel::process` module runs the program and gives you its output and exit code. It stops a program that runs too long, and it stops the program when the request that started it goes away. In your tests, you may fake processes instead of running them.
 
 <a name="running-processes"></a>
-## Running processes
+## Running Processes
 
 `process::run` runs a command and waits for it to finish. A command is a list of arguments, and the program receives each one exactly as you wrote it, with no shell in between. This handler shows the commit that the server is running:
 
@@ -57,7 +57,7 @@ result.see_in_error_output("warning");
 When a program writes binary data, such as an image, read it with `output_bytes()` and `error_output_bytes()`.
 
 <a name="failed-processes"></a>
-### Failed processes
+### Failed Processes
 
 A non-zero exit code is a result, not an error. `grep` exits with `1` when nothing matches, for example, and your code may treat that as an answer. When a failure should stop your code, chain `ensure_successful`. It returns the result when the process succeeded, and a `ProcessFailed` error when it didn't:
 
@@ -72,7 +72,7 @@ The error's message names the command and its exit code, followed by the end of 
 `run` itself returns an error when the program can't start, such as when it isn't installed, and when the process [times out](#timeouts).
 
 <a name="shell-commands"></a>
-### Shell commands
+### Shell Commands
 
 When you need pipes, redirects, or globs, `Process::shell` runs a command line with the system's shell, `sh -c` on Unix and `cmd /C` on Windows:
 
@@ -86,7 +86,7 @@ let result = Process::shell("cat storage/logs/*.log | grep -c ERROR").run().awai
 > Never build a shell command from user input. `Process::shell(format!("convert {name} thumbnail.png"))` lets a crafted file name run commands of its own. Pass user input to `Process::new` as an argument instead, where it stays one argument whatever it contains.
 
 <a name="process-options"></a>
-## Process options
+## Process Options
 
 To change how a command runs, build a `Process`, chain its options, then call `run`:
 
@@ -103,7 +103,7 @@ let result = Process::new(["bash", "import.sh"])
 ```
 
 <a name="working-directory"></a>
-### Working directory
+### Working Directory
 
 Processes start in your application's [base path](configuration.md#the-base-path). `path` sets another directory, relative to the base path unless you give an absolute path.
 
@@ -126,7 +126,7 @@ Process::new(["bash", "import.sh"])
 The error's `result()` holds what the process wrote before it stopped, and `is_idle()` tells you which limit it hit.
 
 <a name="environment-variables"></a>
-### Environment variables
+### Environment Variables
 
 Processes inherit your application's environment, including the values from your `.env` file. `env` and `envs` add variables, and `env_remove` removes an inherited one:
 
@@ -164,7 +164,7 @@ let result = Process::new(["wc", "-l"]).input("Taylor\nAbigail\n").run().await?;
 ```
 
 <a name="process-output"></a>
-## Reading output while a process runs
+## Reading Output While a Process Runs
 
 A long build or import may take minutes, and you may want to show its progress as it goes, such as in a [console command](console.md). Pass a callback to `on_output`, and it receives each chunk of standard output and standard error as the process writes it:
 
@@ -185,7 +185,7 @@ A chunk is whatever the process wrote at once. It may hold part of a line or sev
 When a process writes more output than you want to keep in memory, `quietly` leaves it out of the result. `on_output` still receives all of it.
 
 <a name="starting-processes"></a>
-## Starting processes
+## Starting Processes
 
 `run` waits for the process to finish. When your code has other work to do in the meantime, `start` starts the process and returns a `RunningProcess` right away. Call `wait` when you need the result:
 
@@ -202,7 +202,7 @@ let result = import.wait().await?.ensure_successful()?;
 `id()` returns the operating system's process ID, and `running()` tells you whether the process is still running.
 
 <a name="reading-output-as-it-arrives"></a>
-### Reading output as it arrives
+### Reading Output as It Arrives
 
 `chunks` returns the process's output as a stream, starting from the moment the process started. The stream ends when the process closes its output. Unlike with an `on_output` callback, you may `await` other work for each chunk. This code writes an import's output to a log file as it arrives:
 
@@ -225,7 +225,7 @@ let result = import.wait().await?;
 You may take the `chunks` stream only once. To react to something else while you read, such as a request to cancel, read the stream inside [`task::select!`](tasks.md#concurrent-operations).
 
 <a name="waiting-for-output"></a>
-### Waiting for output
+### Waiting for Output
 
 Some programs keep running once they're ready, such as a server. `wait_until` reads chunks until one matches, such as the chunk where the server says it's listening. It returns `true` when a chunk matches, or `false` if the output ends first, which means the program exited before it was ready:
 
@@ -242,7 +242,7 @@ if !server.wait_until(|output| output.text().contains("Listening")).await {
 Match on short text, because text split across two chunks doesn't match.
 
 <a name="signals-and-stopping"></a>
-### Signals and stopping
+### Signals and Stopping
 
 To stop a process gracefully, call `stop` with a grace period. On Unix, `stop` sends the process `Signal::Terminate` so it can clean up, and kills it if it's still running when the grace period ends. On Windows, it kills the process at once. Like `wait`, `stop` returns the result:
 
@@ -268,7 +268,7 @@ server.signal(Signal::User2)?;
 Dropping a `RunningProcess` kills the process. So does dropping a `run`, `wait`, or `stop` that hasn't finished, such as when a client disconnects mid-request. On Unix, stopping a process also stops the programs it started, such as the programs a shell command runs.
 
 <a name="concurrent-processes"></a>
-## Concurrent processes
+## Concurrent Processes
 
 To run several processes at once and wait for all of them, use [`task::try_join!`](tasks.md#concurrent-operations). It returns the results in the order you wrote the processes. If one of them fails to run, `try_join!` returns its error and kills the others:
 
@@ -310,7 +310,7 @@ Keep the handle that `process::fake()` returns alive while you exercise your app
 > The [scheduler](scheduling.md) runs `exec` and `shell` tasks without `laravel::process`, so a process fake doesn't cover them.
 
 <a name="faking-results"></a>
-### Faking results
+### Faking Results
 
 `with` fakes the commands that match a pattern, where `*` matches anything. A pattern matches the command line, such as `git status` for `["git", "status"]`, and the first matching pattern wins. Pass `with` a string of output, a `process::result()`, a `process::sequence` of results for successive runs, or a closure that receives the process and returns a result:
 
@@ -331,7 +331,7 @@ let processes = process::fake()
 A faked failure behaves like a real one: the result's `failed()` is `true`, and `ensure_successful` returns a `ProcessFailed` error. Once a sequence runs out, the next run fails. Faked output reaches `on_output` and `chunks` one line at a time, so your tests see the same chunks every time.
 
 <a name="faking-failures"></a>
-### Faking failures
+### Faking Failures
 
 To test a process that fails to run, use `timed_out` or `failed_to_start`. `timed_out` makes the run fail with `ProcessTimedOut`. `failed_to_start` makes it fail with the `io::Error` that a missing program would cause:
 
@@ -349,7 +349,7 @@ let processes = process::fake()
 A sequence, as with `rsync` above, lets you test code that retries.
 
 <a name="preventing-stray-processes"></a>
-### Preventing stray processes
+### Preventing Stray Processes
 
 To make sure nothing runs that you didn't fake, call `prevent_stray_processes`. A process that no pattern matches then fails, instead of succeeding with no output:
 
@@ -360,7 +360,7 @@ let processes = process::fake().with("git *", "").prevent_stray_processes();
 ```
 
 <a name="available-assertions"></a>
-### Available assertions
+### Available Assertions
 
 These assertions match exact command lines, and you may chain them:
 

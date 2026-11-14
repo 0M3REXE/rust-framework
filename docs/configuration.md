@@ -1,16 +1,16 @@
 # Configuration
 
 - [Introduction](#introduction)
-- [Environment configuration](#environment-configuration)
-    - [Determining the current environment](#determining-the-current-environment)
-- [Accessing configuration values](#accessing-configuration-values)
-- [Config files](#config-files)
-    - [Reading environment variables](#reading-environment-variables)
-- [Your own config sections](#your-own-config-sections)
-- [The built-in sections](#the-built-in-sections)
-- [Debug mode](#debug-mode)
-- [The base path](#the-base-path)
-- [Configuration in tests](#configuration-in-tests)
+- [Environment Configuration](#environment-configuration)
+    - [Determining the Current Environment](#determining-the-current-environment)
+- [Accessing Configuration Values](#accessing-configuration-values)
+- [Config Files](#config-files)
+    - [Reading Environment Variables](#reading-environment-variables)
+- [Your Own Config Sections](#your-own-config-sections)
+- [The Built-In Sections](#the-built-in-sections)
+- [Debug Mode](#debug-mode)
+- [The Base Path](#the-base-path)
+- [Configuration in Tests](#configuration-in-tests)
 
 <a name="introduction"></a>
 ## Introduction
@@ -20,7 +20,7 @@ Laravel keeps all of your application's configuration in one typed value, `larav
 Most settings come from environment variables. When a setting needs code, such as a second database connection, you write a config file in `src/config/`. Config files are Rust functions, so they may use the same types and functions as the rest of your application.
 
 <a name="environment-configuration"></a>
-## Environment configuration
+## Environment Configuration
 
 It's often helpful to have different settings depending on where your application runs. For example, you may use the memory cache on your machine and Redis in production.
 
@@ -38,7 +38,7 @@ DATABASE_URL='postgres://app:s3cr$t@127.0.0.1/app'
 ```
 
 <a name="determining-the-current-environment"></a>
-### Determining the current environment
+### Determining the Current Environment
 
 The `APP_ENV` variable names the environment your application runs in. You may read it anywhere in your application, such as in a handler, as an `Environment` from `config.app.env`:
 
@@ -59,7 +59,7 @@ if matches!(environment, Environment::Local | Environment::Staging) {
 When `APP_ENV` isn't set, the environment is `Environment::Production`. A name other than `local`, `testing`, `staging`, or `production` becomes `Environment::Other(name)`.
 
 <a name="accessing-configuration-values"></a>
-## Accessing configuration values
+## Accessing Configuration Values
 
 `laravel::config()` returns the configuration anywhere in your application, such as in a handler, middleware, or a console command. Each setting is a field:
 
@@ -76,7 +76,7 @@ pub async fn show() -> String {
 [Service providers](providers.md) run before the application is ready, so they read configuration through `app.config()` instead.
 
 <a name="config-files"></a>
-## Config files
+## Config Files
 
 Environment variables cover most settings, but some need code, such as an extra cache store or a second database connection. For those, write a config file: a function in `src/config/` marked `#[config::section]` that takes the environment and returns one of the framework's sections. The skeleton's `src/config/` already holds config files for the cache, the database, mail, and more, so you may edit those too.
 
@@ -121,7 +121,7 @@ pub fn configure() -> ApplicationBuilder {
 ```
 
 <a name="reading-environment-variables"></a>
-### Reading environment variables
+### Reading Environment Variables
 
 A config file reads the environment through its `Env` argument. The `get` method parses a variable into the type you ask for, such as a number, a `bool`, or a `Driver`. It returns `None` when the variable isn't set or is empty, so you may follow it with a default:
 
@@ -146,7 +146,7 @@ the environment is invalid:
 ```
 
 <a name="your-own-config-sections"></a>
-## Your own config sections
+## Your Own Config Sections
 
 When your application calls a third-party service such as Stripe, it needs the service's key, and perhaps settings of its own, such as how long to wait for a response. Give those settings a section of your own: a struct that derives `Section`, with each field naming the environment variable it reads. The skeleton keeps these sections in `src/config/services.rs`:
 
@@ -210,7 +210,7 @@ let key = &laravel::config().section::<Stripe>().key;
 ```
 
 <a name="the-built-in-sections"></a>
-## The built-in sections
+## The Built-In Sections
 
 Each of the framework's sections reads its own environment variables. `config.app` reads these:
 
@@ -239,7 +239,7 @@ Each of the framework's sections reads its own environment variables. `config.ap
 The Rustdoc of each section's `from_env`, such as `App::from_env`, lists every variable the section reads. The guide for each of the other sections covers its settings: [cache](cache.md#configuration), [database](database.md#configuration), [encryption](encryption.md#configuration), [filesystems](filesystem.md#configuration), [hashing](hashing.md#configuration), [logging](logging.md#configuration), [mail](mail.md#configuration), [queues](queues.md#configuration), [Redis](redis.md#configuration), [sessions](session.md#configuration), [tracing](tracing.md#exporting-traces), and [CORS](routing.md#cors).
 
 <a name="debug-mode"></a>
-## Debug mode
+## Debug Mode
 
 `APP_DEBUG` controls how much the user sees when something goes wrong. With debug mode on, server errors render a detailed page with the error, its causes, the route, and the request. Debug mode also rereads your views, [the root view](inertia.md#the-root-view), and your Vite manifest on each request, so your edits show up without a restart. The skeleton's `.env.example` turns debug mode on for local development.
 
@@ -247,7 +247,7 @@ The Rustdoc of each section's `from_env`, such as `App::from_env`, lists every v
 > Always set `APP_DEBUG` to `false` in production. Debug pages can show your users sensitive details about your application.
 
 <a name="the-base-path"></a>
-## The base path
+## The Base Path
 
 Laravel finds your `public`, `storage`, and `resources` directories in your application's base path. By default, the base path is the directory your application starts from. If a process manager starts your application from somewhere else, set `APP_BASE_PATH` in its environment:
 
@@ -268,7 +268,7 @@ let logo = app.public_path("images/logo.svg");
 ```
 
 <a name="configuration-in-tests"></a>
-## Configuration in tests
+## Configuration in Tests
 
 Tests run at the same time and share the process's environment, so a variable that one test sets would change every other test's configuration. Instead, each test application gets an environment of its own. The skeleton's `src/testing.rs` builds it with `for_testing`, which ignores your `.env` file and sets a fixed environment, with a fresh key and with sessions and the cache in memory.
 

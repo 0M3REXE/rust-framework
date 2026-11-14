@@ -1,12 +1,12 @@
-# Service providers
+# Service Providers
 
 - [Introduction](#introduction)
-- [Writing service providers](#writing-service-providers)
-    - [The config method](#the-config-method)
-    - [The register method](#the-register-method)
-    - [The boot method](#the-boot-method)
-- [Registering providers](#registering-providers)
-- [Your application doesn't need one](#your-application-doesnt-need-one)
+- [Writing Service Providers](#writing-service-providers)
+    - [The Config Method](#the-config-method)
+    - [The Register Method](#the-register-method)
+    - [The Boot Method](#the-boot-method)
+- [Registering Providers](#registering-providers)
+- [Your Application Doesn't Need One](#your-application-doesnt-need-one)
 
 <a name="introduction"></a>
 ## Introduction
@@ -16,7 +16,7 @@ When you install a package, such as a Stripe billing integration or an admin pan
 If you're building an application, you don't need a provider of your own, because `src/app.rs` has a builder callback for everything a provider can do. You'll write providers when you build a [package](packages.md), or when you'd like to keep one area of a large application, such as billing, in one place.
 
 <a name="writing-service-providers"></a>
-## Writing service providers
+## Writing Service Providers
 
 A service provider is a type that implements the `ServiceProvider` trait. The trait has three methods, `config`, `register`, and `boot`, and each has a default, so you implement only the ones you need. When the application is created, every provider's `config` runs, then every provider's `register`. When the application boots, every provider's `boot` runs.
 
@@ -61,12 +61,12 @@ async fn webhook() -> StatusCode {
 ```
 
 <a name="the-config-method"></a>
-### The config method
+### The Config Method
 
 The `config` method sets the defaults of the provider's config sections, usually from environment variables. A package that [derives its sections](configuration.md#your-own-config-sections) sets them all with `config.discover(env!("CARGO_CRATE_NAME"), env)`, as above. Your application's config files run after every provider's `config`, so they can change any value a package sets.
 
 <a name="the-register-method"></a>
-### The register method
+### The Register Method
 
 The `register` method declares the package's [services](container.md) and adds its routes, middleware, views, and everything else the package brings. The configuration is final by the time `register` runs, so you may read `app.config()` to decide what to register, as the webhook route above does.
 
@@ -75,7 +75,7 @@ The `register` method declares the package's [services](container.md) and adds i
 The `Registrar` can't resolve services, because Laravel hasn't built any yet. It builds each service the first time something uses it. When one of your services needs another, resolve the other one in the service's factory.
 
 <a name="routes-commands-and-the-rest"></a>
-#### Routes, commands, and the rest
+#### Routes, Commands, and the Rest
 
 The `Registrar` has a builder for each part of the application. Each builder works like the matching callback in `src/app.rs`, and the linked guide shows how to use it:
 
@@ -124,7 +124,7 @@ impl ServiceProvider for BillingServiceProvider {
 `laravel::embed!` compiles the package's views into the binary, so a deployed application doesn't need the package's source files. Embed assets the same way.
 
 <a name="the-boot-method"></a>
-### The boot method
+### The Boot Method
 
 Some packages can't run with a bad setting, and it's better to find out when the application starts than on the first request. The async `boot` method runs once, after every provider has registered and before the application serves its first request or runs a command. It receives the `Container`, so it may resolve services and check them. If `boot` returns an error, the application doesn't start:
 
@@ -150,7 +150,7 @@ impl ServiceProvider for BillingServiceProvider {
 Use `boot` only for checks like this one. Routes, views, and everything else a package adds belong in `register`. Services are shared once they're built, so set a service up in its factory instead of changing it in `boot`.
 
 <a name="registering-providers"></a>
-## Registering providers
+## Registering Providers
 
 Register providers in `src/app.rs` with `with_providers`:
 
@@ -170,7 +170,7 @@ pub fn configure() -> ApplicationBuilder {
 Providers run in the order you add them. When two providers register the same service, the later one wins, so add packages first and your own providers after them. Your application's callbacks in `src/app.rs` run after every provider, wherever `with_providers` appears in the builder, so your application can change or replace anything a package registers.
 
 <a name="your-application-doesnt-need-one"></a>
-## Your application doesn't need one
+## Your Application Doesn't Need One
 
 Providers are for packages. Your application registers its own services, routes, and boot code in `src/app.rs`, where each provider method and `Registrar` builder has a matching callback on the application builder:
 

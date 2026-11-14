@@ -1,32 +1,32 @@
 # Console
 
 - [Introduction](#introduction)
-- [Serving your application](#serving-your-application)
-    - [Stopping gracefully](#stopping-gracefully)
+- [Serving Your Application](#serving-your-application)
+    - [Stopping Gracefully](#stopping-gracefully)
     - [Logging](#logging)
-    - [Serving the application yourself](#serving-the-application-yourself)
-- [Listing routes](#listing-routes)
-- [Generating an encryption key](#generating-an-encryption-key)
-- [Writing commands](#writing-commands)
-    - [Arguments and options](#arguments-and-options)
-    - [Exit status](#exit-status)
-    - [Command structs](#command-structs)
-- [Registering commands](#registering-commands)
-- [Writing output](#writing-output)
-    - [Styled text](#styled-text)
-    - [Quiet and verbose output](#quiet-and-verbose-output)
-- [Prompting for input](#prompting-for-input)
-    - [Validating answers](#validating-answers)
+    - [Serving the Application Yourself](#serving-the-application-yourself)
+- [Listing Routes](#listing-routes)
+- [Generating an Encryption Key](#generating-an-encryption-key)
+- [Writing Commands](#writing-commands)
+    - [Arguments and Options](#arguments-and-options)
+    - [Exit Status](#exit-status)
+    - [Command Structs](#command-structs)
+- [Registering Commands](#registering-commands)
+- [Writing Output](#writing-output)
+    - [Styled Text](#styled-text)
+    - [Quiet and Verbose Output](#quiet-and-verbose-output)
+- [Prompting for Input](#prompting-for-input)
+    - [Validating Answers](#validating-answers)
     - [Menus](#menus)
-    - [Autocomplete and multiline answers](#autocomplete-and-multiline-answers)
-    - [Running unattended](#running-unattended)
-- [Showing progress](#showing-progress)
-    - [Processing collections](#processing-collections)
-    - [Running work with a spinner](#running-work-with-a-spinner)
-- [Handling signals](#handling-signals)
-    - [Long-running commands](#long-running-commands)
-- [Background work](#background-work)
-- [Testing commands](#testing-commands)
+    - [Autocomplete and Multiline Answers](#autocomplete-and-multiline-answers)
+    - [Running Unattended](#running-unattended)
+- [Showing Progress](#showing-progress)
+    - [Processing Collections](#processing-collections)
+    - [Running Work With a Spinner](#running-work-with-a-spinner)
+- [Handling Signals](#handling-signals)
+    - [Long-Running Commands](#long-running-commands)
+- [Background Work](#background-work)
+- [Testing Commands](#testing-commands)
 
 <a name="introduction"></a>
 ## Introduction
@@ -47,7 +47,7 @@ The `--` passes the rest of the arguments to your application rather than to Car
 Every command boots your application and runs in an [application context](context.md), so `config`, `resolve`, and the URL helpers work as they do in a handler. A command has no HTTP request, so it can't use the session or the other request helpers.
 
 <a name="serving-your-application"></a>
-## Serving your application
+## Serving Your Application
 
 The `serve` command runs when you don't name one. It serves your application on `127.0.0.1:8000` until you press Ctrl+C:
 
@@ -59,7 +59,7 @@ cargo run -- serve --host=0.0.0.0 --port=8080
 The host and port come from the `SERVER_HOST` and `SERVER_PORT` [environment variables](configuration.md#the-built-in-sections), and the options override them. In a container, listen on every interface with `SERVER_HOST=0.0.0.0`. On Laravel Cloud, the server listens on Cloud's `PORT` unless you set `SERVER_HOST` or `SERVER_PORT`.
 
 <a name="stopping-gracefully"></a>
-### Stopping gracefully
+### Stopping Gracefully
 
 When you deploy, your process manager stops the old server with `SIGTERM`. The server stops accepting connections and gives the requests in progress time to finish. Ctrl+C does the same:
 
@@ -83,7 +83,7 @@ LOG_LEVEL=debug cargo run
 Every command, not only `serve`, writes to your application's [log channels](logging.md).
 
 <a name="serving-the-application-yourself"></a>
-### Serving the application yourself
+### Serving the Application Yourself
 
 To serve your application from your own `main`, such as alongside other services in one process, call `serve`. It still reads `.env` for your configuration. Unlike `run`, it doesn't load `.env` into the process environment or [install the logger](logging.md#installing-the-logger-yourself):
 
@@ -106,7 +106,7 @@ let router = app.into_router();
 When you serve the router yourself, shutting down is up to you too. Drain your own work, then call `shutdown` on the `DatabaseManager` to close the database pools.
 
 <a name="listing-routes"></a>
-## Listing routes
+## Listing Routes
 
 `route:list` shows every route your application defines, including the routes its packages add:
 
@@ -123,7 +123,7 @@ cargo run -- route:list
 | `--json` | Prints the routes as JSON, for other tools to read. |
 
 <a name="generating-an-encryption-key"></a>
-## Generating an encryption key
+## Generating an Encryption Key
 
 Your application [encrypts](encryption.md) its cookies and sessions with the key in `APP_KEY`, so every copy of your application needs one. The `key:generate` command sets `APP_KEY` in your `.env` file to a new, random key. If you don't have a `.env` file yet, it starts from your `.env.example`:
 
@@ -134,7 +134,7 @@ cargo run -- key:generate
 If a key is already set, the command refuses to replace it, because everything encrypted with the old key, such as your users' sessions, would become unreadable. To replace it anyway, pass `--force`, or see [Gracefully rotating encryption keys](encryption.md#gracefully-rotating-encryption-keys) to keep the old key working. To print a new key without writing it anywhere, pass `--show`.
 
 <a name="writing-commands"></a>
-## Writing commands
+## Writing Commands
 
 Besides the built-in commands, you may write your own. The skeleton keeps them in `src/console/`, one file per command. A command is an async function marked with `#[command]` and named as you'd type it. Its arguments are the command's input, which [clap](https://docs.rs/clap/latest/clap/_derive/) parses into typed values. This command publishes a draft post:
 
@@ -180,7 +180,7 @@ cargo run -- posts:publish --help
 Besides its input, a command may take a `&mut Console` for output and prompts, [services](container.md) as `Inject<T>`, [config sections](configuration.md#your-own-config-sections) as `Section<T>`, and the `&Application`, in any order. These parameters aren't command-line arguments. The skeleton's `inspire` command, for example, takes an `Inject<Inspiring>` to get its quotes.
 
 <a name="arguments-and-options"></a>
-### Arguments and options
+### Arguments and Options
 
 A plain argument, like `id` above, is a positional argument. `#[arg(..)]` takes any of clap's [argument options](https://docs.rs/clap/latest/clap/_derive/#arg-attributes), such as `long` to make the argument an option, `short` to add a one-letter flag, and `default_value_t` to give it a default. This version of `posts:publish` takes several posts and an option with a value:
 
@@ -231,7 +231,7 @@ Options for the command itself, such as an alias, follow its name. Any of clap's
 To derive clap's traits, import `clap` from `laravel::console`. You don't need your own clap dependency.
 
 <a name="exit-status"></a>
-### Exit status
+### Exit Status
 
 A command that returns `()` or `Ok(())` exits with status `0`. To exit with another status, return a `u8` or a `laravel::Result<u8>`. This version of `posts:publish` fails with status `1` when the post is already published:
 
@@ -256,7 +256,7 @@ pub async fn publish_post(id: i64, console: &mut Console) -> laravel::Result<u8>
 A command that returns an error, or panics, prints the error to stderr, reports it to your [exception handler](errors.md#reporting-errors), and exits with status `1`. In `posts:publish`, `find_or_fail` returns an error when no post has the ID, so the `?` after it is all the command needs.
 
 <a name="command-structs"></a>
-### Command structs
+### Command Structs
 
 If you'd rather keep a command's input in a struct, a command may be a struct that derives `clap::Parser`, with `#[command]` on the impl that holds its `handle` method. The struct's fields are the input, and `handle` takes the same parameters as a command function:
 
@@ -291,7 +291,7 @@ impl PublishPost {
 Unlike command functions, command structs need [registering](#registering-commands).
 
 <a name="registering-commands"></a>
-## Registering commands
+## Registering Commands
 
 Laravel registers every `#[command]` function in your application's `app` crate for you. Put them in any module, as long as you declare it with `mod`.
 
@@ -309,7 +309,7 @@ Registering a name again replaces the earlier command, so your application may r
 To run a command on a schedule, see [Task scheduling](scheduling.md).
 
 <a name="writing-output"></a>
-## Writing output
+## Writing Output
 
 A command writes messages and results to separate streams, so its results stay clean when you pipe them to another program. Messages go to stderr, each with a colored marker:
 
@@ -344,7 +344,7 @@ console.note("Next steps", "Review your configuration, then run the import.");
 ```
 
 <a name="styled-text"></a>
-### Styled text
+### Styled Text
 
 To color part of a line, write it with `markup`. Tags take `fg`, `bg`, and `options`, separated by semicolons, and `</>` closes a tag:
 
@@ -361,7 +361,7 @@ console.markup(format!("<fg=sky-400>Hello, {}.</>", escape_markup(&name)));
 Colors may be ANSI names such as `red`, Tailwind CSS shades such as `emerald-400`, or hex values such as `#ff8800`. Wrap text you didn't write, such as the answer above, in `escape_markup`, so a `<` in it isn't read as a tag.
 
 <a name="quiet-and-verbose-output"></a>
-### Quiet and verbose output
+### Quiet and Verbose Output
 
 Every command accepts the global `--quiet` (`-q`) and `--verbose` (`-v`) options. You may repeat `-v` up to three times for more detail:
 
@@ -401,7 +401,7 @@ if console.is_verbose() {
 `is_very_verbose`, `is_debug`, and `is_quiet` check the other levels.
 
 <a name="prompting-for-input"></a>
-## Prompting for input
+## Prompting for Input
 
 Some commands need answers from the person running them, such as the name and email of a user to create. `ask` asks a question, `password` asks for hidden input, and `confirm` asks a yes-or-no question:
 
@@ -439,7 +439,7 @@ let queue = console.ask("Which queue?").default("default").await?;
 When the user presses Ctrl+C, the prompt returns `PromptError::Cancelled`. If you pass that error on with `?`, the command exits with status `130` without reporting a failure.
 
 <a name="validating-answers"></a>
-### Validating answers
+### Validating Answers
 
 `required(true)` rejects an empty answer. For other checks, add a `validate` callback that returns an error message to show the user:
 
@@ -499,7 +499,7 @@ let environment = console.choice("Which environment?", [
 Defaults, validation, and test answers all use the values, never the labels.
 
 <a name="autocomplete-and-multiline-answers"></a>
-### Autocomplete and multiline answers
+### Autocomplete and Multiline Answers
 
 `ask` may suggest answers as the user types, from a list or from a closure that receives what they've typed so far:
 
@@ -526,7 +526,7 @@ let description = console.ask("Describe your project").multiline().await?;
 ```
 
 <a name="running-unattended"></a>
-### Running unattended
+### Running Unattended
 
 When a deploy script or a cron job runs your command, no one is there to answer its prompts. Pass `--no-interaction`, or `-n`, to answer every prompt with its default. The console does the same when no one is at a terminal. Every prompt needs a `.default(..)` in this mode, including confirmations. Otherwise, the command fails with `PromptError::NonInteractive`.
 
@@ -537,7 +537,7 @@ cargo run -- user:create --quiet --no-interaction
 ```
 
 <a name="showing-progress"></a>
-## Showing progress
+## Showing Progress
 
 When a command works through thousands of rows, a progress bar tells the person running it how far along it is. Show a progress bar when you know how much work is left, or a spinner when you don't. This command deletes every unpublished draft, advancing the bar after each one:
 
@@ -578,7 +578,7 @@ spinner.finish("Users loaded.")?;
 A progress display borrows the console until it ends, so ask your prompts before you start one.
 
 <a name="processing-collections"></a>
-### Processing collections
+### Processing Collections
 
 `progress_each` runs a callback for each item in a collection, and advances the bar after each one. It returns the callbacks' results, in order. This loop does the same work as `posts:prune` above:
 
@@ -595,7 +595,7 @@ console.progress_each("Deleting drafts", drafts, async |draft, mut progress| {
 The collection must know its length, such as a `Vec`, an array, or a range. The first error stops the loop, and `progress_each` returns it.
 
 <a name="running-work-with-a-spinner"></a>
-### Running work with a spinner
+### Running Work With a Spinner
 
 `spin` shows a spinner while an async closure runs, and returns the closure's result:
 
@@ -608,7 +608,7 @@ If the closure fails, the spinner shows the failure, and `spin` returns the erro
 To show several bars and spinners at once, under one heading, use `progress_group`.
 
 <a name="handling-signals"></a>
-## Handling signals
+## Handling Signals
 
 The operating system sends your command a signal when someone presses Ctrl+C, or when a process manager asks it to stop with `SIGTERM`. By default, the command stops at once. To finish the current piece of work first, `trap` the signal and stop when the work is done. This version of `posts:prune` deletes drafts a page at a time, and stops after the page it's on:
 
@@ -654,7 +654,7 @@ The callback runs on the command's task while the command awaits, so keep it sho
 To stop waiting on a single piece of work instead, `select!` on `console.shutdown()`, which completes on Ctrl+C or `SIGTERM`.
 
 <a name="long-running-commands"></a>
-### Long-running commands
+### Long-Running Commands
 
 Some commands never finish on their own. A command that fetches your feeds every five minutes runs until you stop it, as `serve` and `queue:work` do. Laravel runs every command inside a `command` [span](logging.md#command-context) that lasts as long as the command does. Under a command that never ends, the span stays open for the life of the process, and everything the command does becomes part of one [trace](tracing.md) that never finishes. Add `long_running` to the attribute and the command runs without the span:
 
@@ -679,7 +679,7 @@ pub async fn watch_feeds() -> laravel::Result<()> {
 On a [command struct](#command-structs), write `#[laravel::console::command(long_running)]` on the impl.
 
 <a name="background-work"></a>
-## Background work
+## Background Work
 
 A command, or a [scheduled callback](scheduling.md), may start [background work](tasks.md#managed-background-work) with `task::background` or `event::dispatch_background`, as a handler does. When the command finishes, the application waits for that work before the process exits. This `posts:announce` command tells a webhook about a post in the background, so the command reports back right away:
 
@@ -715,7 +715,7 @@ pub async fn announce_post(id: i64, console: &mut Console) -> laravel::Result<()
 The wait lasts up to `SERVER_SHUTDOWN_TIMEOUT`, 20 seconds by default, and Ctrl+C or `SIGTERM` cuts it short. Background failures go to your [exception handler](errors.md#reporting-errors), but don't change the command's exit status.
 
 <a name="testing-commands"></a>
-## Testing commands
+## Testing Commands
 
 To run a command in a test, call `command` with the command line, as you'd type it after `cargo run --`:
 

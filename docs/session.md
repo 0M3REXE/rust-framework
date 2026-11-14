@@ -2,16 +2,16 @@
 
 - [Introduction](#introduction)
     - [Configuration](#configuration)
-    - [The database session table](#the-database-session-table)
-    - [Redis sessions](#redis-sessions)
-- [Interacting with the session](#interacting-with-the-session)
-    - [Retrieving data](#retrieving-data)
-    - [Storing data](#storing-data)
-    - [Flash data](#flash-data)
-    - [Deleting data](#deleting-data)
-    - [Regenerating the session ID](#regenerating-the-session-id)
-- [Concurrent requests](#concurrent-requests)
-- [Session stores of your own](#session-stores-of-your-own)
+    - [The Database Session Table](#the-database-session-table)
+    - [Redis Sessions](#redis-sessions)
+- [Interacting With the Session](#interacting-with-the-session)
+    - [Retrieving Data](#retrieving-data)
+    - [Storing Data](#storing-data)
+    - [Flash Data](#flash-data)
+    - [Deleting Data](#deleting-data)
+    - [Regenerating the Session ID](#regenerating-the-session-id)
+- [Concurrent Requests](#concurrent-requests)
+- [Session Stores of Your Own](#session-stores-of-your-own)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -53,7 +53,7 @@ The session cookie's own settings come from these variables. The defaults are ri
 The `cookie` driver is fine while your sessions stay small. Browsers ignore cookies larger than 4 KB, and the limit includes the input and errors that a failed form flashes, so one long text field can fill the cookie. In debug mode and in tests, a session too large for its cookie fails the request. If you see this error, store less in the session, or switch to the `database` or `redis` driver.
 
 <a name="the-database-session-table"></a>
-### The database session table
+### The Database Session Table
 
 The `database` driver needs a table to hold the sessions. Create it in a [migration](migrations.md):
 
@@ -80,7 +80,7 @@ If your users have UUIDs, create `user_id` with `table.uuid("user_id")` instead.
 The driver uses your default [database connection](database.md#configuration) and a table named `sessions`. To use another connection or table, set `SESSION_CONNECTION` or `SESSION_TABLE`. You don't need to schedule a cleanup, because Laravel deletes expired rows on 2 requests in 100.
 
 <a name="redis-sessions"></a>
-### Redis sessions
+### Redis Sessions
 
 The `redis` driver needs Laravel's `redis` Cargo feature. Then select it in your environment:
 
@@ -91,7 +91,7 @@ SESSION_DRIVER=redis
 The driver uses your default [Redis connection](redis.md#configuration), or the one `SESSION_CONNECTION` names. Redis expires idle sessions itself. Sessions and the cache use different Redis databases by default, so clearing your cache doesn't sign anyone out.
 
 <a name="interacting-with-the-session"></a>
-## Interacting with the session
+## Interacting With the Session
 
 To use the session, take a `Session` argument in your handler. `Session` is in the [prelude](README.md#the-prelude):
 
@@ -110,7 +110,7 @@ Route middleware may take a `Session` argument too. On a route without a session
 Laravel saves the session after your handler returns, before it sends the response body. If you return a [streamed response](responses.md#streamed-responses), change the session before you return it.
 
 <a name="retrieving-data"></a>
-### Retrieving data
+### Retrieving Data
 
 The `get` method returns an item as the type you ask for. It returns `None` when the session doesn't have the item, and also when the item holds another type, such as a number you read as a `String`. Keys may use "dot" notation to reach into nested data:
 
@@ -135,7 +135,7 @@ let coupon: Option<String> = session.pull("coupon");
 ```
 
 <a name="storing-data"></a>
-### Storing data
+### Storing Data
 
 To store an item in the session, use `put`. It accepts any value that implements `Serialize`, and a dotted key creates the nested data, so `get("settings")` returns both of these items:
 
@@ -145,7 +145,7 @@ session.put("settings.locale", "fr");
 ```
 
 <a name="flash-data"></a>
-### Flash data
+### Flash Data
 
 Sometimes you need an item only for the next request, such as a status message after a form submission. The `flash` method stores an item for the current request and the next one, then the session deletes it:
 
@@ -177,7 +177,7 @@ session.now("status", "Post published!");
 ```
 
 <a name="deleting-data"></a>
-### Deleting data
+### Deleting Data
 
 The `forget` method removes an item from the session. To remove all of the session's data, use `flush`. It keeps the [CSRF token](csrf.md), so the user's open forms still submit:
 
@@ -188,7 +188,7 @@ session.flush();
 ```
 
 <a name="regenerating-the-session-id"></a>
-### Regenerating the session ID
+### Regenerating the Session ID
 
 Give the session a new ID when a user logs in, so that an attacker who planted a session ID in the user's browser can't use it. [Authentication](authentication.md) does this for you when users log in. If you write your own login, call `regenerate`. The session keeps its data under the new ID:
 
@@ -205,12 +205,12 @@ session.invalidate()?;
 Both methods also give the session a new CSRF token. With a server-side driver, such as `database`, the old ID stops working. The `cookie` driver keeps no data on the server, so a copy of an old session cookie keeps working until it expires. Use a server-side driver when logging out must end the session everywhere.
 
 <a name="concurrent-requests"></a>
-## Concurrent requests
+## Concurrent Requests
 
 Each request reads the session when it starts and saves the whole session when it finishes. When two requests for the same session overlap, such as a page's parallel API calls, the request that finishes last overwrites the other's changes. Keep data that overlapping requests change, such as a shopping cart, in your database instead of the session.
 
 <a name="session-stores-of-your-own"></a>
-## Session stores of your own
+## Session Stores of Your Own
 
 To keep sessions somewhere the built-in drivers don't cover, such as Memcached, implement the `SessionStore` trait:
 

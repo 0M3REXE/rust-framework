@@ -1,38 +1,38 @@
 # Templates
 
 - [Introduction](#introduction)
-- [Displaying data](#displaying-data)
+- [Displaying Data](#displaying-data)
     - [Escaping](#escaping)
-    - [Missing data](#missing-data)
-    - [Passing data to scripts](#passing-data-to-scripts)
-    - [Raw blocks](#raw-blocks)
+    - [Missing Data](#missing-data)
+    - [Passing Data to Scripts](#passing-data-to-scripts)
+    - [Raw Blocks](#raw-blocks)
     - [Comments](#comments)
 - [Expressions](#expressions)
-    - [Values, fields, and items](#values-fields-and-items)
+    - [Values, Fields, and Items](#values-fields-and-items)
     - [Operators](#operators)
-- [Control structures](#control-structures)
-    - [If statements](#if-statements)
+- [Control Structures](#control-structures)
+    - [If Statements](#if-statements)
     - [Loops](#loops)
-    - [The loop variable](#the-loop-variable)
-    - [Setting variables](#setting-variables)
+    - [The Loop Variable](#the-loop-variable)
+    - [Setting Variables](#setting-variables)
 - [Layouts](#layouts)
-    - [Including views](#including-views)
-- [Components with macros](#components-with-macros)
-    - [Component attributes](#component-attributes)
-- [Laravel's helpers](#laravels-helpers)
-    - [Assets with Vite](#assets-with-vite)
+    - [Including Views](#including-views)
+- [Components With Macros](#components-with-macros)
+    - [Component Attributes](#component-attributes)
+- [Laravel's Helpers](#laravels-helpers)
+    - [Assets With Vite](#assets-with-vite)
     - [URLs](#urls)
-    - [Head metadata](#head-metadata)
+    - [Head Metadata](#head-metadata)
     - [Forms and CSRF](#forms-and-csrf)
-    - [Session data](#session-data)
+    - [Session Data](#session-data)
 - [Filters](#filters)
-    - [Available filters](#available-filters)
-    - [Custom filters and functions](#custom-filters-and-functions)
-- [Checking values](#checking-values)
+    - [Available Filters](#available-filters)
+    - [Custom Filters and Functions](#custom-filters-and-functions)
+- [Checking Values](#checking-values)
 - [Functions](#functions)
-- [Whitespace control](#whitespace-control)
-- [What isn't supported](#what-isnt-supported)
-- [Debugging templates](#debugging-templates)
+- [Whitespace Control](#whitespace-control)
+- [What Isn't Supported](#what-isnt-supported)
+- [Debugging Templates](#debugging-templates)
 
 <a name="introduction"></a>
 ## Introduction
@@ -42,7 +42,7 @@ Most pages need more than fixed HTML. An orders page lists the signed-in user's 
 This page covers what you'll use day to day. To learn where views live and how a handler renders one, see [Views](views.md). For the rest of the syntax, see MiniJinja's [syntax documentation](https://docs.rs/minijinja/latest/minijinja/syntax/index.html).
 
 <a name="displaying-data"></a>
-## Displaying data
+## Displaying Data
 
 To display the data given to a view, wrap it in curly braces. If a handler renders `view("welcome", data! { name => "Samantha" })`, the view may display the name like this:
 
@@ -75,7 +75,7 @@ To display a value without escaping it, use the `safe` filter:
 Lists and maps display in a debugging form, such as `["a", "b"]`. To display one as readable text, join it: `{{ tags|join(", ") }}`.
 
 <a name="missing-data"></a>
-### Missing data
+### Missing Data
 
 Displaying or looping over a variable the view wasn't given is an error, not an empty string. To check for data that may be missing, use `is defined`:
 
@@ -96,7 +96,7 @@ To fall back to a value instead, use the `default` filter:
 ```
 
 <a name="passing-data-to-scripts"></a>
-### Passing data to scripts
+### Passing Data to Scripts
 
 Sometimes a script on the page needs your handler's data, such as the points of a chart. To hand data to JavaScript, use the `js` filter. It's safe in scripts and in quoted attributes, such as Alpine's `x-data`. Always quote the attribute:
 
@@ -112,7 +112,7 @@ Sometimes a script on the page needs your handler's data, such as the points of 
 > Don't use `tojson` in a double-quoted attribute. It doesn't escape double quotes, so your data could add attributes of its own. Use `js`, or put `tojson` in a single-quoted attribute, as in `data-points='{{ points|tojson }}'`.
 
 <a name="raw-blocks"></a>
-### Raw blocks
+### Raw Blocks
 
 Some JavaScript frameworks display values with the same curly braces. To leave that markup for the framework, wrap it in a `raw` block, and the template outputs it as it is:
 
@@ -135,7 +135,7 @@ Comments stay out of the rendered HTML:
 ## Expressions
 
 <a name="values-fields-and-items"></a>
-### Values, fields, and items
+### Values, Fields, and Items
 
 Strings take either kind of quote, and you write lists and maps as in JSON:
 
@@ -172,10 +172,10 @@ Reach a field with a dot, or with brackets when its name isn't a valid identifie
 | `x\|filter` | A [filter](#filters), such as `name\|upper`. |
 
 <a name="control-structures"></a>
-## Control structures
+## Control Structures
 
 <a name="if-statements"></a>
-### If statements
+### If Statements
 
 `if`, `elif`, and `else` choose what to render:
 
@@ -225,7 +225,7 @@ A loop may skip items with a condition. `{% continue %}` moves on to the next it
 ```
 
 <a name="the-loop-variable"></a>
-### The loop variable
+### The Loop Variable
 
 Inside a loop, the `loop` variable describes the current iteration:
 
@@ -241,7 +241,7 @@ Inside a loop, the `loop` variable describes the current iteration:
 | `loop.changed(..)` | Whether its argument differs from the last iteration's, such as for a group heading. |
 
 <a name="setting-variables"></a>
-### Setting variables
+### Setting Variables
 
 `set` assigns a variable:
 
@@ -331,7 +331,7 @@ A block the page doesn't fill keeps the layout's content, as `sidebar` does here
 Layouts may extend other layouts, and you may render any block on its own as a [fragment](views.md#rendering-fragments).
 
 <a name="including-views"></a>
-### Including views
+### Including Views
 
 To include one view in another, use `include`. The included view sees the same data:
 
@@ -350,7 +350,7 @@ To give it data of its own, wrap it in `with`:
 To include a view that may not exist, add `ignore missing`, as in `{% include "partials.promo" ignore missing %}`.
 
 <a name="components-with-macros"></a>
-## Components with macros
+## Components With Macros
 
 Most applications repeat small pieces of markup, such as buttons and cards, across many pages. Macros are pieces of markup that take arguments, so you write each piece once and use it as a component. Arguments may have defaults, and you may pass them by position or by name. Define your macros in their own view:
 
@@ -384,7 +384,7 @@ Then import them in each view that uses them:
 `call` passes markup to a macro, which displays it with `caller()`. To import macros by name, use `from`, as in `{% from "components" import button, card %}`.
 
 <a name="component-attributes"></a>
-### Component attributes
+### Component Attributes
 
 A component often needs to accept extra HTML attributes, such as a class or a `data-` attribute. Take them as a map, and display them with `attributes(..)`. A map is needed because a macro accepts only the arguments it names, and names like `data-order` can't be arguments.
 
@@ -440,12 +440,12 @@ A component built on another may add to its attributes and pass them along:
 ```
 
 <a name="laravels-helpers"></a>
-## Laravel's helpers
+## Laravel's Helpers
 
 Every template has functions for the work most pages share, such as loading assets, linking to routes, and protecting forms.
 
 <a name="assets-with-vite"></a>
-### Assets with Vite
+### Assets With Vite
 
 The `vite` function renders the tags for your [Vite](https://vite.dev) entry points. While `npm run dev` runs, the tags point at the dev server for hot reloading. Otherwise, they point at your build from `npm run build`:
 
@@ -491,7 +491,7 @@ If more than one handler's path ends with the name you give, rendering fails wit
 `vendor_asset` generates the URL of an asset that a [package](packages.md#assets) serves, as in `{{ vendor_asset("inspire", "inspire.css") }}`.
 
 <a name="head-metadata"></a>
-### Head metadata
+### Head Metadata
 
 The `head` function renders the page's title, description, canonical link, and the rest of its [head metadata](head.md):
 
@@ -545,7 +545,7 @@ Name a nested field with dots, as in `error("address.city")` and `old("address.c
 Every view also has an `errors` variable, which maps each field to all of its messages. Use it for a summary, as in `{% if errors %}`, or to list every message with `{% for message in errors.email|default([]) %}`. The `default` keeps the loop from failing for a field without errors. On a [page with several forms](validation.md#pages-with-several-forms), name the form to read its errors: `error("email", form="login")`.
 
 <a name="session-data"></a>
-### Session data
+### Session Data
 
 The `session` function reads a value from the [session](session.md), such as a flashed status message. A missing value is `none`:
 
@@ -569,7 +569,7 @@ Filters transform a value. Write them after the value with `|`. They may take ar
 ```
 
 <a name="available-filters"></a>
-### Available filters
+### Available Filters
 
 These are the filters you'll reach for most. MiniJinja's [filter reference](https://docs.rs/minijinja/latest/minijinja/filters/index.html) lists every filter and its arguments.
 
@@ -624,7 +624,7 @@ Both date filters read the dates that your models serialize, such as `2026-10-05
 | `pprint` | A readable form of any value, for debugging. |
 
 <a name="custom-filters-and-functions"></a>
-### Custom filters and functions
+### Custom Filters and Functions
 
 When the built-in filters don't cover what you need, you may add your own. In `src/app.rs`, call `minijinja` on the view config in `with_views`. Each filter or function is a plain Rust function or closure:
 
@@ -648,7 +648,7 @@ A package may add filters the same way, through `app.views().minijinja(...)` in 
 
 <a name="tests"></a>
 <a name="checking-values"></a>
-## Checking values
+## Checking Values
 
 To check a value in a condition, such as whether a number is odd, write a test after the value with `is`, or negate it with `is not`:
 
@@ -686,7 +686,7 @@ Besides [Laravel's helpers](#laravels-helpers), and `feature(..)` for [feature f
 | `debug()` | Everything the template can see. See [Debugging templates](#debugging-templates). |
 
 <a name="whitespace-control"></a>
-## Whitespace control
+## Whitespace Control
 
 A `-` inside a tag's delimiter removes the whitespace on that side, including newlines:
 
@@ -699,7 +699,7 @@ A `-` inside a tag's delimiter removes the whitespace on that side, including ne
 ```
 
 <a name="what-isnt-supported"></a>
-## What isn't supported
+## What Isn't Supported
 
 Some things that other template languages offer aren't available:
 
@@ -710,7 +710,7 @@ Some things that other template languages offer aren't available:
 - **Translations.** Templates have no translation helper, and `{% trans %}` isn't available.
 
 <a name="debugging-templates"></a>
-## Debugging templates
+## Debugging Templates
 
 A template that fails to render, such as one that displays a misspelled variable, causes a server error. In [debug mode](errors.md#debug-mode), the error page shows the template's file and line, with the source around it.
 

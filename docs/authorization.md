@@ -1,18 +1,18 @@
 # Authorization
 
 - [Introduction](#introduction)
-- [Writing policies](#writing-policies)
-    - [Policy responses](#denying-with-a-message)
-    - [Abilities without a record](#abilities-without-a-record)
+- [Writing Policies](#writing-policies)
+    - [Policy Responses](#denying-with-a-message)
+    - [Abilities Without a Record](#abilities-without-a-record)
     - [Guests](#guests)
-    - [Allowing administrators everything](#before)
-    - [Asynchronous checks](#asynchronous-checks)
-- [Checking abilities](#checking-abilities)
-    - [Checking the current user](#checking-the-current-user)
-    - [Passing more arguments](#passing-more-arguments)
-    - [Authorizing a form](#authorizing-a-form)
-    - [Checking types other than users](#checking-types-other-than-users)
-- [Sharing abilities with the frontend](#sharing-abilities-with-the-frontend)
+    - [Allowing Administrators Everything](#before)
+    - [Asynchronous Checks](#asynchronous-checks)
+- [Checking Abilities](#checking-abilities)
+    - [Checking the Current User](#checking-the-current-user)
+    - [Passing More Arguments](#passing-more-arguments)
+    - [Authorizing a Form](#authorizing-a-form)
+    - [Checking Types Other Than Users](#checking-types-other-than-users)
+- [Sharing Abilities With the Frontend](#sharing-abilities-with-the-frontend)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -27,7 +27,7 @@ user.authorize(PostPolicy::update, &post).await?;
 ```
 
 <a name="writing-policies"></a>
-## Writing policies
+## Writing Policies
 
 A policy is an `impl` block marked `#[policy]`, usually on a unit struct named after the record. Each method takes the user first, then the record, and returns whether the user may act.
 
@@ -60,7 +60,7 @@ Name each method after the action it allows. The usual names are `view_any`, `vi
 > `#[policy]` treats every function in the block as an ability, so put helper functions in a separate `impl` block.
 
 <a name="denying-with-a-message"></a>
-### Policy responses
+### Policy Responses
 
 A method that returns `false` denies the action with a `403` and the message "This action is unauthorized." To tell the user why, return an `Access` instead:
 
@@ -91,7 +91,7 @@ The response a denied user gets depends on the constructor:
 Use `deny_as_not_found` to hide records from users who shouldn't know they exist, such as another team's projects.
 
 <a name="abilities-without-a-record"></a>
-### Abilities without a record
+### Abilities Without a Record
 
 Some abilities don't involve a record yet, such as creating a post. Their methods take only the user. This one lets users create posts once they've verified their email:
 
@@ -140,7 +140,7 @@ impl PostPolicy {
 ```
 
 <a name="before"></a>
-### Allowing administrators everything
+### Allowing Administrators Everything
 
 You'll often want administrators to perform every action a policy covers. Rather than check `is_admin` in every method, add a `before` method. It takes the user and returns an `Option<bool>`:
 
@@ -160,7 +160,7 @@ impl PostPolicy {
 To decide by ability, take the ability's name as a second argument, as in `fn before(user: &User, ability: &str)`. The name is the method's name, such as `"delete"`.
 
 <a name="asynchronous-checks"></a>
-### Asynchronous checks
+### Asynchronous Checks
 
 Some decisions need a query. A policy method may be async and return a `laravel::Result`, so it can read the database with `?`. This one lets authors delete a post only until someone comments on it:
 
@@ -190,7 +190,7 @@ impl PostPolicy {
 An error, such as a database outage, fails the request with a server error rather than denying it.
 
 <a name="checking-abilities"></a>
-## Checking abilities
+## Checking Abilities
 
 Once you've written a policy, check it in the handler before you act. Your user type has two methods for this: `authorize` and `can`. Pass each one the policy method, then the method's other arguments.
 
@@ -222,7 +222,7 @@ pub async fn show(user: Authenticated<User>, post: Post) -> laravel::Result<iner
 The methods come from the `Authorizable` trait, which the [prelude](README.md#the-prelude) imports. Every type that implements `Authenticatable` implements it.
 
 <a name="checking-the-current-user"></a>
-### Checking the current user
+### Checking the Current User
 
 `Auth<User>` and `Request` also have `can` and `authorize`, for a current user who may be a guest. Pass `()` when the method takes nothing after the user:
 
@@ -250,7 +250,7 @@ pub async fn create(request: Request) -> laravel::Result<inertia::Response> {
 A guest gets a `403` from `authorize`, and `false` from `can`, unless the method takes an [`Option<&User>`](#guests).
 
 <a name="passing-more-arguments"></a>
-### Passing more arguments
+### Passing More Arguments
 
 A method may take up to three arguments after the user, when the decision depends on more than one record. Say an author may move their post to a `Category`, unless the category is locked:
 
@@ -276,7 +276,7 @@ user.authorize(PostPolicy::move_to, (&post, &category)).await?;
 ```
 
 <a name="authorizing-a-form"></a>
-### Authorizing a form
+### Authorizing a Form
 
 A [form type](validation.md#authorizing-the-request) may name the policy method that decides who may submit it, so the handler doesn't call `authorize` itself. Give each argument after the user as `route("...")`, the route parameter that names a record:
 
@@ -306,7 +306,7 @@ pub async fn update(post: Post, Valid(input): Valid<UpdatePost>) -> laravel::Res
 For an ability without a record, leave out the arguments, as in `#[validate(authorize(PostPolicy::create))]`. List several records in the method's order, as in `authorize(PostPolicy::move_to, route("post"), route("category"))`.
 
 <a name="checking-types-other-than-users"></a>
-### Checking types other than users
+### Checking Types Other Than Users
 
 A policy may decide abilities for a type other than your user, such as a team whose plan limits how many projects it has. Implement `Authorizable` for the type with an empty `impl`, and write the policy with the type first:
 
@@ -340,7 +340,7 @@ pub async fn store(team: Team) -> laravel::Result<Redirect> {
 Every method of a policy takes the same type first. To check abilities for both users and teams, write a policy for each.
 
 <a name="sharing-abilities-with-the-frontend"></a>
-## Sharing abilities with the frontend
+## Sharing Abilities With the Frontend
 
 Your pages often need to know what the user may do, so they can hide an **Edit** button from someone who can't edit. Check the abilities on the server, and send the results to the page. With [Inertia](inertia.md), pass them as props:
 

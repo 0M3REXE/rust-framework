@@ -1,27 +1,27 @@
-# Database: schema builder
+# Database: Schema Builder
 
 - [Introduction](#introduction)
 - [Tables](#tables)
-    - [Creating tables](#creating-tables)
-    - [Changing tables](#changing-tables)
-    - [Renaming and dropping tables](#renaming-and-dropping-tables)
-    - [Table options](#table-options)
+    - [Creating Tables](#creating-tables)
+    - [Changing Tables](#changing-tables)
+    - [Renaming and Dropping Tables](#renaming-and-dropping-tables)
+    - [Table Options](#table-options)
 - [Columns](#columns)
-    - [Column types](#column-types)
-    - [Column modifiers](#column-modifiers)
+    - [Column Types](#column-types)
+    - [Column Modifiers](#column-modifiers)
     - [Defaults](#defaults)
-    - [Generated columns](#generated-columns)
-    - [Changing columns](#changing-columns)
-    - [Renaming and dropping columns](#renaming-and-dropping-columns)
+    - [Generated Columns](#generated-columns)
+    - [Changing Columns](#changing-columns)
+    - [Renaming and Dropping Columns](#renaming-and-dropping-columns)
 - [Indexes](#indexes)
-    - [Creating indexes](#creating-indexes)
-    - [Renaming and dropping indexes](#renaming-and-dropping-indexes)
-- [Foreign keys](#foreign-keys)
-    - [Turning foreign key checks off](#turning-foreign-key-checks-off)
-- [Check constraints](#check-constraints)
-- [Vector columns](#vector-columns)
-- [Changing large tables](#changing-large-tables)
-- [Inspecting the schema](#inspecting-the-schema)
+    - [Creating Indexes](#creating-indexes)
+    - [Renaming and Dropping Indexes](#renaming-and-dropping-indexes)
+- [Foreign Keys](#foreign-keys)
+    - [Turning Foreign Key Checks Off](#turning-foreign-key-checks-off)
+- [Check Constraints](#check-constraints)
+- [Vector Columns](#vector-columns)
+- [Changing Large Tables](#changing-large-tables)
+- [Inspecting the Schema](#inspecting-the-schema)
 
 <a name="introduction"></a>
 ## Introduction
@@ -64,7 +64,7 @@ To see the SQL a change would run, call `to_sql()` on it instead of awaiting it.
 ## Tables
 
 <a name="creating-tables"></a>
-### Creating tables
+### Creating Tables
 
 `create` takes the table's name and a closure. The closure receives a `Blueprint`, and adds the table's columns, indexes, and constraints to it:
 
@@ -80,7 +80,7 @@ tx.schema()
 ```
 
 <a name="changing-tables"></a>
-### Changing tables
+### Changing Tables
 
 To change a table that already exists, call `alter` with the same kind of closure. `alter` adds each column you define to the table, and methods such as `rename_column` and `drop_column` change what the table already has:
 
@@ -97,7 +97,7 @@ tx.schema()
 SQLite can't make some changes in place, such as changing a column or adding a foreign key. For those, Laravel rebuilds the table for you, with its rows and indexes.
 
 <a name="renaming-and-dropping-tables"></a>
-### Renaming and dropping tables
+### Renaming and Dropping Tables
 
 `rename` gives a table a new name, and `drop` deletes it with its rows:
 
@@ -110,7 +110,7 @@ tx.schema().drop_if_exists("drafts").await?;
 `drop` fails when the table doesn't exist, and `drop_if_exists` doesn't. A renamed table's indexes and foreign keys keep the names they had, such as `posts_user_id_foreign`, so drop them by those names afterward.
 
 <a name="table-options"></a>
-### Table options
+### Table Options
 
 You may set these options in `create`. MySQL and MariaDB use all of them, and other databases ignore the options they don't support:
 
@@ -126,7 +126,7 @@ You may set these options in `create`. MySQL and MariaDB use all of them, and ot
 ## Columns
 
 <a name="column-types"></a>
-### Column types
+### Column Types
 
 Each column type is a blueprint method that takes the column's name:
 
@@ -179,7 +179,7 @@ Each column reads into the same Rust type on every database, in a [model](models
 A nullable column reads into an `Option` of its type.
 
 <a name="column-modifiers"></a>
-### Column modifiers
+### Column Modifiers
 
 Columns are `not null` unless you say otherwise. Modifiers chain onto a column to change it:
 
@@ -243,7 +243,7 @@ tx.schema()
 A model reads a column's database default when you mark its field [`#[default]`](models.md#table-and-column-names).
 
 <a name="generated-columns"></a>
-### Generated columns
+### Generated Columns
 
 A generated column computes its value from other columns. Pass an expression built with `col`:
 
@@ -263,7 +263,7 @@ tx.schema()
 `stored_as` computes the value when you write the row and stores it. `virtual_as` computes it each time you read the column, and needs version 18 or later on PostgreSQL.
 
 <a name="changing-columns"></a>
-### Changing columns
+### Changing Columns
 
 To change an existing column, define it again in `alter` and end with `.change()`:
 
@@ -286,7 +286,7 @@ table.date("birthday").change().using(db::raw!("birthday::date"));
 ```
 
 <a name="renaming-and-dropping-columns"></a>
-### Renaming and dropping columns
+### Renaming and Dropping Columns
 
 Rename and drop columns in `alter`:
 
@@ -305,7 +305,7 @@ tx.schema()
 ## Indexes
 
 <a name="creating-indexes"></a>
-### Creating indexes
+### Creating Indexes
 
 An index lets the database find rows without reading the whole table, and a unique index also refuses a second row with the same value. Add an index on one column with a modifier, or on several columns with a blueprint method:
 
@@ -346,7 +346,7 @@ table.index("attributes").algorithm("gin");
 A full-text index on PostgreSQL uses the `english` text search configuration. To use another, set it with `.language("simple")`, and pass the same one to the search, so searches use the index.
 
 <a name="renaming-and-dropping-indexes"></a>
-### Renaming and dropping indexes
+### Renaming and Dropping Indexes
 
 Drop an index by its name, or pass its columns as a list to drop the index with the conventional name:
 
@@ -363,7 +363,7 @@ tx.schema()
 The drop methods are `drop_unique`, `drop_index`, `drop_full_text`, `drop_spatial_index`, and `drop_vector_index`. `drop_primary()` takes no arguments, because a table has only one primary key.
 
 <a name="foreign-keys"></a>
-## Foreign keys
+## Foreign Keys
 
 A foreign key makes the database check that a row's key refers to a row that exists. `constrained` adds one to a key column, and finds the table from the column's name, so `user_id` references `id` on `users`:
 
@@ -402,7 +402,7 @@ table.drop_constrained_foreign_id("author_id");
 ```
 
 <a name="turning-foreign-key-checks-off"></a>
-### Turning foreign key checks off
+### Turning Foreign Key Checks Off
 
 When you truncate or seed tables, foreign keys can force an awkward order. `without_foreign_key_constraints` runs your work in a transaction with the checks off, and turns them back on when the transaction ends, even if the work fails. Call it on a connection's schema, such as in a seeder or a console command:
 
@@ -421,7 +421,7 @@ db::default_connection()?
 On PostgreSQL and SQLite, leave every reference valid by the time the work ends. SQLite checks every reference before the commit. PostgreSQL can't turn checks off, so it delays only the checks of foreign keys created with `.deferrable()` until the commit.
 
 <a name="check-constraints"></a>
-## Check constraints
+## Check Constraints
 
 A check constraint is a condition every row must meet, such as a price that's never negative. The database refuses an insert or an update that breaks it. Write the condition as a [query builder condition](queries.md#conditions):
 
@@ -440,7 +440,7 @@ tx.schema()
 Drop a check with `table.drop_check("products_price_check")`.
 
 <a name="vector-columns"></a>
-## Vector columns
+## Vector Columns
 
 A vector column stores an embedding for [vector similarity](queries.md#vector-similarity) search. Vector columns work on PostgreSQL with the pgvector extension, and on MariaDB 11.7 or later. `ensure_vector_extension` installs pgvector on PostgreSQL if it's missing:
 
@@ -459,7 +459,7 @@ tx.schema()
 `.index()` on a vector column adds a cosine-distance index, as `vector_index` does. MariaDB can index only one vector column per table, and only a `not null` one.
 
 <a name="changing-large-tables"></a>
-## Changing large tables
+## Changing Large Tables
 
 A change that's instant on a new table can block a busy production table for minutes, because the database may copy every row or block writes until the change finishes. Each database has its own way to keep the table available.
 
@@ -491,7 +491,7 @@ tx.schema()
 ```
 
 <a name="inspecting-the-schema"></a>
-## Inspecting the schema
+## Inspecting the Schema
 
 Sometimes a migration or a command needs to know what's already there. These methods read the database's current schema:
 

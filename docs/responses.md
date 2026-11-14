@@ -1,28 +1,28 @@
 # Responses
 
-- [Creating responses](#creating-responses)
+- [Creating Responses](#creating-responses)
     - [Strings and JSON](#strings-and-json)
     - [HTML](#html)
-    - [Created and no content](#created-and-no-content)
-    - [Status codes and headers](#status-codes-and-headers)
+    - [Created and No Content](#created-and-no-content)
+    - [Status Codes and Headers](#status-codes-and-headers)
     - [Cookies](#cookies)
 - [Redirects](#redirects)
-    - [Redirecting to routes](#redirecting-to-routes)
-    - [Redirecting with flashed session data](#redirecting-with-flashed-session-data)
-    - [Redirecting to the intended page](#redirecting-to-the-intended-page)
-    - [Redirect status codes](#redirect-status-codes)
+    - [Redirecting to Routes](#redirecting-to-routes)
+    - [Redirecting With Flashed Session Data](#redirecting-with-flashed-session-data)
+    - [Redirecting to the Intended Page](#redirecting-to-the-intended-page)
+    - [Redirect Status Codes](#redirect-status-codes)
 - [Files](#files)
-    - [File downloads](#file-downloads)
-    - [File responses](#file-responses)
-    - [Downloads of generated content](#downloads-of-generated-content)
-- [Streamed responses](#streamed-responses)
-    - [Streamed JSON responses](#streamed-json-responses)
-    - [Event streams](#event-streams)
-- [Responses of your own](#responses-of-your-own)
+    - [File Downloads](#file-downloads)
+    - [File Responses](#file-responses)
+    - [Downloads of Generated Content](#downloads-of-generated-content)
+- [Streamed Responses](#streamed-responses)
+    - [Streamed JSON Responses](#streamed-json-responses)
+    - [Event Streams](#event-streams)
+- [Responses of Your Own](#responses-of-your-own)
 - [Testing](#testing)
 
 <a name="creating-responses"></a>
-## Creating responses
+## Creating Responses
 
 <a name="strings-and-json"></a>
 ### Strings and JSON
@@ -80,7 +80,7 @@ pub async fn terms() -> Html {
 Applications built on the skeleton render most pages with [Inertia](inertia.md) instead.
 
 <a name="created-and-no-content"></a>
-### Created and no content
+### Created and No Content
 
 A JSON API usually answers a new resource with `201 Created` and a deletion with `204 No Content`. `Created` sends its value as JSON with a `201`, and `NoContent` sends an empty `204`. In this `posts` module, `NewPost` is the post's [fill struct](models.md#fill-structs), `store` creates the post for the logged-in user, and `destroy` takes the post that the route names:
 
@@ -137,7 +137,7 @@ pub async fn store(
 ```
 
 <a name="status-codes-and-headers"></a>
-### Status codes and headers
+### Status Codes and Headers
 
 To give a response another status code or extra headers, return it in a tuple with them:
 
@@ -226,7 +226,7 @@ pub async fn dismiss_banner() -> Redirect {
 You don't need to redirect back when a form's input is invalid. [Validation](validation.md#validation-responses) does it for you, with the errors and the old input.
 
 <a name="redirecting-to-routes"></a>
-### Redirecting to routes
+### Redirecting to Routes
 
 To redirect to one of your application's routes, name the route by [its handler](routing.md#routes-are-identified-by-their-handlers). `Redirect::route` takes parameters the same way as [`url::route`](urls.md#route-parameters), so you may pass a model for its ID. This handler stores a post from the [`NewPost`](#created-and-no-content) form, then redirects to the page that shows it:
 
@@ -255,7 +255,7 @@ Redirect::route(posts::show, &post).with_fragment(format!("comment-{}", comment.
 ```
 
 <a name="redirecting-with-flashed-session-data"></a>
-### Redirecting with flashed session data
+### Redirecting With Flashed Session Data
 
 You'll often redirect and [flash data](session.md#flash-data) to the session at the same time, such as a message that confirms the form was saved. Call `with` on the redirect:
 
@@ -272,7 +272,7 @@ pub async fn update() -> Redirect {
 The next page reads the message once. A view reads it with [`session("status")`](templates.md#session-data), and an Inertia page receives it in its [flash data](inertia.md#flash-data). Flash data needs a session, so `with` works only on routes in the `web` middleware group.
 
 <a name="redirecting-to-the-intended-page"></a>
-### Redirecting to the intended page
+### Redirecting to the Intended Page
 
 When a guest visits a page that needs a login, [`Authenticate`](authentication.md#redirecting-guests) sends them to the login page first. After they log in, `Redirect::intended` sends them on to the page they wanted. If there isn't one, it redirects to the route you give it:
 
@@ -287,7 +287,7 @@ pub async fn store() -> Redirect {
 ```
 
 <a name="redirect-status-codes"></a>
-### Redirect status codes
+### Redirect Status Codes
 
 Redirects use `302 Found` by default. To use another status, pass a number or a `StatusCode` to `status`, or call `permanent` for a `301`:
 
@@ -304,7 +304,7 @@ Inertia needs a `303` after a `PUT`, `PATCH`, or `DELETE` request, and Laravel [
 Some files shouldn't be public, such as invoices and reports that only their owner may see. Return them from a handler as a `File`, after any checks the route needs.
 
 <a name="file-downloads"></a>
-### File downloads
+### File Downloads
 
 To make the user's browser download a file, return `File::download` with the file's path. The browser saves it under the file's name on disk, unless you give it another with `name`:
 
@@ -317,7 +317,7 @@ pub async fn report() -> File {
 ```
 
 <a name="file-responses"></a>
-### File responses
+### File Responses
 
 To show a file in the browser instead of downloading it, such as an image or a PDF, return `File::new`:
 
@@ -346,7 +346,7 @@ For a file you wrote only for this response, such as a temporary export, call `d
 > Laravel serves the files in your `public` directory without a route. `File` is for files that your routes decide to serve.
 
 <a name="downloads-of-generated-content"></a>
-### Downloads of generated content
+### Downloads of Generated Content
 
 To offer content your application generates as a download, such as a CSV export, you don't need to write it to disk first. Return a `Download` with a name and the content. The content type comes from the name:
 
@@ -369,7 +369,7 @@ pub async fn export() -> laravel::Result<Download> {
 For a large export, pass `Download::stream` a [stream](#streamed-responses) of chunks. Laravel sends each chunk as it's made, so the whole file never needs to fit in memory. For chunks made from a query that can fail part way, such as rows from a model's `cursor`, use `Download::try_stream`.
 
 <a name="streamed-responses"></a>
-## Streamed responses
+## Streamed Responses
 
 Some responses take a while to make, such as an AI model's answer, which arrives token by token. A streamed response sends each chunk as soon as you have it, so the user sees the answer grow instead of waiting for all of it. Return `Streamed::channel` with a producer. The producer starts once the handler returns, and sends chunks with `sender.send`:
 
@@ -422,7 +422,7 @@ export default function Deploy() {
 ```
 
 <a name="streamed-json-responses"></a>
-### Streamed JSON responses
+### Streamed JSON Responses
 
 To send a large list as JSON without holding it all in memory, such as every user, return a `JsonStream`. `try_new` takes a stream that can fail, such as a model query's `cursor`, which reads one row at a time. `key` wraps the list in an object:
 
@@ -441,7 +441,7 @@ If the query fails part way, Laravel [reports](errors.md#reporting-errors) the e
 On the frontend, the `useJsonStream` hook reads the response as `useStream` does, and parses the JSON once the stream finishes.
 
 <a name="event-streams"></a>
-### Event streams
+### Event Streams
 
 To update a page as things happen on the server, such as adding each new task to a list, send server-sent events. The browser reads them with its `EventSource` API. Return an `EventStream` with a stream of events. Each event has a name, which the page listens for, and data. The data may be text, `Html`, `Json`, or a view, which Laravel renders as it sends the event:
 
@@ -469,7 +469,7 @@ When its events run out, a stream sends an `update` event of `</stream>`, which 
 > If you use a plain `EventSource`, close it when the end event arrives. Otherwise, the browser reconnects, as it would after a dropped connection.
 
 <a name="responses-of-your-own"></a>
-## Responses of your own
+## Responses of Your Own
 
 When several handlers build the same kind of response, you may give it a type of its own by implementing `IntoResponse`. Handlers then return the type:
 

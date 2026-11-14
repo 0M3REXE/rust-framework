@@ -1,12 +1,12 @@
-# CSRF protection
+# CSRF Protection
 
 - [Introduction](#introduction)
-- [How Laravel protects your application](#how-laravel-protects-your-application)
-- [Sending the token](#sending-the-token)
+- [How Laravel Protects Your Application](#how-laravel-protects-your-application)
+- [Sending the Token](#sending-the-token)
     - [Forms](#forms)
     - [JavaScript and Inertia](#javascript-and-inertia)
-- [Excluding URIs from protection](#excluding-uris-from-protection)
-- [Checking only the origin](#checking-only-the-origin)
+- [Excluding URIs From Protection](#excluding-uris-from-protection)
+- [Checking Only the Origin](#checking-only-the-origin)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -29,7 +29,7 @@ The user's browser sends their session cookie with the request, so if the attack
 Laravel protects your application from these requests by default. The `web` [middleware group](middleware.md#middleware-groups) checks every request except `GET`, `HEAD`, and `OPTIONS` requests, so don't change data in a route that responds to those methods. Routes in your `api` route file aren't checked, because they don't use the session cookie.
 
 <a name="how-laravel-protects-your-application"></a>
-## How Laravel protects your application
+## How Laravel Protects Your Application
 
 The `PreventRequestForgery` middleware in the `web` group checks each request in two steps:
 
@@ -41,7 +41,7 @@ Another site can't read your user's token, so it can't forge a request that carr
 In an Inertia application, you may send users back to the form with a message instead of showing the `419` page, as [Expired pages](inertia.md#expired-pages) describes.
 
 <a name="sending-the-token"></a>
-## Sending the token
+## Sending the Token
 
 The token matters only for requests that fail the origin check, such as those from older browsers or over plain HTTP. Send it from every form and JavaScript request anyway, so those requests work too.
 
@@ -85,7 +85,7 @@ fetch("/messages", {
 ```
 
 <a name="excluding-uris-from-protection"></a>
-## Excluding URIs from protection
+## Excluding URIs From Protection
 
 Some routes receive requests that no browser sends. If you process payments with Stripe, for example, its webhooks post to your application from Stripe's servers, and Stripe can't know your user's CSRF token. Verify those requests with the provider's signature instead.
 
@@ -110,7 +110,7 @@ route
 ```
 
 <a name="checking-only-the-origin"></a>
-## Checking only the origin
+## Checking Only the Origin
 
 If you serve your application only over HTTPS and support only modern browsers, you may rely on the `Sec-Fetch-Site` header alone. With `origin_only`, the middleware stops checking tokens and setting the `XSRF-TOKEN` cookie, and it rejects every request that the browser doesn't mark as same-origin with a `403` response. Configure it in `src/app.rs`:
 

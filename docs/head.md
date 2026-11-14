@@ -1,20 +1,20 @@
-# Head metadata
+# Head Metadata
 
 - [Introduction](#introduction)
-- [Rendering the head](#rendering-the-head)
-    - [In views](#in-views)
-    - [In Inertia pages](#in-inertia-pages)
-- [Setting defaults](#setting-defaults)
+- [Rendering the Head](#rendering-the-head)
+    - [In Views](#in-views)
+    - [In Inertia Pages](#in-inertia-pages)
+- [Setting Defaults](#setting-defaults)
     - [Titles](#titles)
-    - [Error pages](#error-pages)
-- [Metadata for routes](#metadata-for-routes)
-- [Metadata for a page](#metadata-for-a-page)
-    - [How layers combine](#how-layers-combine)
+    - [Error Pages](#error-pages)
+- [Metadata for Routes](#metadata-for-routes)
+- [Metadata for a Page](#metadata-for-a-page)
+    - [How Layers Combine](#how-layers-combine)
 - [Open Graph and Twitter](#open-graph-and-twitter)
-- [Icons, hints, and other tags](#icons-hints-and-other-tags)
-- [Structured data](#structured-data)
-- [Metadata from packages](#metadata-from-packages)
-- [Testing the head](#testing-the-head)
+- [Icons, Hints, and Other Tags](#icons-hints-and-other-tags)
+- [Structured Data](#structured-data)
+- [Metadata From Packages](#metadata-from-packages)
+- [Testing the Head](#testing-the-head)
 
 <a name="introduction"></a>
 ## Introduction
@@ -38,12 +38,12 @@ pub async fn show(post: Post) -> laravel::Result<View> {
 ```
 
 <a name="rendering-the-head"></a>
-## Rendering the head
+## Rendering the Head
 
 The application skeleton already renders the head in its Inertia root view. If you add a layout for your own views, render the head there too.
 
 <a name="in-views"></a>
-### In views
+### In Views
 
 Call `head()` in your layout's `<head>`, after static tags such as `charset` and `viewport`:
 
@@ -60,7 +60,7 @@ Call `head()` in your layout's `<head>`, after static tags such as `charset` and
 The head renders with the view, so call `head::merge` before your handler returns. Load your assets after the head with [`vite(..)`](templates.md#assets-with-vite).
 
 <a name="in-inertia-pages"></a>
-### In Inertia pages
+### In Inertia Pages
 
 The [root view](inertia.md#the-root-view) renders the head with `{{ inertia_head }}` instead of `head()`. Each page also carries its tags in a `head` prop, so Inertia's client can update them as the user navigates. The skeleton turns this on with the client's `serverHead` option:
 
@@ -78,7 +78,7 @@ A [partial reload](inertia.md#partial-reloads), such as `router.reload({ only: [
 If your pages already have a prop named `head`, the request fails with a `500`. Give the head's prop another name in `with_head`, with `head.inertia_prop("_head")`, and pass the same name to the client with `serverHead: '_head'`.
 
 <a name="setting-defaults"></a>
-## Setting defaults
+## Setting Defaults
 
 Without any configuration, a page's title ends with your application's name, such as `About · Laravel`. Most sites also want a description, a canonical link, and social tags on every page. To set defaults for every page, call `with_head` in `src/app.rs`:
 
@@ -109,7 +109,7 @@ A page's title renders through the title template, where `%s` stands for the tit
 To change the template, call `title_template` in the defaults, such as `title_template("%s | Laravel News")`. A route group may set its own, such as `title_template("%s · Admin")` for an admin area. To skip the template on one page, use `exact_title`.
 
 <a name="error-pages"></a>
-### Error pages
+### Error Pages
 
 Every error page gets its status reason as its title, such as `Not Found · Laravel`. Search engines shouldn't index error pages, and a missing page deserves a friendlier description. In `with_head`, `errors` adds metadata to every error page, and `error` adds metadata to one status:
 
@@ -128,7 +128,7 @@ Application::configure()
 Error metadata wins over route and handler metadata. It applies to [error views](errors.md#error-pages), the [Inertia error page](inertia.md#error-pages), and your own [renderers](errors.md#rendering-errors). Error pages leave out the canonical link, unless the error metadata sets one.
 
 <a name="metadata-for-routes"></a>
-## Metadata for routes
+## Metadata for Routes
 
 Some pages have metadata you know ahead of time, such as a contact page's title, or a robots rule for a whole admin area. Routes, route groups, and resource routes take a `Head` with `with_head` in your route file:
 
@@ -147,7 +147,7 @@ pub fn routes(route: &mut Router) {
 Groups nest, and a route's metadata wins over its groups', as an inner group's wins over an outer group's.
 
 <a name="metadata-for-a-page"></a>
-## Metadata for a page
+## Metadata for a Page
 
 Most metadata depends on the request, such as the title of the post being viewed. `head::merge` adds metadata to the current request. Call it in a handler or a middleware before the response renders. You may call it more than once, and later calls win. This handler gives a post its social image from the post's `hero_url` and `hero_alt` columns, and hides unpublished posts from search engines:
 
@@ -187,7 +187,7 @@ impl From<&Post> for Head {
 ```
 
 <a name="how-layers-combine"></a>
-### How layers combine
+### How Layers Combine
 
 From lowest to highest, the layers are:
 
@@ -239,7 +239,7 @@ Once a head has an Open Graph tag, `og:title` and `og:description` fall back to 
 A path, such as `/images/social.jpg`, becomes an absolute URL, because crawlers need one.
 
 <a name="icons-hints-and-other-tags"></a>
-## Icons, hints, and other tags
+## Icons, Hints, and Other Tags
 
 Browsers also read the head for your site's icons, theme colors, and the fonts a page needs soon. `Head` has methods for these and the other common tags. Most applications set them once, in the defaults in `with_head`:
 
@@ -267,7 +267,7 @@ For a tag without a method of its own, use `meta` or `link`, as the last two lin
 On a paginated list, add `prev_page("/posts?page=1")` and `next_page("/posts?page=3")`, and use `canonical_with_query(["page"])` so each page is its own canonical URL.
 
 <a name="structured-data"></a>
-## Structured data
+## Structured Data
 
 Search engines read JSON-LD structured data to show rich results, such as a product's price and stock next to its link. `schema` adds it to the head. The built-in types in `laravel::head::schema` are `Article`, `BlogPosting`, `Product`, `Offer`, `Brand`, `Breadcrumbs`, `Faq`, `Organization`, `Person`, `WebPage`, and `WebSite`:
 
@@ -307,7 +307,7 @@ impl Schema for JobPosting {
 Leave out empty values, rather than passing an empty string or `None`. In [debug mode](configuration.md#debug-mode), a schema with an empty value fails the render with the path of the value. Otherwise, the head logs a warning and leaves the schema out.
 
 <a name="metadata-from-packages"></a>
-## Metadata from packages
+## Metadata From Packages
 
 A [package](packages.md) may give every application that installs it defaults and error metadata, such as a theme color. Set them in the service provider's `register` method with `app.head()`:
 
@@ -323,7 +323,7 @@ fn register(&self, app: &mut Registrar) {
 The application's `with_head` runs after every package, so its settings win.
 
 <a name="testing-the-head"></a>
-## Testing the head
+## Testing the Head
 
 `assert_head` reads the `<head>` of an HTML response, or the `head` prop of an Inertia visit, so one test covers views and Inertia pages alike:
 

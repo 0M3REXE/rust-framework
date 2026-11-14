@@ -3,10 +3,10 @@
 - [Introduction](#introduction)
 - [Configuration](#configuration)
     - [Telnyx](#telnyx)
-    - [Adding senders](#adding-senders)
-- [Sending messages](#sending-messages)
-    - [Phone numbers](#phone-numbers)
-    - [Queueing messages](#queueing-messages)
+    - [Adding Senders](#adding-senders)
+- [Sending Messages](#sending-messages)
+    - [Phone Numbers](#phone-numbers)
+    - [Queueing Messages](#queueing-messages)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -50,7 +50,7 @@ Telnyx needs to know which number a message comes from, so set `SMS_FROM`, `TELN
 
 <a name="adding-senders"></a>
 <a name="choosing-a-sender"></a>
-### Adding senders
+### Adding Senders
 
 Your application may need a second Telnyx account or messaging profile, say to keep on-call alerts apart from customer messages. You may add a named sender for it in `src/app.rs`:
 
@@ -81,7 +81,7 @@ sms::to("+15555550123").sender("alerts").send("The deploy finished.").await?;
 ```
 
 <a name="sending-messages"></a>
-## Sending messages
+## Sending Messages
 
 To send a text message, pass the recipient's number to `sms::to`, then pass the text to `send`. Say your application has an `Order` [model](models.md), and your users table has a nullable `phone` column. This handler texts the customer when their order ships:
 
@@ -115,14 +115,14 @@ sms::to("+15555550123")
 Laravel checks the message before it sends anything, so an invalid number or an empty text fails at the `send` call, before the request reaches Telnyx. It doesn't shorten or split the text. Telnyx splits a long message into parts and charges for each part. A message of up to 160 characters fits in one part, or up to 70 when it contains emoji or other characters outside the GSM alphabet, so keep sign-in codes and alerts short.
 
 <a name="phone-numbers"></a>
-### Phone numbers
+### Phone Numbers
 
 A recipient is a phone number in E.164 form, with its leading `+` and country code, such as `+15555550123`. `to` accepts a `&str`, a `String`, or a `PhoneNumber`. Laravel removes spaces, dashes, dots, and parentheses, so `+1 (555) 555-0123` works too.
 
 A number without a country code, such as `555-0123`, fails the send, because the same national number exists in many countries. Store numbers in E.164 form when users enter them, rather than fixing them up when you send.
 
 <a name="queueing-messages"></a>
-### Queueing messages
+### Queueing Messages
 
 Waiting on Telnyx slows down the response, and a send that fails because Telnyx is briefly down fails the request too. `queue` sends the message from a [queue worker](queues.md#running-the-worker) instead, which retries it when the provider fails. Before you await it, you may delay the message and choose where its job goes:
 

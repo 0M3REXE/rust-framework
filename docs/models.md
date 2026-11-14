@@ -1,38 +1,38 @@
-# Database: models
+# Database: Models
 
 - [Introduction](#introduction)
-- [Declaring models](#declaring-models)
-    - [Table and column names](#table-and-column-names)
-    - [Primary keys](#primary-keys)
+- [Declaring Models](#declaring-models)
+    - [Table and Column Names](#table-and-column-names)
+    - [Primary Keys](#primary-keys)
     - [Timestamps](#timestamps)
-    - [Column types of your own](#column-types-of-your-own)
-- [Retrieving models](#retrieving-models)
-    - [Filtering with typed columns](#filtering-with-typed-columns)
-    - [Ordering results](#ordering-results)
+    - [Column Types of Your Own](#column-types-of-your-own)
+- [Retrieving Models](#retrieving-models)
+    - [Filtering With Typed Columns](#filtering-with-typed-columns)
+    - [Ordering Results](#ordering-results)
     - [Scopes](#scopes)
-    - [Chunking and streaming](#chunking-and-streaming)
-- [Creating models](#creating-models)
-    - [Fill structs](#fill-structs)
-    - [Required columns](#required-columns)
-    - [Creating related models together](#creating-related-models-together)
-    - [Building a create in steps](#building-a-create-in-steps)
-    - [Finding or creating models](#finding-or-creating-models)
-    - [Inserting many rows](#inserting-many-rows)
-    - [Replicating models](#replicating-models)
-- [Updating models](#updating-models)
-    - [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends)
-    - [Incrementing a column](#incrementing-a-column)
-    - [Building an update in steps](#building-an-update-in-steps)
-    - [Updating many rows](#updating-many-rows)
-    - [Reloading from the database](#reloading-from-the-database)
-- [Deleting models](#deleting-models)
-- [Route model binding](#route-model-binding)
-    - [Customizing the key](#customizing-the-key)
-    - [Nested models](#nested-models)
+    - [Chunking and Streaming](#chunking-and-streaming)
+- [Creating Models](#creating-models)
+    - [Fill Structs](#fill-structs)
+    - [Required Columns](#required-columns)
+    - [Creating Related Models Together](#creating-related-models-together)
+    - [Building a Create in Steps](#building-a-create-in-steps)
+    - [Finding or Creating Models](#finding-or-creating-models)
+    - [Inserting Many Rows](#inserting-many-rows)
+    - [Replicating Models](#replicating-models)
+- [Updating Models](#updating-models)
+    - [Updating Only the Fields a Request Sends](#updating-only-the-fields-a-request-sends)
+    - [Incrementing a Column](#incrementing-a-column)
+    - [Building an Update in Steps](#building-an-update-in-steps)
+    - [Updating Many Rows](#updating-many-rows)
+    - [Reloading From the Database](#reloading-from-the-database)
+- [Deleting Models](#deleting-models)
+- [Route Model Binding](#route-model-binding)
+    - [Customizing the Key](#customizing-the-key)
+    - [Nested Models](#nested-models)
 - [Hooks](#hooks)
 - [Events](#events)
-    - [Muting events](#muting-events)
-    - [Which writes run hooks and events](#which-writes-run-hooks-and-events)
+    - [Muting Events](#muting-events)
+    - [Which Writes Run Hooks and Events](#which-writes-run-hooks-and-events)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -91,14 +91,14 @@ pub async fn index() -> laravel::Result<inertia::Response> {
 `Post::votes` and `Post::published_at` are [typed columns](#filtering-with-typed-columns). Comparing `Post::votes` with a string doesn't compile, so a typo or a type mismatch fails the build instead of the query.
 
 <a name="declaring-models"></a>
-## Declaring models
+## Declaring Models
 
 `#[model]` goes on a struct with named fields. A field's type decides how its column is read and written. Besides the usual integers, floats, `bool`, and `String`, a field may be a `Json<T>`, a `PasswordHash`, a `RememberToken`, an [`Encrypted<T>`](encryption.md#encrypting-model-columns), a `Decimal`, a `Uuid` or `Ulid`, or one of the `laravel::time` types, the same types that [`db::FromRow`](database.md) reads. It may also be a [type of your own](#column-types-of-your-own), such as an `Email` or a `Plan` enum. Wrap a field in `Option` when its column is nullable.
 
 `#[model]` derives `Clone`, `Debug`, and `Serialize` for the struct, so don't derive them yourself. A model includes every column when you send it to a page or return it as JSON. Mark the columns that must stay on the server `#[serde(skip)]`, as the skeleton's `User` does for its password and remember token. A `PasswordHash`, a `RememberToken`, and an `Encrypted<T>` don't implement `Serialize`, so the model doesn't compile until you skip them. Derive `Deserialize` only when you read a model back from JSON, such as from the [cache](cache.md).
 
 <a name="table-and-column-names"></a>
-### Table and column names
+### Table and Column Names
 
 Laravel names the table and the columns for you. Most models need none of these overrides:
 
@@ -138,7 +138,7 @@ let posts = user.posts().get().await?;
 `#[model]` adds functions and methods to the struct, such as `query`, `find`, `create`, `update`, and `delete`, so a field can't take one of their names. To keep a column named `query`, give the field another name and add `#[column("query")]`.
 
 <a name="primary-keys"></a>
-### Primary keys
+### Primary Keys
 
 The key field's type decides where a new row's key comes from. Most tables use an `i64` key that the database assigns:
 
@@ -159,7 +159,7 @@ When a model has `created_at` and `updated_at` fields, `create` sets both, and e
 A model query's `update`, `increment`, and `decrement` set `updated_at` too. Its `insert` sets no timestamps, and neither does a [`db::table`](queries.md) query, so set them yourself there.
 
 <a name="column-types-of-your-own"></a>
-### Column types of your own
+### Column Types of Your Own
 
 Many columns hold a value that means more than its storage type. An email address is a string, but a function that sends mail shouldn't accept a customer's name, and a balance in cents shouldn't add to a count of votes. Give each of those values a small type of its own, and the compiler catches the mix-up. A model field can hold the type directly, so the model reads and writes the column for you.
 
@@ -282,7 +282,7 @@ impl TryFrom<String> for Email {
 A fill struct field of type `Email` then rejects `"taylor"` with "The email field is invalid.", and `#[validate(unique(Customer::email))]` works on the field as it does on a `String`. Loading a model builds the value without the check, because the database holds values your code already accepted.
 
 <a name="retrieving-models"></a>
-## Retrieving models
+## Retrieving Models
 
 Once you've declared a model and created its table, you may retrieve its rows. The model's associated functions cover the common lookups:
 
@@ -330,7 +330,7 @@ let posts = Post::query().filter(Post::user_id.is_in(users.keys())).get().await?
 A model query always selects every column, because the model needs them all, so it has no `select` or `add_select`. To show values computed from related rows, such as each post's number of comments, use [`with_count` and its relatives](model-relationships.md#counting-related-rows). To read only some columns, or to map rows into another type, start with [`db::table`](queries.md#retrieving-rows) instead.
 
 <a name="filtering-with-typed-columns"></a>
-### Filtering with typed columns
+### Filtering With Typed Columns
 
 `#[model]` adds a constant for each field, such as `Post::title`. A typed column works wherever the query builder takes a column name, such as `order_by`, `pluck`, and the list that `group_by` takes, as in `group_by([Post::user_id])`. Its methods build conditions:
 
@@ -368,7 +368,7 @@ let posts = Post::query()
 ```
 
 <a name="ordering-results"></a>
-### Ordering results
+### Ordering Results
 
 A list page usually shows its rows in a set order, such as the most popular posts first. Pass a typed column to `order_by`, with `desc()` for descending order. Each later `order_by` sorts the rows that the earlier ones leave tied:
 
@@ -473,7 +473,7 @@ let posts = Post::trending(Post::query()).get().await?;
 ```
 
 <a name="chunking-and-streaming"></a>
-### Chunking and streaming
+### Chunking and Streaming
 
 A command that cleans up old posts or backfills a column may need to work through tens of thousands of rows, more than you want to hold in memory at once. Stream them in pages instead. `chunk_by_id` reads the models in pages ordered by their key, so it stays correct while the loop changes or deletes the rows it reads:
 
@@ -492,7 +492,7 @@ while let Some(posts) = pages.try_next().await? {
 `lazy_by_id` streams the same pages one model at a time, and `chunk` pages by the query's own order. These three load the query's [relationships](model-relationships.md#eager-loading) into each page. `cursor` reads one row at a time with a single query, so it can't load relationships.
 
 <a name="creating-models"></a>
-## Creating models
+## Creating Models
 
 `create!` inserts a row and returns the model as the database stored it, with its key, its [timestamps](#timestamps), and its database defaults. This handler creates a post for the logged-in user:
 
@@ -514,7 +514,7 @@ Each field sets the column of the same name, and the columns you leave out get N
 A field takes a value of its column's type or a reference to one, which it clones. It also takes the values you usually have on hand: a `&str` for a `String` column, a `T` for an `Option<T>` column, `laravel::now()` for a `Timestamp` column, and a plain-text password, such as a form's [`Password`](hashing.md#password-length), for a `PasswordHash` column. The create hashes the password with [`hash::make`](hashing.md) and never stores the plain text. When a value doesn't fit its column, the compiler error lists the types the column takes.
 
 <a name="fill-structs"></a>
-### Fill structs
+### Fill Structs
 
 Most creates take their values from a form, and a request can send fields that your form never showed. If a create wrote every field the request sent, a user could add `is_admin=1` and make themselves an administrator. A fill struct lists the columns a request may write. Declare it with `#[laravel::form(fills = Post)]`, which names the model and derives `Deserialize`, [`Validate`](validation.md), and `Fill`. Each field fills the column of the same name. Put `..input` at the end of `create!` to fill the columns from it:
 
@@ -578,7 +578,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid
 A `Sometimes` field fills its column only when the request sends the field, for an API or a form that sends only what changed. [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends) shows how.
 
 <a name="required-columns"></a>
-### Required columns
+### Required Columns
 
 A column is required unless it's an `Option`, it has `#[default]`, it's a key that the database or `create` generates, or it's a timestamp. When `create!` leaves out a required column, your application doesn't compile, and the error names what's missing:
 
@@ -589,7 +589,7 @@ error[E0080]: evaluation panicked: can't create a `Post` without `user` (or `use
 `create!` can't see a value that a fill struct, a [`creating` hook](#hooks), or a relationship such as `user.posts()` sets. In those cases, it checks the required columns when you await the create, and the create fails before it inserts the row. To skip the compile-time check yourself, end the fields with a bare `..`, as the [`first_or_create`](#finding-or-creating-models) example does.
 
 <a name="creating-related-models-together"></a>
-### Creating related models together
+### Creating Related Models Together
 
 A field set to a related model's struct literal creates that model too. `create!` creates a `#[belongs_to]` parent before the row, and `#[has_one]`, `#[has_many]`, and `#[belongs_to_many]` models, and their [polymorphic](model-relationships.md#polymorphic-relationships) forms, after it:
 
@@ -614,7 +614,7 @@ let posts = create!([Post { title: "One", user: &user }, Post { title: "Two", us
 Both forms insert every row in one transaction, so an error rolls back all of them. The created models hold the related models they wrote, so `post.user` above reads Abigail without a query. A child also holds the parent it was created with, in its `#[belongs_to]` or `#[morph_to]` field.
 
 <a name="building-a-create-in-steps"></a>
-### Building a create in steps
+### Building a Create in Steps
 
 When your code decides which columns to set, build the create in steps. `Post::create()` returns a builder with a setter for each column and each relationship, and `.fill(input)` is the builder's `..input`. Awaiting the builder inserts the row. This version of the `store` handler from [Fill structs](#fill-structs) publishes the post right away when the user has verified their email:
 
@@ -638,7 +638,7 @@ pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid
 ```
 
 <a name="finding-or-creating-models"></a>
-### Finding or creating models
+### Finding or Creating Models
 
 Sometimes you want a row that may already exist, such as the user with an email address. `first_or_create` returns the first row that meets a condition, or creates one when no row does. Here, `email`, `name`, and `password` are `&str` values from a sign-up form:
 
@@ -657,7 +657,7 @@ The second argument is a create, as above, or a fill struct. A new row also take
 Add a unique index on the condition's columns, such as `email`. Two requests may both look for the row before either inserts it. With the index, the second insert fails, and the second call uses the row the other request inserted. Without the index, you get two rows.
 
 <a name="inserting-many-rows"></a>
-### Inserting many rows
+### Inserting Many Rows
 
 When you import a batch of rows, such as users from another system, creating them one by one is slow, and you rarely need the models back. `insert` writes many rows in one statement and returns how many it inserted. Write each row with `row!`, which takes the same fields as `create!`, or pass a [fill struct](#fill-structs):
 
@@ -701,7 +701,7 @@ For a user whose email exists, `upsert` updates only `name` and `updated_at` and
 All four set the timestamps, and an `upsert` that updates a row sets its `updated_at`.
 
 <a name="replicating-models"></a>
-### Replicating models
+### Replicating Models
 
 Sometimes a new row shares most of its columns with a row you already have, such as a billing address that matches the shipping address. `replicate` copies a model's columns into a create. End `create!` with `..shipping.replicate()`, and set the columns that differ before it:
 
@@ -740,7 +740,7 @@ pub async fn duplicate(flight: Flight) -> laravel::Result<Redirect> {
 ```
 
 <a name="updating-models"></a>
-## Updating models
+## Updating Models
 
 `update!` sets columns on a model you have, then writes the columns that changed, along with `updated_at`. This handler takes the post from the route, as [route model binding](#route-model-binding) describes, and fills it from a form:
 
@@ -769,7 +769,7 @@ The fields work as they do in `create!`, and a `None` clears an `Option` column.
 To change many rows at once, see [Updating many rows](#updating-many-rows).
 
 <a name="updating-only-the-fields-a-request-sends"></a>
-### Updating only the fields a request sends
+### Updating Only the Fields a Request Sends
 
 An `Option` field fills NULL when the request leaves it out. That suits an HTML form, which sends every field and turns an empty text input into `null`. A JSON `PATCH` request, or an Inertia form that sends only the changed fields, leaves the other fields out, so an `Option` field would clear their columns.
 
@@ -805,7 +805,7 @@ Validation skips a `Sometimes` field that the request leaves out, so `required` 
 A create skips a missing `Sometimes` field too, and the column gets its database default. Declare the fields that a create needs without `Sometimes`, so validation requires them.
 
 <a name="incrementing-a-column"></a>
-### Incrementing a column
+### Incrementing a Column
 
 A counter such as a post's views goes up on every visit, and two visits can arrive at the same time. `+=` and `-=` add and subtract in the database, as `views = views + 1`, so two requests that increment at once don't overwrite each other. The update then applies the same change to the model:
 
@@ -817,7 +817,7 @@ update!(post { votes -= 1 }).await?;
 `+=` and `-=` work on integer, float, and `Decimal` columns. `post.increment(Post::views, 1)` and `post.decrement(..)` do the same.
 
 <a name="building-an-update-in-steps"></a>
-### Building an update in steps
+### Building an Update in Steps
 
 As with creates, `post.update()` returns a builder with a setter for each column, along with `fill`, `increment`, and `decrement`. This version of the `update` handler from [Updating models](#updating-models) also hides a post that readers voted down:
 
@@ -837,7 +837,7 @@ update.await?;
 An `Option` column's setter takes more than one kind of `Option`, so a `None` needs its type, as in `None::<Timestamp>`.
 
 <a name="updating-many-rows"></a>
-### Updating many rows
+### Updating Many Rows
 
 Sometimes a change applies to every row that matches a query, such as publishing all of a user's drafts. Pass the query to `update!` in place of a model, and it updates the matching rows in one statement, without loading them:
 
@@ -881,7 +881,7 @@ post.update_values(values! { "options->theme": "dark" }).await?;
 ```
 
 <a name="reloading-from-the-database"></a>
-### Reloading from the database
+### Reloading From the Database
 
 After a query update, a listener, or another request changes a row, the model you hold still has the old values. `fresh` reads the model's row again and returns it, or `None` when the row is gone. `refresh` replaces the model with its row, and loads its [loaded relationships](model-relationships.md#eager-loading) again:
 
@@ -892,7 +892,7 @@ post.refresh().await?;
 ```
 
 <a name="deleting-models"></a>
-## Deleting models
+## Deleting Models
 
 `delete` deletes the model's row. It takes the model by value, so you can't use the deleted model again:
 
@@ -922,7 +922,7 @@ update!(drafts { published_at: laravel::now() }).await?;
 ```
 
 <a name="route-model-binding"></a>
-## Route model binding
+## Route Model Binding
 
 A route that shows or changes one model usually takes its key in the URL, such as `/posts/42`. Instead of looking up the post yourself, take it as a handler argument. Laravel finds it by the route parameter named after the model in snake case: `{post}` for `Post`, and `{blog_post}` for `BlogPost`. Define the route in a route file, and take the model in the handler:
 
@@ -952,7 +952,7 @@ Ok(Redirect::route(posts::show, &post)) // "/posts/42", or "/posts/hello-world" 
 To bind two parameters of one model type, such as `/users/{user}/friends/{friend}`, take one as `user: User` and find the other with `request.model::<User>("friend").await?`.
 
 <a name="customizing-the-key"></a>
-### Customizing the key
+### Customizing the Key
 
 Sometimes one route finds a model by another field. A blog may link to its posts by slug while the admin pages keep using the key. Name the field after a colon in the route's parameter, and the handler still takes `post: Post`:
 
@@ -974,7 +974,7 @@ url::route(admin::posts::show, &post)?; // "http://localhost/admin/posts/42"
 When every route should find the model by the same field, set `route_key` on the model instead, as [Table and column names](#table-and-column-names) shows.
 
 <a name="nested-models"></a>
-### Nested models
+### Nested Models
 
 A route can nest one model under another, such as `/users/{user}/blog/{post:slug}`. When the child's parameter has a [custom key](#customizing-the-key), as `{post:slug}` does, the post binds only when it belongs to the user. A request for another user's post gets a 404, the same as for a missing one, so two users may each have a post called `hello-world`:
 
@@ -1131,7 +1131,7 @@ async fn verify_new_email(event: Event<Updated<User>>) -> laravel::Result<()> {
 To send the email from a worker instead, mark the listener [`#[listener(queued)]`](events.md#queued-listeners). The queue stores the model's key. The worker reads the row again before the listener runs. In a queued listener, `changes` has the names of the changed columns but not their values, so call `changes.has(column)` or `changes.columns()`. A queued listener can't take `Deleted`, because its row is gone. [Jobs](queues.md#models-in-jobs) may hold models the same way.
 
 <a name="muting-events"></a>
-### Muting events
+### Muting Events
 
 To write without dispatching events, such as in a seeder that shouldn't send email, call `quietly` on a create or an update, or call `delete_quietly`:
 
@@ -1156,7 +1156,7 @@ model::without_events(async {
 ```
 
 <a name="which-writes-run-hooks-and-events"></a>
-### Which writes run hooks and events
+### Which Writes Run Hooks and Events
 
 Hooks and events run for writes of one model. Query writes, `insert`, and `upsert` change rows without reading them as models, so they run neither:
 

@@ -1,12 +1,12 @@
-# Email verification
+# Email Verification
 
 - [Introduction](#introduction)
-- [Setting up verification](#setting-up-verification)
-- [Sending verification links](#sending-verification-links)
-- [Verifying the email](#verifying-the-email)
-- [Requiring a verified email](#requiring-a-verified-email)
-- [Changing a user's email](#changing-the-email)
-- [Customizing the verification email](#customizing-the-verification-email)
+- [Setting Up Verification](#setting-up-verification)
+- [Sending Verification Links](#sending-verification-links)
+- [Verifying the Email](#verifying-the-email)
+- [Requiring a Verified Email](#requiring-a-verified-email)
+- [Changing a User's Email](#changing-the-email)
+- [Customizing the Verification Email](#customizing-the-verification-email)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -17,7 +17,7 @@ Before you send invoices or password reset links to the address a user signed up
 Before you start, set up [authentication](authentication.md), so users can log in.
 
 <a name="setting-up-verification"></a>
-## Setting up verification
+## Setting Up Verification
 
 To turn on verification, derive `MustVerifyEmail` for your `User`. The derive reads the user's address from the `email` field, and whether they've verified it from the `email_verified_at` field. The skeleton's `User` and its migration already have both:
 
@@ -71,7 +71,7 @@ route.middleware(Authenticate).group(|route| {
 Each link carries the user's ID and a hash of their address in the `{id}` and `{hash}` parameters, so the link route needs both. Laravel finds the notice page and the link route through the handlers you [mark](authentication.md#marking-pages) with `#[laravel::auth::page(verification_notice)]` and `#[laravel::auth::page(verify_email)]`, as the handlers below do. If a marked handler has no route, or the link route lacks a parameter, the application refuses to serve requests, with an error that names the attribute.
 
 <a name="sending-verification-links"></a>
-## Sending verification links
+## Sending Verification Links
 
 Send the first link as soon as a user signs up. Take `EmailVerification<User>` as a handler argument, and pass the new user to `send_link`. This sign-up handler creates the user, logs them in, and sends the link:
 
@@ -136,7 +136,7 @@ pub async fn resend(user: Authenticated<User>, verification: EmailVerification<U
 The notice returns a `Response`, so that one branch can redirect and the other can render the page.
 
 <a name="verifying-the-email"></a>
-## Verifying the email
+## Verifying the Email
 
 When the user opens the link, it runs the handler marked `#[laravel::auth::page(verify_email)]`. Call `verify` there:
 
@@ -163,7 +163,7 @@ pub async fn verify(verification: EmailVerification<User>) -> laravel::Result<Re
 You may [render](errors.md#rendering-errors) either error as a page that offers a new link.
 
 <a name="requiring-a-verified-email"></a>
-## Requiring a verified email
+## Requiring a Verified Email
 
 Some pages, such as billing, should wait until the user has verified their email. The `EnsureEmailIsVerified` middleware lets only those users through. Put it after `Authenticate`:
 
@@ -180,7 +180,7 @@ The middleware sends a user who hasn't verified their email to your notice page.
 If `User` doesn't derive `MustVerifyEmail`, the middleware lets every logged-in user through. To check a user in your own code, call `user.has_verified_email()`.
 
 <a name="changing-the-email"></a>
-## Changing a user's email
+## Changing a User's Email
 
 A new address needs verifying too. When a user changes their email, clear `email_verified_at` in the same update, then send a link to the new address:
 
@@ -213,7 +213,7 @@ pub async fn update_email(
 Links sent to the old address stop working, because each link works only while the user still has the address it was sent to.
 
 <a name="customizing-the-verification-email"></a>
-## Customizing the verification email
+## Customizing the Verification Email
 
 The verification email is `laravel::auth::VerificationEmail`, with the subject "Verify your email address". It uses the [mail components](mail.md#mail-components). To change its wording or layout, copy the framework's `resources/views/auth/verify-email.html` to `resources/views/vendor/laravel/auth/verify-email.html` in your application, and edit your copy. The view receives `url`, the link, and `minutes`, how long the link works.
 

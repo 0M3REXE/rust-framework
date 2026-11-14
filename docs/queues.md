@@ -1,57 +1,57 @@
 # Queues
 
 - [Introduction](#introduction)
-    - [Connections and queues](#connections-and-queues)
+    - [Connections and Queues](#connections-and-queues)
 - [Configuration](#configuration)
     - [Drivers](#drivers)
-    - [The jobs table](#the-jobs-table)
+    - [The Jobs Table](#the-jobs-table)
     - [Redis](#redis)
     - [Amazon SQS](#amazon-sqs)
     - [Laravel Cloud](#laravel-cloud)
-- [Creating jobs](#creating-jobs)
-    - [Models in jobs](#models-in-jobs)
-    - [Job names](#job-names)
-    - [Debounced jobs](#debounced-jobs)
-- [Dispatching jobs](#dispatching-jobs)
-    - [Connections, queues, and delays](#connections-queues-and-delays)
-    - [Database transactions](#database-transactions)
-    - [Running a job straight away](#running-a-job-straight-away)
-    - [Dispatching jobs in bulk](#dispatching-jobs-in-bulk)
-- [Retries and timeouts](#job-options)
-    - [Limiting errors](#limiting-errors)
-- [Inside a job](#inside-a-job)
-    - [Releasing, deleting, and failing](#releasing-deleting-and-failing)
-    - [Handling failures](#handling-failures)
-- [Job middleware](#job-middleware)
-    - [Defining middleware](#defining-middleware)
-    - [Assigning middleware to jobs](#assigning-middleware-to-jobs)
-- [Job chains](#job-chains)
-    - [Adding jobs to the chain](#adding-jobs-to-the-chain)
-    - [Chain failures](#chain-failures)
-- [Job batches](#job-batches)
-    - [The batches tables](#the-batches-tables)
-    - [Batch callbacks](#batch-callbacks)
-    - [Chains and batches](#chains-and-batches)
-    - [Adding jobs and cancelling batches](#adding-jobs-and-cancelling-batches)
-    - [Inspecting batches](#inspecting-batches)
-    - [Batch failures](#batch-failures)
-    - [Pruning batches](#pruning-batches)
-- [Running the worker](#running-the-worker)
-    - [Worker options](#worker-options)
-    - [Running jobs at the same time](#running-jobs-at-the-same-time)
-    - [Running workers in production](#running-workers-in-production)
-    - [Restarting workers](#restarting-workers)
-    - [Pausing queues](#pausing-queues)
-    - [Counting jobs](#counting-jobs)
-- [Failed jobs](#failed-jobs)
+- [Creating Jobs](#creating-jobs)
+    - [Models in Jobs](#models-in-jobs)
+    - [Job Names](#job-names)
+    - [Debounced Jobs](#debounced-jobs)
+- [Dispatching Jobs](#dispatching-jobs)
+    - [Connections, Queues, and Delays](#connections-queues-and-delays)
+    - [Database Transactions](#database-transactions)
+    - [Running a Job Straight Away](#running-a-job-straight-away)
+    - [Dispatching Jobs in Bulk](#dispatching-jobs-in-bulk)
+- [Retries and Timeouts](#job-options)
+    - [Limiting Errors](#limiting-errors)
+- [Inside a Job](#inside-a-job)
+    - [Releasing, Deleting, and Failing](#releasing-deleting-and-failing)
+    - [Handling Failures](#handling-failures)
+- [Job Middleware](#job-middleware)
+    - [Defining Middleware](#defining-middleware)
+    - [Assigning Middleware to Jobs](#assigning-middleware-to-jobs)
+- [Job Chains](#job-chains)
+    - [Adding Jobs to the Chain](#adding-jobs-to-the-chain)
+    - [Chain Failures](#chain-failures)
+- [Job Batches](#job-batches)
+    - [The Batches Tables](#the-batches-tables)
+    - [Batch Callbacks](#batch-callbacks)
+    - [Chains and Batches](#chains-and-batches)
+    - [Adding Jobs and Cancelling Batches](#adding-jobs-and-cancelling-batches)
+    - [Inspecting Batches](#inspecting-batches)
+    - [Batch Failures](#batch-failures)
+    - [Pruning Batches](#pruning-batches)
+- [Running the Worker](#running-the-worker)
+    - [Worker Options](#worker-options)
+    - [Running Jobs at the Same Time](#running-jobs-at-the-same-time)
+    - [Running Workers in Production](#running-workers-in-production)
+    - [Restarting Workers](#restarting-workers)
+    - [Pausing Queues](#pausing-queues)
+    - [Counting Jobs](#counting-jobs)
+- [Failed Jobs](#failed-jobs)
 - [Events](#events)
-- [Writing a driver](#writing-a-driver)
+- [Writing a Driver](#writing-a-driver)
 - [Testing](#testing)
-    - [Faking the queue](#faking-the-queue)
-    - [Testing a job](#testing-a-job)
-    - [Testing chains](#testing-chains)
-    - [Testing batches](#testing-batches)
-    - [Testing the worker](#testing-the-worker)
+    - [Faking the Queue](#faking-the-queue)
+    - [Testing a Job](#testing-a-job)
+    - [Testing Chains](#testing-chains)
+    - [Testing Batches](#testing-batches)
+    - [Testing the Worker](#testing-the-worker)
 
 <a name="introduction"></a>
 ## Introduction
@@ -63,7 +63,7 @@ A job is a struct whose fields are the job's data, with an async `handle` method
 For work that doesn't need to survive a restart, [`task::background`](tasks.md#managed-background-work) runs it in the current process, without a queue. To run an event's listener on the queue, see [queued listeners](events.md#queued-listeners).
 
 <a name="connections-and-queues"></a>
-### Connections and queues
+### Connections and Queues
 
 Before you dispatch a job, you need to know the difference between connections and queues. A connection is a backend that keeps jobs, such as your database or a Redis server. A queue is a named list of jobs on a connection, and a connection may have any number of them.
 
@@ -129,7 +129,7 @@ The `sync` connection is handy in local development when you don't want to run a
 
 <a name="the-jobs-table"></a>
 <a name="the-failed-jobs-table"></a>
-### The jobs table
+### The Jobs Table
 
 The `database` driver keeps jobs in a `jobs` table, and moves the jobs that [fail for good](#failed-jobs) to a `failed_jobs` table, so you can retry them later. The skeleton's `create_jobs_table` migration creates both tables, so run your migrations before you dispatch jobs:
 
@@ -197,7 +197,7 @@ Each queue name is an SQS queue. With the prefix and suffix above, the queue `em
 You may dispatch jobs with a delay longer than SQS's 15-minute limit, and they run once they're due. Failed jobs from SQS go to the [`failed_jobs` table](#the-jobs-table), so the `sqs` driver needs a database feature too, unless you discard failed jobs.
 
 <a name="fifo-queues"></a>
-#### FIFO queues
+#### FIFO Queues
 
 A queue whose name ends in `.fifo` is an SQS FIFO queue, which runs each message group's jobs one at a time, in the order you dispatched them. A suffix goes before `.fifo`, so `orders.fifo` becomes `orders-production.fifo`. Choose a job's group with `on_group`. Jobs dispatched without a group share one group. This handler ships an order, and keeps each customer's orders in order:
 
@@ -230,7 +230,7 @@ ShipOrder { order_id }
 A FIFO queue can't delay a job, so dispatch delayed jobs to a standard queue.
 
 <a name="large-payloads"></a>
-#### Large payloads
+#### Large Payloads
 
 An SQS message holds at most 1 MiB, and dispatching a larger job fails. To dispatch larger jobs, set `SQS_OVERFLOW_ENABLED=true`. A payload too large for SQS then goes into a [cache](cache.md) store, and the message carries its key. `SQS_OVERFLOW_STORE` names the store, or leave it out to use the default store. Use a store that every process shares, such as `database` or `redis`.
 
@@ -242,7 +242,7 @@ On [Laravel Cloud](https://cloud.laravel.com), an application with managed queue
 Managed queues are SQS queues, so they work as the [`sqs` driver](#amazon-sqs) describes, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). Laravel Cloud's queue settings may turn on overflow, and so may `CLOUD_QUEUE_OVERFLOW_ENABLED` and `CLOUD_QUEUE_OVERFLOW_STORE`. The Laravel Cloud dashboard shows each job's progress, and keeps the jobs that fail for good instead of your `failed_jobs` table, so you retry and delete those jobs from the dashboard.
 
 <a name="creating-jobs"></a>
-## Creating jobs
+## Creating Jobs
 
 A job is a struct that derives `Queueable`, with `#[job]` on the `impl` that holds its `handle` method. Put jobs in any module, such as `src/jobs/`. There's nothing to register.
 
@@ -278,7 +278,7 @@ The queue stores the job's fields until a worker runs it, so a job carries plain
 Each job runs in a fresh [application context](context.md), so `config`, `resolve`, URLs, and `once` all work, but there's no request or session. The context starts with the [context values](context.md#adding-values) of the code that dispatched the job, so a value such as the current tenant carries over to the job.
 
 <a name="models-in-jobs"></a>
-### Models in jobs
+### Models in Jobs
 
 A job's fields may hold models. The queue stores only each model's key. Before `handle` runs, the worker reads the row again, so the job sees the row as it is then, not as it was when you dispatched the job:
 
@@ -315,7 +315,7 @@ impl SendWelcomeEmail {
 ```
 
 <a name="job-names"></a>
-### Job names
+### Job Names
 
 The queue stores each job under a name, and finds the job's type by that name when it runs. The name defaults to the type's path, such as `app::jobs::ProcessPodcast`, so if you move or rename the type, the jobs already on the queue have no type to run. To keep a job's name stable, give it one:
 
@@ -341,7 +341,7 @@ pub struct ProcessPodcast {
 A model field takes `#[serde(default)]` only as an `Option` or a `Vec`.
 
 <a name="debounced-jobs"></a>
-### Debounced jobs
+### Debounced Jobs
 
 Sometimes only the latest of many quick dispatches needs to run. For example, a post that's edited three times in a few seconds needs its search index updated once, not three times. Give the job a `debounce_for` option, and a `debounce_id` method that says which dispatches replace each other:
 
@@ -378,7 +378,7 @@ A post that's edited all day would never have its index updated, because each ed
 The queue records each debounce ID's latest dispatch in your default [cache](cache.md) store, so use a store that every process shares, such as `database` or `redis`. The `sync` connection runs every dispatch straight away, so it doesn't debounce.
 
 <a name="dispatching-jobs"></a>
-## Dispatching jobs
+## Dispatching Jobs
 
 Once you've written a job, dispatch it from the code that has the work to hand off. `#[job]` gives the job a `dispatch` method, which pushes the job to the default connection when you await it. This handler creates a podcast, then queues it for processing:
 
@@ -407,7 +407,7 @@ pub async fn store(Valid(form): Valid<NewPodcast>) -> laravel::Result<Redirect> 
 Awaiting returns the job's `JobId`, the same ID that `attempt.id()` and the [failed jobs](#failed-jobs) commands show. You may dispatch jobs from handlers, commands, scheduled tasks, listeners, and other jobs.
 
 <a name="connections-queues-and-delays"></a>
-### Connections, queues, and delays
+### Connections, Queues, and Delays
 
 Before you await the dispatch in `store`, you may choose the job's connection and queue, and delay it:
 
@@ -425,7 +425,7 @@ ProcessPodcast { podcast_id: podcast.id }
 To send every dispatch of a job to one queue, give the job a [`queue` option](#job-options) instead: `#[job(queue = "podcasts")]`. A dispatch's `on_queue` overrides it.
 
 <a name="database-transactions"></a>
-### Database transactions
+### Database Transactions
 
 A job dispatched inside a [database transaction](database.md#transactions) waits for the transaction to commit, and a rollback discards it. That way, a worker never runs the job before the data it needs is committed. Here's the `store` handler's insert and dispatch in a transaction:
 
@@ -448,7 +448,7 @@ Inside the transaction, `dispatch` returns the job's ID straight away, and the q
 [Events](events.md#database-transactions) dispatched in a transaction wait for the commit in the same way.
 
 <a name="running-a-job-straight-away"></a>
-### Running a job straight away
+### Running a Job Straight Away
 
 To run a job now, in the current process, call `dispatch_sync`:
 
@@ -459,7 +459,7 @@ ProcessPodcast { podcast_id: podcast.id }.dispatch_sync().await?;
 The job runs as a worker would run it, and `dispatch_sync` returns its error. Unlike `dispatch`, it doesn't wait for a database transaction to commit. The job runs inside the transaction, so it sees the transaction's rows.
 
 <a name="dispatching-jobs-in-bulk"></a>
-### Dispatching jobs in bulk
+### Dispatching Jobs in Bulk
 
 To dispatch many jobs at once, pass them to `queue::bulk`. The queue pushes them in as few requests to the backend as it can, rather than one request for each job. This dispatches a job for each of a podcast's subscribers:
 
@@ -480,7 +480,7 @@ queue::bulk(jobs).on_queue("notifications").await?;
 
 <a name="job-options"></a>
 <a name="how-jobs-are-retried"></a>
-## Retries and timeouts
+## Retries and Timeouts
 
 A job that fails, by returning an error or panicking, runs only once by default. `#[job]` takes options that let it try again, and that limit how long it runs:
 
@@ -514,7 +514,7 @@ A timeout stops the job at its next `.await` and fails the run with a `JobTimedO
 When a job fails for good, the worker moves it to the [failed jobs table](#failed-jobs), runs its [`failed` hook](#handling-failures), and reports the error to your [exception reporting](errors.md#reporting-errors).
 
 <a name="limiting-errors"></a>
-### Limiting errors
+### Limiting Errors
 
 A job that [releases itself](#releasing-deleting-and-failing) often, such as one waiting on a rate limit, needs many runs, but should still give up if it keeps failing. Give it a `retry_for`, so it may release itself for as long as that allows, and a `max_errors`, so it fails for good after that many errors:
 
@@ -528,7 +528,7 @@ impl SyncContacts {
 The worker counts each job's errors in your default [cache](cache.md) store, so use a store that all your workers share, such as `database` or `redis`.
 
 <a name="inside-a-job"></a>
-## Inside a job
+## Inside a Job
 
 A job's `handle` may take an `&Attempt`, which describes the current run. `number()` counts the runs, starting at 1, and `id()` is the ID that the dispatch returned:
 
@@ -550,7 +550,7 @@ impl ProcessPodcast {
 `name()`, `connection()`, and `queue()` say which job is running and where it came from.
 
 <a name="releasing-deleting-and-failing"></a>
-### Releasing, deleting, and failing
+### Releasing, Deleting, and Failing
 
 The attempt also lets a job decide what happens to it next. This job removes itself if its podcast was deleted, and puts itself back on the queue while the podcast's audio is still uploading:
 
@@ -586,7 +586,7 @@ impl ProcessPodcast {
 Each takes effect when `handle` returns. A job that returns an error fails, even if it asked to be released.
 
 <a name="handling-failures"></a>
-### Handling failures
+### Handling Failures
 
 When a job fails for good, you may want to tell the user or undo work the job had started. To do that, add an async `failed` method next to `handle`. It takes the error as an `&laravel::Error`, and may take the same arguments as `handle`. This job records the error on its podcast, so the app can show the podcast's owner what went wrong:
 
@@ -617,12 +617,12 @@ impl ProcessPodcast {
 `failed` receives a fresh copy of the job, restored from its stored data, so changes that `handle` made to its own copy are gone. The worker reads the copy's models again.
 
 <a name="job-middleware"></a>
-## Job middleware
+## Job Middleware
 
 Some checks belong to many jobs, such as staying within your mail provider's sending limit, or skipping work for a user who never verified their email address. Rather than repeat the check in each `handle`, you may write it once as job middleware, which wraps code around a job's `handle`. To stop a job from overlapping with itself, build a middleware on a [cache lock](cache.md#atomic-locks).
 
 <a name="defining-middleware"></a>
-### Defining middleware
+### Defining Middleware
 
 A job middleware is an async function marked with `#[middleware]` from `laravel::queue`. It takes `next`, the rest of the job, and returns `laravel::Result<()>`. This middleware keeps the jobs that send mail to 14 a second, across every worker, by [rate limiting](rate-limiting.md#outside-a-request) them. A job over the limit goes back on the queue until the limit allows it:
 
@@ -677,7 +677,7 @@ pub async fn release_on_error(attempt: &Attempt, next: Next) -> laravel::Result<
 ```
 
 <a name="assigning-middleware-to-jobs"></a>
-### Assigning middleware to jobs
+### Assigning Middleware to Jobs
 
 To give a job middleware, add a `middleware` method to its `#[job]` impl. The method takes `&self` and returns the middleware, or a tuple of them. Pass a middleware's parameters, in order, when you list it:
 
@@ -713,7 +713,7 @@ pub fn mail() -> MiddlewareGroup {
 The job's [`timeout`](#job-options) covers its middleware and `handle` together. Middleware run wherever the job runs, including the `sync` connection and [test attempts](#testing-a-job).
 
 <a name="job-chains"></a>
-## Job chains
+## Job Chains
 
 A chain is a list of jobs that run one after another. Each job is dispatched only after the one before it succeeds, so if one fails, the rest don't run. Pass the jobs to `queue::chain` as a tuple, in order, and await it:
 
@@ -761,7 +761,7 @@ queue::chain((ProcessPodcast { podcast_id }, OptimizePodcast { podcast_id }))
 Make each job in a chain safe to run twice. If a job succeeds but the worker can't dispatch the next one, the worker retries the job.
 
 <a name="adding-jobs-to-the-chain"></a>
-### Adding jobs to the chain
+### Adding Jobs to the Chain
 
 A running job may add jobs to its chain through its [`&Attempt`](#inside-a-job). `prepend_to_chain` runs a job next, and `append_to_chain` runs a job at the end of the chain:
 
@@ -788,7 +788,7 @@ The added jobs join the chain only if the job succeeds or deletes itself. A job 
 
 <a name="callbacks"></a>
 <a name="chain-failures"></a>
-### Chain failures
+### Chain Failures
 
 When a job in a chain fails for good, the rest of the chain doesn't run. To respond, pass a callback to the chain's `catch`:
 
@@ -828,7 +828,7 @@ The worker calls `catch` straight away, before the failed job's [`failed` hook](
 If you [retry the failed job](#failed-jobs) and the retry succeeds, the chain continues after it.
 
 <a name="job-batches"></a>
-## Job batches
+## Job Batches
 
 Say a user uploads a CSV file of 300 contacts. You may split the import into jobs of 100 rows each, run them in parallel, and mark the import as complete once they've all run. A batch is a group of jobs like these, which run in parallel on your workers and which you track as one. When the batch's jobs have run, the worker calls the callbacks you gave the batch.
 
@@ -856,7 +856,7 @@ pub async fn start(Params(import_id): Params<i64>) -> laravel::Result<Redirect> 
 `queue::batch` takes an iterator of jobs of one type, or a tuple of jobs of different types. Awaiting dispatches every job and returns the batch's `BatchId`, which you may use to [check its progress](#inspecting-batches). The jobs may finish in any order. To send every job to one connection and queue, call `on_connection` and `on_queue`.
 
 <a name="the-batches-tables"></a>
-### The batches tables
+### The Batches Tables
 
 Batches keep their progress in two database tables, which the skeleton doesn't create. Create them in a [migration](migrations.md) before you dispatch a batch:
 
@@ -894,7 +894,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 The tables are on your default database connection, whichever queue connection runs the batch's jobs, so batches need a database feature.
 
 <a name="batch-callbacks"></a>
-### Batch callbacks
+### Batch Callbacks
 
 A batch takes [callbacks](#chain-failures) for three points. The worker calls each callback's method of the same name:
 
@@ -953,7 +953,7 @@ queue::batch(jobs).finally(log_import(import_id)).await?;
 ```
 
 <a name="chains-and-batches"></a>
-### Chains and batches
+### Chains and Batches
 
 A batch may hold [chains](#job-chains). Each chain's jobs run one after another, in parallel with the batch's other jobs:
 
@@ -978,7 +978,7 @@ queue::chain(FlushPodcastCache)
 If the batch is cancelled, such as when one of its jobs fails, the chain stops there.
 
 <a name="adding-jobs-and-cancelling-batches"></a>
-### Adding jobs and cancelling batches
+### Adding Jobs and Cancelling Batches
 
 A job of a batch may add jobs to its batch through its [`&Attempt`](#inside-a-job). For a large import, the handler may dispatch a batch of one job that splits the file, rather than reading the file to build every job up front:
 
@@ -1009,7 +1009,7 @@ impl SplitImport {
 The batch waits for the added jobs before it finishes. To cancel the batch, call `attempt.cancel_batch()`. The worker skips the batch's jobs that haven't run yet, and its `then` callbacks never run. Outside a job, call `queue::cancel_batch(batch_id).await?`.
 
 <a name="inspecting-batches"></a>
-### Inspecting batches
+### Inspecting Batches
 
 `queue::find_batch` reads a batch by its ID, so you may show its progress. It returns `None` if the batch doesn't exist:
 
@@ -1027,7 +1027,7 @@ pub async fn show(Params(batch_id): Params<BatchId>) -> laravel::Result<Json<Bat
 A `Batch` serializes to JSON, so a route may return it. Its methods include `progress`, a percentage from 0 to 100, as well as `total_jobs`, `pending_jobs`, `failed_jobs`, `is_finished`, and `is_cancelled`.
 
 <a name="batch-failures"></a>
-### Batch failures
+### Batch Failures
 
 When a job of a batch fails for good, the worker cancels the batch, calls its `catch` callbacks, and skips the jobs that haven't run yet. To keep a batch running after a failure, call `allow_failures`:
 
@@ -1044,7 +1044,7 @@ cargo run -- queue:retry-batch 0199f3c2-5b8d-7f3e-9a16-2d4b8e0c7f53
 A retried job may add jobs to the finished batch, or continue its chain. The batch isn't finished again until those jobs have run, and then it calls its `finally` callbacks a second time. Write `finally` callbacks so that running them twice is safe.
 
 <a name="pruning-batches"></a>
-### Pruning batches
+### Pruning Batches
 
 The batches tables keep every batch until you delete it. `queue:prune-batches` deletes the batches that finished more than 24 hours ago. Use `--hours` to keep them longer, and [schedule](scheduling.md) the command to run daily in `src/console/mod.rs`:
 
@@ -1060,7 +1060,7 @@ fn schedule(schedule: &mut Schedule) {
 `--unfinished=N` also deletes unfinished batches created more than N hours ago, and `--cancelled=N` does the same for cancelled batches. Delete an unfinished batch only when you've given up on it, because its callbacks will never run.
 
 <a name="running-the-worker"></a>
-## Running the worker
+## Running the Worker
 
 The `queue:work` command starts a worker, which runs jobs as they become available:
 
@@ -1079,7 +1079,7 @@ The worker keeps running until you stop it. After each run of a job, it prints t
 The worker runs the code it was compiled with, so restart it after you change your code. In development, the skeleton's `npm run dev` runs a worker alongside the server, and restarts both when your code changes.
 
 <a name="worker-options"></a>
-### Worker options
+### Worker Options
 
 By default, the worker works the default connection's queue. You may name another connection, or list the queues to work in priority order. With several queues, the worker takes a job from `default` only when `high` is empty:
 
@@ -1101,7 +1101,7 @@ cargo run -- queue:work --queue=high,default
 Before it stops, the worker waits for the jobs it's running to finish.
 
 <a name="running-jobs-at-the-same-time"></a>
-### Running jobs at the same time
+### Running Jobs at the Same Time
 
 To run more than one job at a time, raise `--concurrency`:
 
@@ -1112,7 +1112,7 @@ cargo run -- queue:work --concurrency=8
 The jobs share one process, so concurrency suits jobs that wait on the network or the database. Run code that blocks the thread, such as image processing, in [`task::spawn_blocking`](tasks.md#blocking-work), or it stalls the other jobs. You may also run several workers, on one server or many. Only one worker takes each job.
 
 <a name="running-workers-in-production"></a>
-### Running workers in production
+### Running Workers in Production
 
 In production, run the worker under a process manager, such as systemd or Supervisor, that starts it again when it exits:
 
@@ -1138,7 +1138,7 @@ On `SIGTERM`, the worker stops taking jobs and waits for its running jobs to fin
 If a worker is killed, or its server shuts down, another worker takes its jobs about a minute later. The interrupted run counts as one of the job's tries.
 
 <a name="restarting-workers"></a>
-### Restarting workers
+### Restarting Workers
 
 Workers keep running the code they started with, so restart them on each deploy. The `queue:restart` command tells every worker to finish its running jobs and exit, and your process manager then starts it again with the new code:
 
@@ -1149,7 +1149,7 @@ cargo run -- queue:restart
 The command reaches the workers through your default [cache](cache.md) store, so use a store that every worker can reach, such as `database` or `redis`.
 
 <a name="pausing-queues"></a>
-### Pausing queues
+### Pausing Queues
 
 To stop workers from taking a queue's jobs without stopping the workers, such as during maintenance, pause the queue. Name the connection and the queue, or only the queue to use the default connection:
 
@@ -1167,7 +1167,7 @@ cargo run -- queue:continue database:emails
 `queue:pause --all` pauses every queue on every connection, and `queue:continue --all` resumes them. Like `queue:restart`, pauses reach the workers through your default cache store.
 
 <a name="counting-jobs"></a>
-### Counting jobs
+### Counting Jobs
 
 To see how far behind your workers are, count a queue's jobs with the queue manager's `sizes` method, such as in a scheduled task that alerts you when a queue backs up:
 
@@ -1182,7 +1182,7 @@ if let Some(sizes) = queue::manager().sizes("database", "emails").await? {
 `pending` counts the jobs a worker can take now, `delayed` the jobs waiting out a delay, and `reserved` the jobs that workers are running. `sizes` returns `None` for a driver that can't count its jobs. On SQS, the counts are estimates.
 
 <a name="failed-jobs"></a>
-## Failed jobs
+## Failed Jobs
 
 Things don't always go as planned. When a job fails for good, the worker keeps it in the `failed_jobs` table. The `queue:failed` command lists those jobs, the most recent first:
 
@@ -1229,7 +1229,7 @@ Failed jobs already go to your [exception reporting](errors.md#reporting-errors)
 The `sync` connection and `dispatch_sync` don't dispatch these events.
 
 <a name="writing-a-driver"></a>
-## Writing a driver
+## Writing a Driver
 
 A package may keep jobs somewhere else, such as Beanstalkd, by adding a driver. A driver implements the `Driver` trait, which pushes and reserves jobs, and the `ReservedJob` trait, which deletes or releases a job that a worker reserved. The worker handles retries, timeouts, and failed jobs, so a driver only stores jobs and hands them out. The `Driver` trait's Rustdoc shows a full example and the rules each method follows.
 
@@ -1269,7 +1269,7 @@ When you test code that dispatches jobs, you'll usually check that it dispatched
 Tests run every job on the `sync` connection, even a job, chain, batch, or queued mail or notification that names another connection. A job that you don't fake runs as soon as it's dispatched. To test against a real queue, set `QUEUE_CONNECTION` in the test, and every job goes there instead.
 
 <a name="faking-the-queue"></a>
-### Faking the queue
+### Faking the Queue
 
 Call `queue::fake()` to record dispatched jobs without pushing or running them, then make assertions on the handle it returns:
 
@@ -1304,7 +1304,7 @@ let queue = queue::fake().except::<SendInvoice>();
 The fake stays active while its handle is alive.
 
 <a name="testing-a-job"></a>
-### Testing a job
+### Testing a Job
 
 To test a job's `handle`, run one attempt with `app.job(..)`, and assert how it ended. This test checks that the [`ProcessPodcast` job](#releasing-deleting-and-failing) waits for a podcast that's still uploading:
 
@@ -1327,7 +1327,7 @@ async fn uploading_podcasts_are_released(app: Application) -> laravel::Result<()
 The job runs through its [middleware](#job-middleware), as a worker would run it. `attempt(n)` sets the run number that `attempt.number()` reports. The result has `assert_succeeded`, `assert_released`, `assert_released_after`, `assert_deleted`, `assert_failed`, and `assert_failed_with::<E>()`, which checks the error's type. A test attempt doesn't retry the job or run its `failed` hook.
 
 <a name="testing-chains"></a>
-### Testing chains
+### Testing Chains
 
 The [queue fake](#faking-the-queue) records the first job of a chain, together with the rest of the chain. `assert_chained` takes the chain's job types as a tuple, in order:
 
@@ -1358,7 +1358,7 @@ assert_eq!(result.chain().names(), [TranscribePodcast::NAME]);
 
 <a name="testing-batches"></a>
 <a name="testing-callbacks"></a>
-### Testing batches
+### Testing Batches
 
 The [queue fake](#faking-the-queue) records each batch you dispatch, without storing it or running its jobs. Assert on the batch with `assert_batched`:
 
@@ -1385,7 +1385,7 @@ app.callback(ImportFinished { import_id: 7 }).total_jobs(3).then().await?;
 To test a job that adds jobs to its batch or cancels it, run it with `app.job(..).in_batch()`. The result's `added_to_batch()` lists the jobs it added, and `assert_batch_cancelled()` checks that it cancelled the batch.
 
 <a name="testing-the-worker"></a>
-### Testing the worker
+### Testing the Worker
 
 To test jobs end to end, create the jobs table in your test database, dispatch jobs to the `database` connection, and run the worker until the queue is empty:
 

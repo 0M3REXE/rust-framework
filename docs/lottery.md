@@ -2,7 +2,7 @@
 
 - [Introduction](#introduction)
 - [Drawing](#drawing)
-    - [Session cleanup odds](#session-cleanup-odds)
+    - [Session Cleanup Odds](#session-cleanup-odds)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -30,7 +30,7 @@ pub async fn show(user: User) -> laravel::Result<Response> {
 Every call to `draw` is a new draw, so the same user sees the survey on some visits and not on others. When each user should get one draw and keep its result, such as when you roll a new feature out to 1 user in 10, draw inside a [feature flag](feature-flags.md#defining-features) instead. Laravel stores the flag's result for each user.
 
 <a name="session-cleanup-odds"></a>
-### Session cleanup odds
+### Session Cleanup Odds
 
 The session config's `lottery` field holds the odds that a request cleans up expired sessions. The default of 2 in 100 is fine for most applications. To change it, set the field in your session config file:
 

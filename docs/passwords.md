@@ -1,13 +1,13 @@
-# Resetting passwords
+# Resetting Passwords
 
 - [Introduction](#introduction)
-- [Preparing your application](#preparing-your-application)
+- [Preparing Your Application](#preparing-your-application)
 - [Routing](#routing)
-- [Sending reset links](#sending-reset-links)
-- [Resetting the password](#resetting-the-password)
-    - [Logging the user in after a reset](#logging-in-after-a-reset)
-    - [Checking a link before showing the form](#checking-a-link)
-- [Customizing the reset email](#customizing-the-reset-email)
+- [Sending Reset Links](#sending-reset-links)
+- [Resetting the Password](#resetting-the-password)
+    - [Logging the User in After a Reset](#logging-in-after-a-reset)
+    - [Checking a Link Before Showing the Form](#checking-a-link)
+- [Customizing the Reset Email](#customizing-the-reset-email)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -18,7 +18,7 @@ Most web applications let users reset a forgotten password. A user asks for a re
 Before you start, set up [authentication](authentication.md), so users can log in.
 
 <a name="preparing-your-application"></a>
-## Preparing your application
+## Preparing Your Application
 
 The reset email goes to `mail::to(&user)`, so your `User` model needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows. The email is [queued](mail.md#queueing-mail), so the response doesn't wait for your mail provider, and a [queue worker](queues.md#running-the-worker) must run to send it.
 
@@ -47,7 +47,7 @@ Throttle the `POST /forgot-password` route too. Laravel ignores repeat requests 
 The rest of this page writes those four handlers, in a `passwords` module of your own.
 
 <a name="sending-reset-links"></a>
-## Sending reset links
+## Sending Reset Links
 
 The forgot password page shows a form with an `email` field. When the user submits it, validate the email and pass it to `send_reset_link`, which emails the user a link to your reset page:
 
@@ -78,7 +78,7 @@ pub async fn send_reset_link(passwords: Passwords<User>, Valid(form): Valid<Forg
 When no user has the email, `send_reset_link` sends nothing and returns the same result, so the response doesn't tell anyone who has an account. Word your status message the same way. If the user asks again within 60 seconds of their last link, `send_reset_link` sends nothing. Otherwise, the new link replaces their previous one.
 
 <a name="resetting-the-password"></a>
-## Resetting the password
+## Resetting the Password
 
 The link in the email opens the handler that you [mark](authentication.md#marking-pages) with `#[laravel::auth::page(reset_password)]`. The token is in the route's `{token}` parameter and the email is in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`.
 
@@ -121,7 +121,7 @@ Make the email field read-only, with `autocomplete="username"`, so a password ma
 `reset` checks the token, stores the new password, and returns the user. A token works once, for 60 minutes. When the token is wrong or has expired, `reset` returns a validation error, with "This password reset token is invalid." on the `email` field, so show that field's errors. Like [changing a password](authentication.md#changing-a-password), a reset logs the user out on every device.
 
 <a name="logging-in-after-a-reset"></a>
-### Logging the user in after a reset
+### Logging the User in After a Reset
 
 `reset` doesn't log the user in. To log them in instead of sending them to the login page, pass the user that `reset` returns to `login`:
 
@@ -144,7 +144,7 @@ pub async fn reset_password(
 ```
 
 <a name="checking-a-link"></a>
-### Checking a link before showing the form
+### Checking a Link Before Showing the Form
 
 A user may open a link that has expired, or one they already used. To tell them before they type a new password, check the link with `validate` on the reset page. It returns the user the token belongs to, or `None`, and leaves the token working:
 
@@ -170,7 +170,7 @@ pub async fn show_reset_password(
 ```
 
 <a name="customizing-the-reset-email"></a>
-## Customizing the reset email
+## Customizing the Reset Email
 
 The reset email is `laravel::auth::ResetPasswordEmail`, with the subject "Reset your password". It uses the [mail components](mail.md#mail-components). To change its wording or layout, copy the framework's `resources/views/auth/reset-password.html` to `resources/views/vendor/laravel/auth/reset-password.html` in your application, and edit your copy. The view receives `url`, the link, and `minutes`, how long the link works.
 

@@ -1,24 +1,24 @@
 # Authentication
 
 - [Introduction](#introduction)
-- [Setting up](#setting-up)
-    - [Your user type](#your-user-type)
-    - [Registering the session guard](#registering-a-guard)
-    - [Marking pages](#marking-pages)
-- [Logging users in](#logging-users-in)
-    - [Attempting a login](#attempting-a-login)
-    - [Remembering users](#remembering-users)
-    - [Logging in a user you already have](#logging-in-a-user-you-already-have)
-    - [Handling a failed login yourself](#handling-a-failed-login-yourself)
-- [Retrieving the logged-in user](#retrieving-the-logged-in-user)
-- [Protecting routes](#protecting-routes)
-    - [Redirecting guests](#redirecting-guests)
-    - [Pages for guests only](#pages-for-guests-only)
-- [Logging out](#logging-out)
-    - [Logging out other devices](#logging-out-other-devices)
-- [Changing a password](#changing-a-password)
-- [Choosing who can log in](#writing-your-own-provider)
-- [Authenticating requests without a session](#request-guards)
+- [Setting Up](#setting-up)
+    - [Your User Type](#your-user-type)
+    - [Registering the Session Guard](#registering-a-guard)
+    - [Marking Pages](#marking-pages)
+- [Logging Users In](#logging-users-in)
+    - [Attempting a Login](#attempting-a-login)
+    - [Remembering Users](#remembering-users)
+    - [Logging In a User You Already Have](#logging-in-a-user-you-already-have)
+    - [Handling a Failed Login Yourself](#handling-a-failed-login-yourself)
+- [Retrieving the Logged-In User](#retrieving-the-logged-in-user)
+- [Protecting Routes](#protecting-routes)
+    - [Redirecting Guests](#redirecting-guests)
+    - [Pages for Guests Only](#pages-for-guests-only)
+- [Logging Out](#logging-out)
+    - [Logging Out Other Devices](#logging-out-other-devices)
+- [Changing a Password](#changing-a-password)
+- [Choosing Who Can Log In](#writing-your-own-provider)
+- [Authenticating Requests Without a Session](#request-guards)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -31,12 +31,12 @@ Laravel finds the user for each request with a guard and a provider. The guard r
 Once you know who the user is, [authorization](authorization.md) decides what they may do.
 
 <a name="setting-up"></a>
-## Setting up
+## Setting Up
 
 The skeleton already sets up authentication, with a `User` model, a migration for the `users` table, and the session guard. The sections below explain each one, in case you need to change them, such as to log users in by username.
 
 <a name="your-user-type"></a>
-### Your user type
+### Your User Type
 
 Your user is a [model](models.md) that derives `Authenticatable`. The derive reads the user's ID, password hash, and remember token from the `id`, `password`, and `remember_token` fields. The skeleton's `User`, in `src/models/user.rs`, looks like this:
 
@@ -84,7 +84,7 @@ tx.schema()
 
 <a name="registering-a-guard"></a>
 <a name="your-user-provider"></a>
-### Registering the session guard
+### Registering the Session Guard
 
 The session guard keeps the logged-in user's ID in the session, and asks a provider for the user on each request. When your users are a model, the provider is `model::Users`, which finds them with the model's queries. Register the guard with it in `src/app.rs`:
 
@@ -104,7 +104,7 @@ Application::configure()
 An application has one session guard, for one user type. For roles, such as administrators, store the role on your `User` and check it in a [policy](authorization.md).
 
 <a name="marking-pages"></a>
-### Marking pages
+### Marking Pages
 
 Laravel needs to know where a few of your pages are. When a guest visits a protected page, it redirects them to your login page, and its password reset emails link to your reset form. Mark the handler for each of these pages with `#[laravel::auth::page(..)]`:
 
@@ -130,12 +130,12 @@ The attribute doesn't change the handler, so you route it and link to it as usua
 Route every page you mark. If a marked handler has no route, or its route lacks a parameter that its links need, the application refuses to serve requests with an error that names the attribute. Console commands such as `migrate` still run.
 
 <a name="logging-users-in"></a>
-## Logging users in
+## Logging Users In
 
 Users log in through a form on your login page. The handler that the form posts to checks the user's email and password, then stores the user in the session, so your handlers can retrieve them on later requests.
 
 <a name="attempting-a-login"></a>
-### Attempting a login
+### Attempting a Login
 
 In that handler, take `Auth<User>` as an argument and call `attempt` with the email and password from the form. It finds the user, checks the password, and logs them in:
 
@@ -173,12 +173,12 @@ When you raise `BCRYPT_ROUNDS`, `attempt` also replaces the user's hash with one
 > Throttle your login route, so an attacker can't try thousands of passwords a minute. [Rate limiting](rate-limiting.md#counting-only-some-attempts) shows a login handler that allows 5 failed attempts a minute.
 
 <a name="remembering-users"></a>
-### Remembering users
+### Remembering Users
 
 Many applications show a "remember me" checkbox on their login form. Pass its value to `remember`, as the handler above does. A remembered user gets an encrypted cookie that lasts 400 days. After their session ends, the cookie logs them in again on their next visit.
 
 <a name="logging-in-a-user-you-already-have"></a>
-### Logging in a user you already have
+### Logging In a User You Already Have
 
 To log in a user without checking a password, such as one who just signed up, pass them to `login`:
 
@@ -212,7 +212,7 @@ pub async fn sign_up(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::R
 `create!` hashes the password for you, so the plain text never reaches your database. `login` also takes `.remember(true)`.
 
 <a name="handling-a-failed-login-yourself"></a>
-### Handling a failed login yourself
+### Handling a Failed Login Yourself
 
 `attempt` calls `validate`, then `login`. To decide what a failed login does, call them yourself. `validate` returns the user whose email and password match, without logging them in, or `None`.
 
@@ -241,7 +241,7 @@ pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Resu
 ```
 
 <a name="retrieving-the-logged-in-user"></a>
-## Retrieving the logged-in user
+## Retrieving the Logged-In User
 
 For a page that only logged-in users see, take an `Authenticated<User>` argument. It derefs to your `User`:
 
@@ -284,7 +284,7 @@ async fn share(&self, request: &Request) -> laravel::Result<Props> {
 Laravel loads the user once per request, so `Auth`, `Authenticated`, and `request.user()` all return the same user.
 
 <a name="protecting-routes"></a>
-## Protecting routes
+## Protecting Routes
 
 The `Authenticate` middleware lets only logged-in users through. Attach it to a group of routes in your route file:
 
@@ -301,12 +301,12 @@ pub fn routes(route: &mut Router) {
 ```
 
 <a name="redirecting-guests"></a>
-### Redirecting guests
+### Redirecting Guests
 
 `Authenticate` sends a guest to the [login page](#marking-pages). If the guest was visiting a page with `GET`, the session remembers it, so `Redirect::intended` can send them there once they log in. A request that expects JSON, or an application without a login page, gets a `401` instead.
 
 <a name="pages-for-guests-only"></a>
-### Pages for guests only
+### Pages for Guests Only
 
 The `RedirectIfAuthenticated` middleware sends logged-in users to the [home page](#marking-pages), or else to `/`. Use it for pages that only guests need, such as the login page:
 
@@ -320,7 +320,7 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 ```
 
 <a name="logging-out"></a>
-## Logging out
+## Logging Out
 
 To log the user out, call `logout`. It removes the session's data, gives the session a new ID and CSRF token, and logs out the user's "remember me" cookies on every device:
 
@@ -353,7 +353,7 @@ impl inertia::Middleware for HandleInertiaRequests {
 Without Inertia, leave out the `Inertia` argument and the `clear_history` call.
 
 <a name="logging-out-other-devices"></a>
-### Logging out other devices
+### Logging Out Other Devices
 
 A user who stayed logged in on a shared computer may want to log out there from their own device. To log the user out on their other devices and keep this one logged in, ask for their password and pass it to `update_password`. Hashing the same password again gives a new hash, and when the hash changes, every other session and "remember me" cookie stops working:
 
@@ -381,7 +381,7 @@ The [`current_password`](validation.md#current-password) rule rejects the form w
 
 <a name="passwords"></a>
 <a name="changing-a-password"></a>
-## Changing a password
+## Changing a Password
 
 To change the logged-in user's password, call `update_password`. It hashes the password, stores the hash, and keeps the current device logged in. Ask for the current password too, so someone who finds the user's laptop unlocked can't take over the account:
 
@@ -412,7 +412,7 @@ Changing a password logs the user out of every other session and "remember me" c
 Declare password fields as `laravel::hash::Password`, not `String`. A `Password` keeps the plain text out of your logs, and fails validation on the field when a password is too long to hash, as [Hashing](hashing.md#password-length) describes.
 
 <a name="writing-your-own-provider"></a>
-## Choosing who can log in
+## Choosing Who Can Log In
 
 To stop some users from logging in, such as suspended accounts, implement `UserProvider` for a [service](container.md) of your own, and register the session guard with it.
 
@@ -475,7 +475,7 @@ async fn mark_email_as_verified(&self, user: &User) -> laravel::Result<()> {
 ```
 
 <a name="request-guards"></a>
-## Authenticating requests without a session
+## Authenticating Requests Without a Session
 
 An API client, such as a mobile app or another server, sends a token with each request instead of a session cookie. To authenticate those requests, implement `RequestGuard` for a [service](container.md). Its `user` method returns the user that the request's token belongs to, or `None`.
 

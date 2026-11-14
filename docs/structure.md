@@ -1,18 +1,18 @@
-# Directory structure
+# Directory Structure
 
 - [Introduction](#introduction)
-- [The root directory](#the-root-directory)
-    - [The `resources` directory](#the-resources-directory)
-    - [The `storage` directory](#the-storage-directory)
-    - [The `tests` directory](#the-tests-directory)
-- [The `src` directory](#the-src-directory)
-    - [Configuring your application](#configuring-your-application)
-    - [Routes, handlers, and middleware](#routes-handlers-and-middleware)
+- [The Root Directory](#the-root-directory)
+    - [The `resources` Directory](#the-resources-directory)
+    - [The `storage` Directory](#the-storage-directory)
+    - [The `tests` Directory](#the-tests-directory)
+- [The `src` Directory](#the-src-directory)
+    - [Configuring Your Application](#configuring-your-application)
+    - [Routes, Handlers, and Middleware](#routes-handlers-and-middleware)
     - [Models](#models)
-    - [Config files](#config-files)
-    - [Console commands and the schedule](#console-commands-and-the-schedule)
-    - [Events and listeners](#events-and-listeners)
-    - [Adding your own modules](#adding-your-own-modules)
+    - [Config Files](#config-files)
+    - [Console Commands and the Schedule](#console-commands-and-the-schedule)
+    - [Events and Listeners](#events-and-listeners)
+    - [Adding Your Own Modules](#adding-your-own-modules)
 
 <a name="introduction"></a>
 ## Introduction
@@ -94,7 +94,7 @@ A new application starts with these files, leaving out lockfiles and tool settin
 A few more paths appear as you work, and Git ignores them: Cargo's build output in `target/`, `node_modules/`, the assets Vite builds into `public/build/`, the SSR bundle in `bootstrap/ssr/`, and the `.env` file you copy from `.env.example`.
 
 <a name="the-root-directory"></a>
-## The root directory
+## The Root Directory
 
 | Path | What it holds |
 | --- | --- |
@@ -115,7 +115,7 @@ A few more paths appear as you work, and Git ignores them: Cargo's build output 
 You may rename your project in the `[package]` section of `Cargo.toml`, but keep the `[lib]` name `app`. Laravel looks in the `app` crate for your commands, listeners, and the other functions you mark with attributes such as `#[command]`, and `#[laravel::test]` calls `app::testing::create` to build each test's application. Your tests import your code by that name too, as in `use app::models::User`.
 
 <a name="the-resources-directory"></a>
-### The `resources` directory
+### The `resources` Directory
 
 The `resources` directory holds your frontend's source, which Vite builds into `public/build/`:
 
@@ -128,24 +128,24 @@ The `resources` directory holds your frontend's source, which Vite builds into `
 | `resources/images/` | Images your pages import. Vite bundles them with your other assets. |
 
 <a name="the-storage-directory"></a>
-### The `storage` directory
+### The `storage` Directory
 
 The `storage` directory holds the files your application writes, and Git ignores what's inside. `storage/app/` is for files your application keeps, such as uploads or a SQLite database. The `public` [disk](filesystem.md) stores its files in `storage/app/public`, and Laravel [serves them](filesystem.md#the-public-disk) at `/storage`, so a user can download an avatar stored at `avatars/1.png` from `/storage/avatars/1.png`. The `local` disk keeps private files in `storage/app/private`.
 
 `storage/framework/sessions/` holds session files when `SESSION_DRIVER` is `file`, and `storage/logs/` holds log files when you use the `daily` [log channel](logging.md#channels). By default, sessions live in an encrypted cookie and logs go to standard error, so both directories stay empty until you change those settings.
 
 <a name="the-tests-directory"></a>
-### The `tests` directory
+### The `tests` Directory
 
 The `tests` directory holds your [tests](testing.md). Cargo compiles each file in it as a separate crate that depends on your application, so a test sees only the modules `src/lib.rs` declares `pub`. The skeleton's `welcome.rs` tests the welcome page, and `api.rs` tests the `/api/users` route. Run them with `cargo test`. The skeleton's tests need PostgreSQL, as [Refreshing the database](testing.md#refreshing-the-database) explains.
 
 <a name="the-src-directory"></a>
-## The `src` directory
+## The `src` Directory
 
 Most of your code lives in `src`, with a module for each kind of code, such as `routes` for your route files and `models` for your models.
 
 <a name="configuring-your-application"></a>
-### Configuring your application
+### Configuring Your Application
 
 `src/app.rs` configures your application. Its `configure` function registers your migrations, your packages' [service providers](providers.md), your [authentication](authentication.md) guard, your route files, and your [middleware](middleware.md). You'll come back to it whenever you register something new.
 
@@ -156,7 +156,7 @@ Most of your code lives in `src`, with a module for each kind of code, such as `
 `src/lib.rs` declares your application's modules, as [Adding your own modules](#adding-your-own-modules) describes.
 
 <a name="routes-handlers-and-middleware"></a>
-### Routes, handlers, and middleware
+### Routes, Handlers, and Middleware
 
 The `src/routes` directory holds your route files. Most routes belong in `web.rs`, whose routes run with sessions, encrypted cookies, [CSRF protection](csrf.md), and Inertia. Routes in `api.rs` are stateless, and Laravel prefixes their URIs with `/api`, so the skeleton's `/users` route responds at `/api/users`. `channels.rs` decides who may subscribe to your private and presence [broadcast channels](broadcasting.md). [Routing](routing.md#the-default-route-files) covers the route files in detail.
 
@@ -168,22 +168,22 @@ Routes point at [handlers](handlers.md), the async functions in `src/http/handle
 The `src/models` directory holds your [models](models.md), one struct per database table. The skeleton's `User` model reads and writes the `users` table that its first migration creates, and [authentication](authentication.md) logs users in with it.
 
 <a name="config-files"></a>
-### Config files
+### Config Files
 
 The `src/config` directory holds your [config files](configuration.md#config-files), such as `database.rs` for your database connections and `cache.rs` for your cache stores. Most of them start from your `.env` values and add what environment variables can't express, such as a named database connection. `services.rs` holds [config sections](configuration.md#your-own-config-sections) for third-party credentials, such as your Resend API key, and it's where you add sections for your own services.
 
 <a name="console-commands-and-the-schedule"></a>
-### Console commands and the schedule
+### Console Commands and the Schedule
 
 The `src/console` directory holds your [console commands](console.md#writing-commands). The skeleton's `inspire` command, in `inspire.rs`, prints an inspiring quote when you run `cargo run -- inspire`. `src/console/mod.rs` declares each command's file and holds your [schedule](scheduling.md), which runs `inspire` every hour.
 
 <a name="events-and-listeners"></a>
-### Events and listeners
+### Events and Listeners
 
 The `src/events` directory holds your [events](events.md), the structs that describe something your application did, such as `UserRegistered`. The `src/listeners` directory holds the `#[listener]` functions that respond to them. For example, a `send_welcome_email` listener might email each new user. The skeleton has one of each, `ExampleEvent` and `handle_example`, to show their shape.
 
 <a name="adding-your-own-modules"></a>
-### Adding your own modules
+### Adding Your Own Modules
 
 As your application grows, you'll write code the skeleton has no module for yet. Give each kind its own module. These are the usual ones:
 

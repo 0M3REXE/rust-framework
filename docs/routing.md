@@ -1,34 +1,34 @@
 # Routing
 
-- [Basic routing](#basic-routing)
-    - [The default route files](#the-default-route-files)
-    - [Available router methods](#available-router-methods)
-    - [Redirect routes](#redirect-routes)
-    - [View and Inertia routes](#view-and-inertia-routes)
-    - [Listing your routes](#listing-your-routes)
-- [Route parameters](#route-parameters)
-    - [Optional parameters](#optional-parameters)
-    - [Restricting parameter values](#restricting-parameter-values)
-    - [Models in route parameters](#records-in-route-parameters)
-- [Linking to routes](#routes-are-identified-by-their-handlers)
-- [Route groups](#route-groups)
+- [Basic Routing](#basic-routing)
+    - [The Default Route Files](#the-default-route-files)
+    - [Available Router Methods](#available-router-methods)
+    - [Redirect Routes](#redirect-routes)
+    - [View and Inertia Routes](#view-and-inertia-routes)
+    - [Listing Your Routes](#listing-your-routes)
+- [Route Parameters](#route-parameters)
+    - [Optional Parameters](#optional-parameters)
+    - [Restricting Parameter Values](#restricting-parameter-values)
+    - [Models in Route Parameters](#records-in-route-parameters)
+- [Linking to Routes](#routes-are-identified-by-their-handlers)
+- [Route Groups](#route-groups)
     - [Prefixes](#prefixes)
     - [Middleware](#middleware)
-    - [Domain routing](#domain-routing)
-    - [Head metadata](#head-metadata)
-- [Resource routes](#resource-routes)
-    - [Register only some actions](#partial-resources)
-    - [Nest a resource in its parent's module](#nested-resources)
-    - [Mark a resource as single](#single-resources)
-    - [Add middleware to some actions](#resource-middleware)
-- [Fallback routes](#fallback-routes)
-- [Form method spoofing](#form-method-spoofing)
-- [Accessing the current route](#accessing-the-current-route)
+    - [Domain Routing](#domain-routing)
+    - [Head Metadata](#head-metadata)
+- [Resource Routes](#resource-routes)
+    - [Register Only Some Actions](#partial-resources)
+    - [Nest a Resource in Its Parent's Module](#nested-resources)
+    - [Mark a Resource as Single](#single-resources)
+    - [Add Middleware to Some Actions](#resource-middleware)
+- [Fallback Routes](#fallback-routes)
+- [Form Method Spoofing](#form-method-spoofing)
+- [Accessing the Current Route](#accessing-the-current-route)
 - [CORS](#cors)
-- [The health route](#the-health-route)
+- [The Health Route](#the-health-route)
 
 <a name="basic-routing"></a>
-## Basic routing
+## Basic Routing
 
 Every request your application answers starts with a route, which pairs a method and URI with the code that handles it. The most basic route accepts a URI and a closure:
 
@@ -53,7 +53,7 @@ pub fn routes(route: &mut Router) {
 ```
 
 <a name="the-default-route-files"></a>
-### The default route files
+### The Default Route Files
 
 A route file is a function that receives a `Router`. The application skeleton keeps its route files in `src/routes` and registers them in `src/app.rs`:
 
@@ -89,7 +89,7 @@ The closure's second argument is your application's configuration, so you may re
 ```
 
 <a name="available-router-methods"></a>
-### Available router methods
+### Available Router Methods
 
 The router has a method for each HTTP verb:
 
@@ -112,7 +112,7 @@ route.any("/webhooks/stripe", webhooks::stripe);
 ```
 
 <a name="redirect-routes"></a>
-### Redirect routes
+### Redirect Routes
 
 A route that only redirects to another URI doesn't need a handler. Use `redirect` for a `302`, or `permanent_redirect` for a `301`:
 
@@ -129,7 +129,7 @@ route.permanent_redirect("/blog/{*slug}", "https://blog.example.com/{*slug}");
 ```
 
 <a name="view-and-inertia-routes"></a>
-### View and Inertia routes
+### View and Inertia Routes
 
 A route that only renders a [view](views.md) or an [Inertia](inertia.md) page doesn't need a handler. Use `view` with the view's name, or `inertia` with the page component:
 
@@ -141,7 +141,7 @@ route.inertia("/pricing", "Pricing");
 The view receives only the data [shared with every view](views.md#sharing-data-with-all-views), and the page only your [shared props](inertia.md#shared-data). For more data, write a handler. These routes and redirect routes have no handler to [link to](#routes-are-identified-by-their-handlers), so link to them by their URI.
 
 <a name="listing-your-routes"></a>
-### Listing your routes
+### Listing Your Routes
 
 The `route:list` [console command](console.md) gives you an overview of every route your application defines:
 
@@ -162,7 +162,7 @@ the application's routes are invalid:
 Your tests create the application too, so a mistake in your routes fails your tests.
 
 <a name="route-parameters"></a>
-## Route parameters
+## Route Parameters
 
 To capture a segment of the URI, such as a user's ID, define a route parameter in braces:
 
@@ -199,7 +199,7 @@ route.get("/files/{*path}", files::show);
 When several routes match a URI, the most specific one wins, whatever order you register them in. So `/users/create` reaches a `/users/create` route even if you registered `/users/{user}` first.
 
 <a name="optional-parameters"></a>
-### Optional parameters
+### Optional Parameters
 
 Add `?` to a parameter's name to make its segment optional. Optional parameters must come at the end of the URI:
 
@@ -229,7 +229,7 @@ pub async fn show(Params(params): Params<ArchiveParams>) -> String {
 Tuples work too, with an `Option` for each optional parameter, so `Params<(u16, Option<u8>)>` fits `/archive/{year}/{month?}`.
 
 <a name="restricting-parameter-values"></a>
-### Restricting parameter values
+### Restricting Parameter Values
 
 A parameter that doesn't parse into its type is a `404`, so the type you choose is also the parameter's constraint. To accept only a fixed set of values, such as the categories of a store, receive the parameter as an enum:
 
@@ -256,7 +256,7 @@ pub async fn show(Params(category): Params<Category>) -> &'static str {
 With this handler on `/categories/{category}`, `/categories/songs` reaches it and `/categories/podcasts` is a `404`.
 
 <a name="records-in-route-parameters"></a>
-### Models in route parameters
+### Models in Route Parameters
 
 When a parameter holds a model's key, such as the post's ID in `/posts/{post}`, take the [model](models.md#route-model-binding) as a handler argument. Laravel finds the post before your handler runs, and responds with a `404` when there's none:
 
@@ -277,7 +277,7 @@ let post: Post = request.model("post").await?;
 ```
 
 <a name="routes-are-identified-by-their-handlers"></a>
-## Linking to routes
+## Linking to Routes
 
 Routes don't have names. Instead, you link to a route by its handler, the function you registered it with. In a handler or middleware, pass the handler and its parameters to `url::route` or `Redirect::route`:
 
@@ -292,7 +292,7 @@ let redirect = Redirect::route(users::show, 1);
 When a route's URI changes, every link follows. When you rename or remove its handler, every link to it fails to compile. Templates name the handler's path as `route:list` prints it, such as `{{ route("users::show", user) }}`. See [URL generation](urls.md).
 
 <a name="route-groups"></a>
-## Route groups
+## Route Groups
 
 Route groups let many routes share attributes, such as a prefix or middleware, without repeating them on each route. Groups nest. A nested group adds its prefix to its parent's, and its routes run both groups' middleware.
 
@@ -330,7 +330,7 @@ route.get("/profile", profile::show).middleware(Authenticate);
 To keep a middleware from running on a group's routes, even one from the `web` or `api` group, call `without_middleware` before `group`, as [Excluding middleware](middleware.md#excluding-middleware) describes.
 
 <a name="domain-routing"></a>
-### Domain routing
+### Domain Routing
 
 Use `domain` to restrict a group to a host. A domain may capture a part of the host as a parameter, such as each customer's account in a multi-tenant application:
 
@@ -354,7 +354,7 @@ Routes with a domain take precedence over routes without one. Among routes with 
 See [URL generation](urls.md#domain-parameters) for linking to domain routes.
 
 <a name="head-metadata"></a>
-### Head metadata
+### Head Metadata
 
 `with_head` gives a route or a group its [head metadata](head.md), such as its title:
 
@@ -371,7 +371,7 @@ route.with_head(Head::new().robots(Robots::None)).prefix("/admin").group(|route|
 A route's metadata wins over its groups', and a handler's `head::merge` wins over both.
 
 <a name="resource-routes"></a>
-## Resource routes
+## Resource Routes
 
 Many models in an application, such as a `Photo`, need the same routes: one to list them, others to create, show, update, and delete one. Instead of registering each route, write a module of [handlers](handlers.md) named after those actions, and register the module with `resource!`:
 
@@ -408,7 +408,7 @@ resource!(users).parameters([("users", "admin_user")]); // /users/{admin_user}
 ```
 
 <a name="partial-resources"></a>
-### Register only some actions
+### Register Only Some Actions
 
 To register some of a module's actions, list them like a `use` declaration. To leave a few out, call `except`:
 
@@ -420,7 +420,7 @@ resource!(photos).except([Action::Create, Action::Edit]);
 ```
 
 <a name="nested-resources"></a>
-### Nest a resource in its parent's module
+### Nest a Resource in Its Parent's Module
 
 A resource that belongs to another one, such as a photo's comments, lives in its parent's module, in `src/http/handlers/photos/comments.rs`. Its URIs start with the parent's URI:
 
@@ -448,7 +448,7 @@ route.prefix("/admin").group(|route| {
 ```
 
 <a name="single-resources"></a>
-### Mark a resource as single
+### Mark a Resource as Single
 
 Some resources exist only once, such as the logged-in user's profile, so their URIs don't name one. Call `single` on them. A single resource takes every action except `index`:
 
@@ -458,7 +458,7 @@ resource!(profile).single();
 ```
 
 <a name="resource-middleware"></a>
-### Add middleware to some actions
+### Add Middleware to Some Actions
 
 `resource!` returns the resource's routes. Add [middleware](middleware.md) to all of them with `middleware`, or to some actions with `middleware_for`. To opt some actions out of a group's middleware, call `without_middleware_for`:
 
@@ -474,7 +474,7 @@ route.middleware(Authenticate).group(|route| {
 ```
 
 <a name="fallback-routes"></a>
-## Fallback routes
+## Fallback Routes
 
 Without a fallback, a request that matches no route gets a `404` page. The `fallback` method defines a route that handles those requests instead:
 
@@ -488,7 +488,7 @@ The application skeleton's fallback, `async || laravel::abort(404)`, renders unk
 Before a request reaches your fallback, Laravel serves a matching file from your `public` directory, if there is one.
 
 <a name="form-method-spoofing"></a>
-## Form method spoofing
+## Form Method Spoofing
 
 HTML forms can only send `GET` and `POST` requests. To call a `PUT`, `PATCH`, or `DELETE` route from a form, add a hidden `_method` field. Laravel uses its value as the request method, and the form still needs its [CSRF token](csrf.md):
 
@@ -502,7 +502,7 @@ HTML forms can only send `GET` and `POST` requests. To call a `PUT`, `PATCH`, or
 In a form that uploads files, put `_method` before your file inputs. [Inertia](inertia.md) and other JavaScript clients send real `PUT`, `PATCH`, and `DELETE` requests, so they don't need `_method`.
 
 <a name="accessing-the-current-route"></a>
-## Accessing the current route
+## Accessing the Current Route
 
 Sometimes code other than the handler needs to know which route matched, such as [middleware](middleware.md) that only applies to some pages. To read a domain or path parameter from the request, call `request.route("user")`, which returns `None` when the parameter is absent. To parse a parameter as `Params` does, use `request.route_as::<u64>("user")?`.
 
@@ -561,7 +561,7 @@ fn cors() -> Cors {
 | `credentials` | Whether requests may carry cookies | `false` |
 
 <a name="the-health-route"></a>
-## The health route
+## The Health Route
 
 The application skeleton answers health checks from load balancers and uptime monitors at `/up`, set in `src/app.rs`:
 

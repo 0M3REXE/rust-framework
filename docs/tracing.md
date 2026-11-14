@@ -1,13 +1,13 @@
 # Tracing
 
 - [Introduction](#introduction)
-- [Exporting traces](#exporting-traces)
+- [Exporting Traces](#exporting-traces)
     - [Sentry](#sentry)
     - [Sampling](#sampling)
-- [What's traced](#whats-traced)
-- [Your own spans](#your-own-spans)
-- [Traces across services](#traces-across-services)
-- [Exporting another way](#exporting-another-way)
+- [What's Traced](#whats-traced)
+- [Your Own Spans](#your-own-spans)
+- [Traces Across Services](#traces-across-services)
+- [Exporting Another Way](#exporting-another-way)
 
 <a name="introduction"></a>
 ## Introduction
@@ -17,7 +17,7 @@ When a page is slow, a trace shows you where the time went. A trace is a timelin
 You don't add any code to get these spans. Requests, console commands, queued jobs, queries, and the rest of the work in [What's traced](#whats-traced) are already spans, so you may turn on the exporter and start reading traces.
 
 <a name="exporting-traces"></a>
-## Exporting traces
+## Exporting Traces
 
 To export traces, enable Laravel's `opentelemetry` feature in your `Cargo.toml`:
 
@@ -76,7 +76,7 @@ OTEL_TRACES_SAMPLER_ARG=0.1
 With these settings, Laravel keeps one in ten of the traces that start in your service. A request that continues another service's trace follows that service's decision instead, so a trace is either kept whole or dropped whole.
 
 <a name="whats-traced"></a>
-## What's traced
+## What's Traced
 
 Laravel names each span the way tracing tools expect, and gives it the attributes from OpenTelemetry's semantic conventions:
 
@@ -95,7 +95,7 @@ Laravel names each span the way tracing tools expect, and gives it the attribute
 Laravel marks a span as failed when its request responds with a `5xx` status, its command exits with an error, or its job attempt fails. Spans never include the values bound to a query, the arguments of a Redis command, or an email's addresses and body.
 
 <a name="your-own-spans"></a>
-## Your own spans
+## Your Own Spans
 
 The framework's spans tell you which query was slow, but not which part of your own code ran it. To see that, wrap your code in a span of its own with the [`tracing`](https://docs.rs/tracing) crate, which the skeleton already depends on. Your span becomes a child of the current request's or command's span, and the queries and outgoing requests inside it become its children.
 
@@ -126,14 +126,14 @@ Laravel exports spans at the `debug` level and above, so a `trace_span!` stays o
 A task you start with [`task::spawn`](tasks.md) stays in the span that started it. A task you start with `tokio::spawn` doesn't, so its queries show up in traces of their own.
 
 <a name="traces-across-services"></a>
-## Traces across services
+## Traces Across Services
 
 When one of your services calls another, you'll want a single trace that follows the request through both. Laravel uses W3C Trace Context headers for this. A request that arrives with a `traceparent` header continues the trace the header names, and each [outgoing request](http-client.md) sends the header, so the services you call can continue your trace.
 
 A [queued job](queues.md) continues the trace of the request or command that dispatched it, even when a worker on another server runs the job.
 
 <a name="exporting-another-way"></a>
-## Exporting another way
+## Exporting Another Way
 
 The `OTEL_*` variables configure an exporter that sends traces over HTTP. To export spans another way, such as with an exporter from your tracing vendor's crate, build your own OpenTelemetry tracer provider. First, add the OpenTelemetry crates to your `Cargo.toml`. Use the same version as Laravel, or your provider's type won't match the one Laravel takes:
 
