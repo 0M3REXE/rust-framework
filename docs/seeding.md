@@ -1,17 +1,17 @@
 # Database: Seeding
 
 - [Introduction](#introduction)
-- [Writing Seeders](#writing-seeders)
-    - [Where Seeders Live](#where-seeders-live)
-    - [Using Model Factories](#using-model-factories)
-    - [Calling Additional Seeders](#calling-additional-seeders)
-    - [Muting Model Events](#muting-model-events)
-    - [Seeders You Can Run Again](#seeders-you-can-run-again)
-- [Running Seeders](#running-seeders)
-    - [Seeding After Migrating](#seeding-after-migrating)
-    - [Choosing a Connection](#choosing-a-connection)
-    - [Forcing Seeders to Run in Production](#forcing-seeding-production)
-- [Seeding in Tests](#seeding-in-tests)
+- [Writing seeders](#writing-seeders)
+    - [Where seeders live](#where-seeders-live)
+    - [Using model factories](#using-model-factories)
+    - [Calling additional seeders](#calling-additional-seeders)
+    - [Muting model events](#muting-model-events)
+    - [Seeders you can run again](#seeders-you-can-run-again)
+- [Running seeders](#running-seeders)
+    - [Seeding after migrating](#seeding-after-migrating)
+    - [Choosing a connection](#choosing-a-connection)
+    - [Forcing seeders to run in production](#forcing-seeding-production)
+- [Seeding in tests](#seeding-in-tests)
 
 <a name="introduction"></a>
 ## Introduction
@@ -49,7 +49,7 @@ cargo run -- db:seed
 ```
 
 <a name="writing-seeders"></a>
-## Writing Seeders
+## Writing seeders
 
 A seeder takes no parameters and returns `laravel::Result<()>`. Inside it, write rows however you like: with [`create!`](models.md#creating-models), the [query builder](queries.md), raw SQL, or [model factories](factories.md). The function's name is the seeder's name. This seeder creates the roles an application expects:
 
@@ -79,7 +79,7 @@ let importer = laravel::resolve::<CatalogImporter>().await?;
 ```
 
 <a name="where-seeders-live"></a>
-### Where Seeders Live
+### Where seeders live
 
 The skeleton mounts `database/seeders` as the `seeders` module in `src/lib.rs`:
 
@@ -101,7 +101,7 @@ pub use roles::roles;
 ```
 
 <a name="using-model-factories"></a>
-### Using Model Factories
+### Using model factories
 
 Writing out every column of fifty users is tedious. [Model factories](factories.md) make the rows for you, with fake data that's different on every run. This seeder creates ten users, each with five published posts:
 
@@ -127,7 +127,7 @@ pub async fn posts() -> laravel::Result<()> {
 When you seed thousands of rows and don't need them back as models, use the factory's [`insert`](factories.md#inserting-many-rows) instead of `create`. It writes the rows in a few statements instead of one per row.
 
 <a name="calling-additional-seeders"></a>
-### Calling Additional Seeders
+### Calling additional seeders
 
 As your seed data grows, you may split it into several seeders, so that no single one gets too long. To run one seeder from another, call it. Your `database` seeder can then run every other seeder in the order you choose:
 
@@ -168,12 +168,12 @@ pub async fn comments() -> laravel::Result<()> {
 When you need the same rows several times with different values, such as two teams of different sizes, write a plain `async fn` that takes them, and call it from your seeders.
 
 <a name="muting-model-events"></a>
-### Muting Model Events
+### Muting model events
 
 Seeding fifty users shouldn't send fifty welcome emails. `#[seeder(without_events)]` mutes [model events](models.md#muting-events) while the seeder runs, including in every seeder it calls, so listeners for `Created<User>` don't run. Hooks still run, so a slug that `creating` sets is still written. The skeleton's `database` seeder mutes events this way.
 
 <a name="seeders-you-can-run-again"></a>
-### Seeders You Can Run Again
+### Seeders you can run again
 
 Running the skeleton's seeder twice fails on the `email` column's unique index, because the test user already exists. During development, that's rarely a problem: `migrate:fresh --seed` starts from an empty database. A seeder you run in production, such as one that adds new roles, should be safe to run again. Find or create its rows with [`first_or_create`](models.md#finding-or-creating-models), `update_or_create`, or `upsert`, as the `roles` seeder above does with `upsert`.
 
@@ -192,7 +192,7 @@ Without `email` in the factory, it would give each new user a random email, and 
 Data that your code needs before it can run, such as a row it reads on every request, belongs in a [migration](migrations.md), which runs once per database and runs in every deploy.
 
 <a name="running-seeders"></a>
-## Running Seeders
+## Running seeders
 
 `db:seed` runs your default seeder. To run one seeder instead, name it:
 
@@ -216,7 +216,7 @@ Each run is one transaction, so if a seeder fails, nothing it or any other seede
 When foreign keys get in the way of the order you want to insert rows, wrap the work in [`without_foreign_key_constraints`](schema.md#turning-foreign-key-checks-off). On PostgreSQL, this works only for foreign keys created with `.deferrable()`.
 
 <a name="seeding-after-migrating"></a>
-### Seeding After Migrating
+### Seeding after migrating
 
 To rebuild your development database and seed it in one step, pass `--seed` to `migrate:fresh`. `--seeder` runs another seeder instead of the default. `migrate` takes the same options:
 
@@ -226,7 +226,7 @@ cargo run -- migrate:fresh --seeder=posts
 ```
 
 <a name="choosing-a-connection"></a>
-### Choosing a Connection
+### Choosing a connection
 
 Seeders write to your default connection. To seed another, pass `--database`. While the seeders run, that connection is the default, so your models and queries use it without naming it:
 
@@ -235,7 +235,7 @@ cargo run -- db:seed --database=reporting
 ```
 
 <a name="forcing-seeding-production"></a>
-### Forcing Seeders to Run in Production
+### Forcing seeders to run in production
 
 Seeding can change or replace data, so in production `db:seed` asks before it runs. To seed without the prompt, such as in a deploy script, pass `--force`:
 
@@ -244,6 +244,6 @@ Seeding can change or replace data, so in production `db:seed` asks before it ru
 ```
 
 <a name="seeding-in-tests"></a>
-## Seeding in Tests
+## Seeding in tests
 
 Your tests can run seeders too: one seeder in one test, before every test, or once into each test database. The [testing guide](testing.md#seeding-the-database) shows how.

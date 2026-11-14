@@ -4,25 +4,25 @@
 - [Configuration](#configuration)
     - [Mailers](#mailers)
     - [Resend](#resend)
-        - [Templates and Topics](#transport-options)
+        - [Templates and topics](#transport-options)
     - [Amazon SES](#amazon-ses)
-    - [Failing Over](#failing-over)
-- [Writing Mailables](#writing-mailables)
-    - [Building the Message Yourself](#building-the-message-yourself)
-- [Mail Views](#mail-views)
-    - [Mail Components](#mail-components)
-    - [Plain Text Versions](#plain-text-versions)
-    - [Customizing the Layout](#customizing-the-layout)
-    - [Customizing the Components](#customizing-the-components)
-    - [Previewing Mail](#previewing-mail)
-- [Sending Mail](#sending-mail)
+    - [Failing over](#failing-over)
+- [Writing mailables](#writing-mailables)
+    - [Building the message yourself](#building-the-message-yourself)
+- [Mail views](#mail-views)
+    - [Mail components](#mail-components)
+    - [Plain text versions](#plain-text-versions)
+    - [Customizing the layout](#customizing-the-layout)
+    - [Customizing the components](#customizing-the-components)
+    - [Previewing mail](#previewing-mail)
+- [Sending mail](#sending-mail)
     - [Recipients](#recipients)
-    - [Queueing Mail](#queueing-mail)
-    - [Sending in the Background](#sending-in-the-background)
+    - [Queueing mail](#queueing-mail)
+    - [Sending in the background](#sending-in-the-background)
 - [Attachments](#attachments)
-    - [Inline Images](#inline-images)
-- [Tracing and Logging](#tracing-and-logging)
-- [Writing a Transport](#writing-a-transport)
+    - [Inline images](#inline-images)
+- [Tracing and logging](#tracing-and-logging)
+- [Writing a transport](#writing-a-transport)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -96,7 +96,7 @@ RESEND_KEY=re_123
 ```
 
 <a name="transport-options"></a>
-#### Templates and Topics
+#### Templates and topics
 
 Resend can store an email's design as a hosted template, and lets recipients unsubscribe by topic. `with` adds an option that only the `resend` transport reads:
 
@@ -134,7 +134,7 @@ SES_CONFIGURATION_SET=transactional
 ```
 
 <a name="failing-over"></a>
-### Failing Over
+### Failing over
 
 When your provider has an outage, a failover mailer sends through a backup. `MailerConfig::failover(["resend", "ses"])` defines a mailer that tries each mailer in order, logs a warning when one fails, and moves on to the next. To use it, select it as your default mailer:
 
@@ -143,7 +143,7 @@ MAIL_MAILER=failover
 ```
 
 <a name="writing-mailables"></a>
-## Writing Mailables
+## Writing mailables
 
 A mailable is a struct that describes one kind of email. You may keep your mailables in a module such as `src/mail.rs`. Derive `Mailable`, and the struct's fields become the data of its view. Say your application has an `Order` [model](models.md):
 
@@ -200,7 +200,7 @@ pub struct InvoicePaid {
 A mailable needs no registration and no Serde derives. Even a [queued](#queueing-mail) email renders in the code that sends it, and the queue holds the rendered email.
 
 <a name="building-the-message-yourself"></a>
-### Building the Message Yourself
+### Building the message yourself
 
 For tags, headers, or a message that changes with its data, implement `Mailable` yourself. Its `build` method returns the `Message` to send:
 
@@ -254,7 +254,7 @@ mail::to("ops@example.com")
 ```
 
 <a name="mail-views"></a>
-## Mail Views
+## Mail views
 
 A mail view is an ordinary [view](views.md) in `resources/views`. Extend `laravel::mail.message` to give it Laravel's email frame: a header that shows your logo or `APP_NAME` and links to `APP_URL`, and a footer. Put the email's body in the `content` block:
 
@@ -278,7 +278,7 @@ Mail views render without the current request, so they don't receive the session
 To show your logo in the header, set `MAIL_LOGO_URL` to a public URL. Use a PNG 64 pixels tall and at most 400 pixels wide, because Gmail and Outlook don't show SVG images.
 
 <a name="mail-components"></a>
-### Mail Components
+### Mail components
 
 `laravel::mail.components` holds [macro components](templates.md#components-with-macros) for the parts most emails share. Import them in each view that uses them, as above:
 
@@ -304,7 +304,7 @@ To show your logo in the header, set `MAIL_LOGO_URL` to a public URL. Use a PNG 
 Every mail view can read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `APP_URL`, and `MAIL_LOGO_URL`.
 
 <a name="plain-text-versions"></a>
-### Plain Text Versions
+### Plain text versions
 
 Some people read email as plain text, and spam filters trust an email more when it has a text body. `view` generates a text body for every email. It renders the view a second time with simpler markup for each component, then converts the result to text. The order email above becomes:
 
@@ -326,7 +326,7 @@ Track your order: https://acme.test/orders/42/track
 During the second render, the `mail_text` variable is true, so your own views may leave out markup that has no place in text, as in `{% if not mail_text %}<img src="..." alt="">{% endif %}`. To write the text body yourself, pass a view or a string to `text`, or set the `text` option on a derived mailable.
 
 <a name="customizing-the-layout"></a>
-### Customizing the Layout
+### Customizing the layout
 
 To give every email the same footer, header, or extra CSS, write your own base view. Extend `laravel::mail.message` and override its blocks:
 
@@ -363,7 +363,7 @@ Then extend your base view instead of `laravel::mail.message`:
 The generated text body uses your blocks too. CSS in the `head` block may restyle headings, paragraphs, links, lists, and tables. It can't change the components' colors, because some mail clients ignore `<style>` blocks, so the components set their styles inline. To change those, [copy the components](#customizing-the-components).
 
 <a name="customizing-the-components"></a>
-### Customizing the Components
+### Customizing the components
 
 To change the components or the frame itself, copy the framework's view from its `resources/views/mail/` directory into `resources/views/vendor/laravel/mail/`, keep the file name, and edit your copy. Laravel uses your copy in place of its own:
 
@@ -376,7 +376,7 @@ To change the components or the frame itself, copy the framework's view from its
 A copy of `components.html` replaces every component, so keep the ones you don't change. In a component, `{% if mail_text %}` chooses the markup of the text render.
 
 <a name="previewing-mail"></a>
-### Previewing Mail
+### Previewing mail
 
 While you design an email, you'll want to see it in your browser without sending it to an inbox. `mail::render` returns the `Email` that a transport would receive, without sending it, so a development route can return its HTML:
 
@@ -393,7 +393,7 @@ pub async fn preview(Params(id): Params<i64>) -> laravel::Result<Html> {
 ```
 
 <a name="sending-mail"></a>
-## Sending Mail
+## Sending mail
 
 To send a mailable, name its recipients with `mail::to` and choose how to send it. Most handlers should `queue` their email, so the request doesn't wait for the provider and a worker retries the email if the provider fails:
 
@@ -463,7 +463,7 @@ pub async fn resend_welcome(user: Authenticated<User>) -> laravel::Result<&'stat
 ```
 
 <a name="queueing-mail"></a>
-### Queueing Mail
+### Queueing mail
 
 `queue` sends the email from a [queue worker](queues.md#running-the-worker), which retries it when the provider fails. Before you await it, you may delay the email and choose where its job goes. In the `ship` handler above:
 
@@ -505,7 +505,7 @@ impl SendDeliveryUpdate {
 ```
 
 <a name="sending-in-the-background"></a>
-### Sending in the Background
+### Sending in the background
 
 `send_background` sends the email without a queue, and without making the caller wait for the provider. In the `ship` handler, there's no `.await`:
 
@@ -572,7 +572,7 @@ pub async fn store(user: Authenticated<User>, request: Request) -> laravel::Resu
 `store` generates a file name, so set `name` to the name the recipient sees. The file must still exist when the email sends, including retries a minute or more later. Laravel doesn't delete it, so remove old files with a storage lifecycle rule or a [scheduled task](scheduling.md).
 
 <a name="inline-images"></a>
-### Inline Images
+### Inline images
 
 To show an image inside the email, rather than as an attachment, `embed` it under a content ID. The HTML body, or a mail view, shows it with a `cid:` URL:
 
@@ -586,12 +586,12 @@ Message::new()
 ```
 
 <a name="tracing-and-logging"></a>
-## Tracing and Logging
+## Tracing and logging
 
 Laravel [traces](tracing.md) each email in a `mail.render` span and a `mail.send` span. The spans carry the mailable's type, the mailer, and IDs, but not addresses, subjects, or bodies. A queued email's job continues the trace of the code that queued it. Each successful send also writes a `debug` line under the `laravel::mail` target, as [Framework log lines](logging.md#framework-log-lines) describes.
 
 <a name="writing-a-transport"></a>
-## Writing a Transport
+## Writing a transport
 
 To send through another provider, write a transport. A transport implements `laravel::mail::Transport`, which has one async method. This Postmark transport uses Laravel's [HTTP client](http-client.md), so the HTTP fake can test it:
 

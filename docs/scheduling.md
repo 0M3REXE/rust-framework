@@ -1,24 +1,24 @@
 # Task Scheduling
 
 - [Introduction](#introduction)
-- [Defining Schedules](#defining-schedules)
-    - [Scheduling Commands and Programs](#scheduling-commands-and-programs)
-    - [Scheduling Queued Jobs](#scheduling-queued-jobs)
-- [Running the Scheduler](#running-the-scheduler)
-    - [Running the Scheduler Locally](#running-the-scheduler-locally)
-    - [Listing Tasks](#listing-tasks)
-- [Frequencies and Constraints](#frequencies-and-constraints)
-    - [Additional Constraints](#additional-constraints)
+- [Defining schedules](#defining-schedules)
+    - [Scheduling commands and programs](#scheduling-commands-and-programs)
+    - [Scheduling queued jobs](#scheduling-queued-jobs)
+- [Running the scheduler](#running-the-scheduler)
+    - [Running the scheduler locally](#running-the-scheduler-locally)
+    - [Listing tasks](#listing-tasks)
+- [Frequencies and constraints](#frequencies-and-constraints)
+    - [Additional constraints](#additional-constraints)
     - [Timezones](#timezones)
-- [Preventing Overlap](#preventing-overlap)
-- [Running on One Runner](#running-on-one-runner)
-    - [Naming Tasks](#naming-tasks)
-- [Running Tasks in Order](#concurrent-tasks)
-- [Sub-Minute Tasks](#sub-minute-tasks)
-- [Task Output](#output-and-hooks)
-- [Task Hooks](#task-hooks)
+- [Preventing overlap](#preventing-overlap)
+- [Running on one runner](#running-on-one-runner)
+    - [Naming tasks](#naming-tasks)
+- [Running tasks in order](#concurrent-tasks)
+- [Sub-minute tasks](#sub-minute-tasks)
+- [Task output](#output-and-hooks)
+- [Task hooks](#task-hooks)
 - [Events](#lifecycle-events)
-- [Scheduling From Packages](#scheduling-from-packages)
+- [Scheduling from packages](#scheduling-from-packages)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -29,7 +29,7 @@ Some work in your application happens on a clock instead of in response to a req
 Laravel's scheduler lets you define your schedule in your application's code, next to the commands it runs. The schedule goes through code review and deploys with the rest of your application, and your server needs only one cron entry, which runs the scheduler every minute.
 
 <a name="defining-schedules"></a>
-## Defining Schedules
+## Defining schedules
 
 The skeleton defines its schedule in the `schedule` function in `src/console/mod.rs`. Laravel finds the `#[schedule::tasks]` function in your application on its own, so you don't register it anywhere. To get started, this schedule calls an async function every day at midnight to clear a table:
 
@@ -52,7 +52,7 @@ async fn prune_recent_users() -> laravel::Result<()> {
 A callback may be an async function or closure that returns `()` or `laravel::Result<()>`. It may also take services as `Inject<T>` and [config sections](configuration.md#your-own-config-sections) as `Section<T>`, which the scheduler resolves each time the task runs. Each run gets a fresh [application context](context.md), so configuration, services, and error reporting work as they do in a handler. When the schedule itself depends on configuration, the `schedule` function may take the application's `&Config` as a second argument, as the next section shows.
 
 <a name="scheduling-commands-and-programs"></a>
-### Scheduling Commands and Programs
+### Scheduling commands and programs
 
 Besides callbacks, you may schedule your own [console commands](console.md#writing-commands) and other programs. `command` runs one of your commands in a new process of your application. Write the command line as you'd type it in a terminal. The scheduler splits it into words the way a shell does, but it doesn't run a shell, so `$HOME` and `*` stay as written:
 
@@ -82,7 +82,7 @@ schedule.shell("node scripts/report.js | gzip > storage/report.gz").daily();
 Pass `shell` only command lines you wrote, never user input. Every process runs in your application's base directory, so relative paths start there.
 
 <a name="scheduling-queued-jobs"></a>
-### Scheduling Queued Jobs
+### Scheduling queued jobs
 
 A callback runs inside the `schedule:run` process, so a deploy or a crash can stop it partway through. For work that takes more than a few seconds, [dispatch a queued job](queues.md#dispatching-jobs) from the callback, and let a queue worker run it:
 
@@ -104,7 +104,7 @@ fn schedule(schedule: &mut Schedule) {
 ```
 
 <a name="running-the-scheduler"></a>
-## Running the Scheduler
+## Running the scheduler
 
 The `schedule:run` command starts every task that's due in the current minute. On your server, add one cron entry that runs it every minute, using your deployed application's binary:
 
@@ -115,7 +115,7 @@ The `schedule:run` command starts every task that's due in the current minute. O
 Due tasks run at the same time, and `schedule:run` waits for all of them to finish before it exits. When a task fails, the scheduler reports the error to your [exception handler](errors.md#reporting-errors) and still runs the other tasks. The scheduler doesn't catch up on minutes it missed, such as while the server was down.
 
 <a name="running-the-scheduler-locally"></a>
-### Running the Scheduler Locally
+### Running the scheduler locally
 
 You usually won't add a cron entry on your local machine. Run `schedule:work` instead. It runs `schedule:run` at the start of every minute and shows its output until you stop it:
 
@@ -124,7 +124,7 @@ cargo run -- schedule:work
 ```
 
 <a name="listing-tasks"></a>
-### Listing Tasks
+### Listing tasks
 
 To see every task with its schedule and next run time in UTC, run `schedule:list`. Add `-v` to include each process's full command line, or `--json` for output that other tools can read:
 
@@ -133,7 +133,7 @@ cargo run -- schedule:list
 ```
 
 <a name="frequencies-and-constraints"></a>
-## Frequencies and Constraints
+## Frequencies and constraints
 
 A task runs every minute unless you give it another frequency. You may choose any of these:
 
@@ -162,7 +162,7 @@ schedule.command("reports:generate").weekly().mondays().at("13:00");
 ```
 
 <a name="additional-constraints"></a>
-### Additional Constraints
+### Additional constraints
 
 `between` runs a task only within a window of time, and `unless_between` skips it within one. Both include the end times, and the window may cross midnight, such as `23:00` to `04:00`:
 
@@ -202,7 +202,7 @@ schedule
 ```
 
 <a name="preventing-overlap"></a>
-## Preventing Overlap
+## Preventing overlap
 
 By default, a task starts even if its previous run is still going. To skip a run while an earlier one is still in progress, use `without_overlapping`:
 
@@ -244,7 +244,7 @@ cargo run -- schedule:clear-cache
 ```
 
 <a name="running-on-one-runner"></a>
-## Running on One Runner
+## Running on one runner
 
 When `schedule:run` runs on several servers, every server runs every task. Say you generate a report every Friday night, and three servers run the scheduler. You get three reports. `on_one_runner` makes sure that only one server runs the task each minute:
 
@@ -257,7 +257,7 @@ The first server to reach the task takes a lock in your cache for that minute, a
 `on_one_runner` doesn't stop a long task from overlapping the next minute's run, so combine it with `without_overlapping` when a run may last longer than a minute.
 
 <a name="naming-tasks"></a>
-### Naming Tasks
+### Naming tasks
 
 Servers recognize a task by its name, schedule, and the command it runs. A callback that uses `on_one_runner` needs a `name`, because a function's type name can change between builds. When you schedule the same callback several times with different values, give each one its own name:
 
@@ -272,7 +272,7 @@ for account in [42, 84] {
 ```
 
 <a name="concurrent-tasks"></a>
-## Running Tasks in Order
+## Running tasks in order
 
 Due tasks start in the order you defined them, but they run at the same time, so they may finish in any order. When the tasks after one should wait for it to finish, mark it `sequential`:
 
@@ -285,7 +285,7 @@ schedule.command("statements:send").hourly();
 Here, `statements:send` waits for reconciliation to finish, but reconciliation doesn't wait for the report that started before it. If several steps must always run together, put them in one callback or command.
 
 <a name="sub-minute-tasks"></a>
-## Sub-Minute Tasks
+## Sub-minute tasks
 
 Cron starts a command at most once a minute, but a scheduled task may run as often as every second:
 
@@ -300,7 +300,7 @@ Because `schedule:run` keeps running, a process that started before a deploy run
 For work that repeats inside each server process, such as flushing counts buffered in memory, use a [tick](tasks.md#ticks) instead. Ticks run inside `serve` and need no cron entry.
 
 <a name="output-and-hooks"></a>
-## Task Output
+## Task output
 
 The scheduler discards a process's output by default. To keep it, use `send_output_to`, which replaces a file's contents with the output, or `append_output_to`, which adds the output to the end of a file. Create the file's directory first:
 
@@ -311,7 +311,7 @@ schedule.command("emails:send").daily().send_output_to("storage/logs/emails.log"
 A callback has no output to capture, so [log](logging.md) from callbacks instead.
 
 <a name="task-hooks"></a>
-## Task Hooks
+## Task hooks
 
 You may run code before a task with `before`, and after it with `after`, `on_success`, and `on_failure`. A task fails when it returns an error, panics, or exits with a nonzero status. If a `before` hook fails, the task doesn't run. The other hooks receive an `Event<TaskResult>`, which holds the task's `error`, `exit_code`, `duration`, and `output` file:
 
@@ -348,7 +348,7 @@ The scheduler dispatches these [events](events.md) from `laravel::schedule::even
 While a task runs, every log line it writes carries the task's description as the `scheduled_task` [context](context.md) value.
 
 <a name="scheduling-from-packages"></a>
-## Scheduling From Packages
+## Scheduling from packages
 
 A package may ship tasks of its own, such as a report it generates every morning. It schedules them from its [service provider's](providers.md) `register` method:
 

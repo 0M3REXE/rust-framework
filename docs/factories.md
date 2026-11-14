@@ -1,24 +1,24 @@
 # Database: Model Factories
 
 - [Introduction](#introduction)
-- [Defining Factories](#defining-factories)
-    - [Where Factories Live](#where-factories-live)
-    - [Parents in a Definition](#parents-in-a-definition)
-    - [Factory States](#factory-states)
-- [Creating Models With Factories](#creating-models-with-factories)
-    - [Overriding Columns](#overriding-columns)
+- [Defining factories](#defining-factories)
+    - [Where factories live](#where-factories-live)
+    - [Parents in a definition](#parents-in-a-definition)
+    - [Factory states](#factory-states)
+- [Creating models with factories](#creating-models-with-factories)
+    - [Overriding columns](#overriding-columns)
     - [Sequences](#sequences)
-- [Factory Relationships](#factory-relationships)
-    - [Belongs To](#belongs-to)
-    - [Has One and Has Many](#has-one-and-has-many)
-    - [Belongs to Many](#belongs-to-many)
-    - [Recycling Models](#recycling-models)
-- [After Creating Callbacks](#after-creating-callbacks)
-- [Inserting Many Rows](#inserting-many-rows)
-- [Fake Data](#fake-data)
-    - [Unique Values](#unique-values)
+- [Factory relationships](#factory-relationships)
+    - [Belongs to](#belongs-to)
+    - [Has one and has many](#has-one-and-has-many)
+    - [Belongs to many](#belongs-to-many)
+    - [Recycling models](#recycling-models)
+- [After creating callbacks](#after-creating-callbacks)
+- [Inserting many rows](#inserting-many-rows)
+- [Fake data](#fake-data)
+    - [Unique values](#unique-values)
     - [Passwords](#passwords)
-- [Testing With Factories](#testing-with-factories)
+- [Testing with factories](#testing-with-factories)
 
 <a name="introduction"></a>
 ## Introduction
@@ -80,10 +80,10 @@ A factory is a unit struct with `#[factory(User)]`. The attribute adds `User::fa
 A factory is a create builder with defaults. `User::factory().create()` returns the same create that `create!(User { .. })` returns, so hooks, events, and [nested creates](models.md#creating-related-models-together) work as they do in a handler. Each `create()` is one transaction, so the rows, their parents, and their children go in together, and an error rolls all of them back.
 
 <a name="defining-factories"></a>
-## Defining Factories
+## Defining factories
 
 <a name="where-factories-live"></a>
-### Where Factories Live
+### Where factories live
 
 Define each model's factory in the model's file, below the model, as the skeleton does for `User`. Export the factory from `src/models/mod.rs` next to its model:
 
@@ -101,7 +101,7 @@ The definition then sits next to the columns it fills, so when you add a require
 `User::factory()` is a method on the model, so code that calls it imports `User`, not `UserFactory`. The export lets code name the factory's type, such as a seeder helper that takes one.
 
 <a name="parents-in-a-definition"></a>
-### Parents in a Definition
+### Parents in a definition
 
 A definition sets every column that has no default, as any `create!` does. Leaving one out fails to compile, so a factory can't fall behind your schema. A `#[belongs_to]` relationship takes another factory, so each post gets a user of its own. This factory goes below the `Post` model:
 
@@ -126,7 +126,7 @@ The user is created with the post, in its transaction. When an override, [`for_`
 A [`#[morph_to]`](model-relationships.md#polymorphic-relationships) relationship takes a factory the same way, so a comment's definition may set `commentable: Post::factory()`, and an override such as `create!(Comment::factory() { commentable: &video })` puts the comment on a video instead.
 
 <a name="factory-states"></a>
-### Factory States
+### Factory states
 
 A state is a change to the default row that tests may combine, such as a post that's published or a user who's suspended. Write each state as a method that returns `Self` and calls `state`. The closure gets the row's create and the `Faker`, and returns the create with the columns it changes:
 
@@ -163,7 +163,7 @@ let post = Post::factory().state(|post, _| post.title("Draft")).create().await?;
 ```
 
 <a name="creating-models-with-factories"></a>
-## Creating Models With Factories
+## Creating models with factories
 
 `create` returns the model's create, and awaiting it returns the model. `count` creates several rows together, and returns a `Vec`:
 
@@ -183,7 +183,7 @@ let users = User::factory().count(50).create().quietly().await?;
 ```
 
 <a name="overriding-columns"></a>
-### Overriding Columns
+### Overriding columns
 
 To set columns of your own, use `create!` with the factory in place of the model. The macro checks the column names and value types, as it does for any create:
 
@@ -225,10 +225,10 @@ let users = User::factory()
 ```
 
 <a name="factory-relationships"></a>
-## Factory Relationships
+## Factory relationships
 
 <a name="belongs-to"></a>
-### Belongs To
+### Belongs to
 
 `for_` gives every row the same parent, through a `#[belongs_to]` relationship. It takes a model or a factory:
 
@@ -251,7 +251,7 @@ let comments = Comment::factory().count(3).for_(Comment::commentable, Post::fact
 `Post::user` is the relationship's typed method, as in `with(Post::user)`. A relationship that isn't a `#[belongs_to]` or `#[morph_to]` of `Post` fails to compile, and so does a create such as `create!(User { .. })` in place of the model or factory. A create makes one user, while a factory makes a new one for each `create`. When a model has relationships of several kinds to one model, such as a category's `parent` and `children`, the compiler can't tell them apart, so passing `Category::children` to `for_` panics with the fix instead.
 
 <a name="has-one-and-has-many"></a>
-### Has One and Has Many
+### Has one and has many
 
 `has` creates related models for each row, through a `#[has_one]` or `#[has_many]` relationship:
 
@@ -280,7 +280,7 @@ let user = User::factory().has(User::profile, Profile::factory()).create().await
 ```
 
 <a name="belongs-to-many"></a>
-### Belongs to Many
+### Belongs to many
 
 Through a `#[belongs_to_many]` relationship, `has` creates the related models and their join rows, or attaches models that exist:
 
@@ -324,7 +324,7 @@ The factory doesn't read the join rows back, so call `load(User::roles)` before 
 `has` works the same way through [`#[morph_to_many]` and `#[morphed_by_many]`](model-relationships.md#many-to-many-polymorphic-relationships) relationships, and writes the type column of each join row. A relationship declared with a join row, such as `MorphToMany<Tag, Tagging>`, doesn't hold the tags it created either, so call `load(Post::tags)` before you read them.
 
 <a name="recycling-models"></a>
-### Recycling Models
+### Recycling models
 
 A comment belongs to a post and a user, and the post belongs to a user too. Without help, `Comment::factory().create()` creates two users: the comment's author and the post's author. `recycle` gives every factory in the create, including nested parents and children, an existing model wherever it would create one of that model:
 
@@ -343,7 +343,7 @@ let comment = create!(Comment::factory() { body: "Thanks!" }).recycle(&user).awa
 ```
 
 <a name="after-creating-callbacks"></a>
-## After Creating Callbacks
+## After creating callbacks
 
 Some rows need work that isn't a column or a related model of this factory, such as linking a role that other users share. `after_creating` runs a closure with each model the factory creates, inside the create's transaction:
 
@@ -366,7 +366,7 @@ impl UserFactory {
 The model holds the relationships the factory wrote. An error from the closure rolls the create back, and the caller gets the error.
 
 <a name="inserting-many-rows"></a>
-## Inserting Many Rows
+## Inserting many rows
 
 A seeder that needs thousands of rows doesn't need each one back as a model. `insert` writes the rows with multi-row inserts and returns nothing:
 
@@ -380,7 +380,7 @@ Comment::factory().count(10_000).recycle(&users).recycle(&posts).insert().await?
 `insert` sets timestamps, and runs no hooks, no events, and no `after_creating` callbacks. It can't create related models, so give it parents that exist: recycle them, pass a model to `for_`, or set the foreign key in a state. Otherwise it fails before it writes.
 
 <a name="fake-data"></a>
-## Fake Data
+## Fake data
 
 A factory's definition, states, and sequences receive a `Faker`, which makes random values that look like real data. The values differ on every run:
 
@@ -397,7 +397,7 @@ A factory's definition, states, and sequences receive a `Faker`, which makes ran
 | `uuid()`, `alphanumeric(10)` | Identifiers |
 
 <a name="unique-values"></a>
-### Unique Values
+### Unique values
 
 For a column with a unique index, such as `email`, call `unique()` first. Its values don't repeat within the application:
 
@@ -413,7 +413,7 @@ When a value repeats a few times in a row, `unique()` adds a number to it, as in
 A factory that sets a `PasswordHash` column from text, such as `password: "password"`, hashes each password once per application, and every later row reuses the hash. Creating 1,000 users costs one bcrypt hash instead of 1,000. A create outside a factory still hashes every password.
 
 <a name="testing-with-factories"></a>
-## Testing With Factories
+## Testing with factories
 
 In a test, create the rows you need with factories, make your request, then check the database. `assert_model_exists` and `assert_model_missing` find a model's row by its key, and join the other [database assertions](testing.md#testing-the-database):
 

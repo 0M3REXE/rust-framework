@@ -1,17 +1,17 @@
 # Notifications
 
 - [Introduction](#introduction)
-- [Writing Notifications](#writing-notifications)
-    - [Mail Messages](#mail-messages)
-    - [SMS Messages](#sms-messages)
-    - [Slack Messages](#slack-messages)
+- [Writing notifications](#writing-notifications)
+    - [Mail messages](#mail-messages)
+    - [SMS messages](#sms-messages)
+    - [Slack messages](#slack-messages)
 - [Notifiables](#notifiables)
-- [Sending Notifications](#sending-notifications)
-    - [Queueing Notifications](#queueing-notifications)
-- [Choosing Channels for Each Notifiable](#choosing-channels)
-- [Package Channels](#package-channels)
-    - [Sending Through a Package Channel](#sending-through-a-package-channel)
-    - [Writing a Channel](#writing-a-channel)
+- [Sending notifications](#sending-notifications)
+    - [Queueing notifications](#queueing-notifications)
+- [Choosing channels for each notifiable](#choosing-channels)
+- [Package channels](#package-channels)
+    - [Sending through a package channel](#sending-through-a-package-channel)
+    - [Writing a channel](#writing-a-channel)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -24,7 +24,7 @@ Laravel sends notifications by email, by text message, to Slack, and through [ch
 Keep notifications short and informational. To send one email with its own layout and attachments, such as an order receipt, send a [mailable](mail.md) directly.
 
 <a name="writing-notifications"></a>
-## Writing Notifications
+## Writing notifications
 
 A notification is a struct that holds the data its messages need, with `#[notification]` on the `impl` that builds them. A `mail` method builds the email, an `sms` method builds the text message, and a notification may have either or both. You may keep your notifications in a module such as `src/notifications.rs`.
 
@@ -59,7 +59,7 @@ Laravel calls these methods once for each notifiable, in the code that sends the
 A notification owns its data, as a [mailable](mail.md#writing-mailables) does, so the [fake](#testing) can keep it for your tests. When you still need a value after sending, clone it into the notification, as in `InvoicePaid { invoice: invoice.clone() }`.
 
 <a name="mail-messages"></a>
-### Mail Messages
+### Mail messages
 
 `mail` returns the email one notifiable receives. It may be a derived mailable, a mailable that [builds its message itself](mail.md#building-the-message-yourself), or a `Message`. `InvoicePaidEmail` is a derived mailable, which renders `resources/views/mail/invoice-paid-email.html` with its `name` and `invoice_id`:
 
@@ -77,7 +77,7 @@ pub struct InvoicePaidEmail {
 Laravel adds the notifiable's address to the email's recipients, so the mailable doesn't name a recipient. [Mail](mail.md#writing-mailables) covers views, subjects, and attachments.
 
 <a name="sms-messages"></a>
-### SMS Messages
+### SMS messages
 
 `sms` returns the text as a `String` or a `&str`, which goes out from your `SMS_FROM` number. To send from another number, return an `sms::Message` instead:
 
@@ -90,7 +90,7 @@ fn sms(&self, _user: &User) -> sms::Message {
 ```
 
 <a name="slack-messages"></a>
-### Slack Messages
+### Slack messages
 
 `slack` returns a [`slack::Message`](slack.md#writing-messages), with blocks such as sections and buttons. Slack messages usually go to a team's channel rather than to one user. Say your application has a `Team` model with a `slack_channel_id` column. This second impl sends `InvoicePaid` to teams:
 
@@ -149,7 +149,7 @@ When one of these methods returns `None`, the send skips that channel for that n
 A notifiable needs an implementation for every channel its notifications build. Sending `InvoicePaid` to a type without `ReceivesSms` doesn't compile.
 
 <a name="sending-notifications"></a>
-## Sending Notifications
+## Sending notifications
 
 To send a notification, name its notifiables with `notification::to`, then call `queue` or `send`. Most handlers should [queue](#queueing-notifications) their notifications, as they queue email, so the response doesn't wait for each provider. This handler charges an invoice and tells the customer:
 
@@ -184,7 +184,7 @@ When a notification has impls for more than one notifiable type, as `InvoicePaid
 Both `queue` and `send` build every message for every notifiable before they send any, so a template error or an invalid phone number sends nothing. Email goes through the default mailer, and text messages through the default SMS sender. If a provider rejects a message during `send`, the send stops and returns its error, and the messages before it stay sent.
 
 <a name="queueing-notifications"></a>
-### Queueing Notifications
+### Queueing notifications
 
 `queue` sends the messages from a [queue worker](queues.md#running-the-worker), which retries each message when its provider fails, so start a worker before you queue notifications. Before you await `queue`, you may delay the messages and choose the queue their jobs go to:
 
@@ -203,7 +203,7 @@ notification::to(&user)
 Without `on_connection` and `on_queue`, email jobs use `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE`, text message jobs use `SMS_QUEUE_CONNECTION` and `SMS_QUEUE`, and Slack and package channel jobs use the default connection and queue. Inside a database transaction, the jobs wait for the commit, and a rollback discards them.
 
 <a name="choosing-channels"></a>
-## Choosing Channels for Each Notifiable
+## Choosing channels for each notifiable
 
 By default, every notifiable receives every channel the notification has. Some users would rather not get a text message for every invoice. To let them choose, add a `channels` method that picks the channels each notifiable receives. Say your users table has an `sms_alerts` column that users set on their settings page:
 
@@ -228,12 +228,12 @@ impl InvoicePaid {
 `channels` runs once for each notifiable, before Laravel builds any message. It can't wait or fail, so it can't query the database. Load what it needs onto the notifiable or the notification before you send.
 
 <a name="package-channels"></a>
-## Package Channels
+## Package channels
 
 Your users may want notifications where Laravel has no channel, such as Discord. A package can add that channel, and your notifications build its messages next to their email and text messages.
 
 <a name="sending-through-a-package-channel"></a>
-### Sending Through a Package Channel
+### Sending through a package channel
 
 To send through a package channel, mark a method in your `#[notification]` impl with `#[via(..)]` and the channel's type. Say a `discord_notifications` package provides a `Discord` channel, which sends a `DiscordMessage` to a webhook URL:
 
@@ -266,7 +266,7 @@ impl Receives<Discord> for User {
 A `channels` method adds a package channel like any other, as in `channels.add(Discord)`.
 
 <a name="writing-a-channel"></a>
-### Writing a Channel
+### Writing a channel
 
 A channel is a unit struct with `#[notification::channel]` on its `impl`. The `impl` holds an async `send` function that takes a route and a message, and returns once the provider accepts the message. This is the Discord channel the package would provide:
 

@@ -2,16 +2,16 @@
 
 - [Introduction](#introduction)
 - [Configuration](#configuration)
-- [URLs for Routes](#urls-for-routes)
-    - [Route Parameters](#route-parameters)
-    - [Domain Parameters](#domain-parameters)
-    - [Models and Your Own Types](#models-and-your-own-types)
-- [URLs for Paths](#urls-for-paths)
-    - [Package Assets](#package-assets)
-- [The Current URL](#the-current-url)
+- [URLs for routes](#urls-for-routes)
+    - [Route parameters](#route-parameters)
+    - [Domain parameters](#domain-parameters)
+    - [Models and your own types](#models-and-your-own-types)
+- [URLs for paths](#urls-for-paths)
+    - [Package assets](#package-assets)
+- [The current URL](#the-current-url)
 - [Signed URLs](#signed-urls)
-    - [Validating Signed Route Requests](#validating-signed-route-requests)
-    - [Responding to Invalid Signed Routes](#responding-to-invalid-signed-routes)
+    - [Validating signed route requests](#validating-signed-route-requests)
+    - [Responding to invalid signed routes](#responding-to-invalid-signed-routes)
 
 <a name="introduction"></a>
 ## Introduction
@@ -28,7 +28,7 @@ APP_URL=https://example.com
 ```
 
 <a name="urls-for-routes"></a>
-## URLs for Routes
+## URLs for routes
 
 Routes in Laravel don't have names. Instead, you generate a route's URL from its handler with `url::route`. When you change the route's URI, every link follows it, and when you rename or remove the handler, every link to it fails to compile. For a route registered as `route.get("/users/{user}", users::show)`, a handler may link to user `1` like this:
 
@@ -43,7 +43,7 @@ let url = url::route(users::show, 1)?; // "http://example.com/users/1"
 Templates can't name a Rust function, so they name the handler's path instead: `{{ route("users::show", user) }}`. See [Templates](templates.md#urls). To redirect to a route, return [`Redirect::route`](responses.md#redirecting-to-routes), which takes the same parameters.
 
 <a name="route-parameters"></a>
-### Route Parameters
+### Route parameters
 
 Parameters fill the route's `{placeholders}` in order. Pass a single value, a tuple of values, or `()` when the route has none. You may also pass parameters by name, and any named parameter that doesn't match a placeholder goes into the query string:
 
@@ -64,7 +64,7 @@ url::route(archive::show, (2026, None::<u8>))?; // "http://example.com/archive/2
 ```
 
 <a name="domain-parameters"></a>
-### Domain Parameters
+### Domain parameters
 
 A route in a [domain group](routing.md#domain-routing) takes the URL's host from its domain. Always pass the domain's parameters, because Laravel never takes them from the current request. Positional parameters fill the domain first, then the path. For a route at `/users/{user}` in a `{account}.example.com` group:
 
@@ -74,7 +74,7 @@ url::route(users::show, [("account", "acme"), ("user", "42")])?; // "http://acme
 ```
 
 <a name="models-and-your-own-types"></a>
-### Models and Your Own Types
+### Models and your own types
 
 You'll often link to a [model](models.md), so you may pass the model itself. It fills the parameter with its key, with the field its `route_key` names, or with the field the placeholder names, such as the slug for `{post:slug}`. This API handler returns a post with a link to its comments:
 
@@ -107,7 +107,7 @@ let url = url::route(posts::show, &Slug("hello-world".to_owned()))?; // "http://
 ```
 
 <a name="urls-for-paths"></a>
-## URLs for Paths
+## URLs for paths
 
 For a page that isn't a route of yours, such as a static file, `url::to` turns a path into an absolute URL. A full URL, such as `https://laravel.com`, comes back unchanged:
 
@@ -118,7 +118,7 @@ let url = url::to("/about"); // "http://example.com/about"
 ```
 
 <a name="package-assets"></a>
-### Package Assets
+### Package assets
 
 A [package](packages.md#assets) may serve its own CSS, JavaScript, and images. `vendor_asset` generates the URL of one of those files, with a hash of the file in the query string. The URL changes whenever the file does, so browsers never use a stale copy:
 
@@ -127,7 +127,7 @@ let url = url::vendor_asset("inspire", "inspire.css"); // "http://example.com/ve
 ```
 
 <a name="the-current-url"></a>
-## The Current URL
+## The current URL
 
 The request knows its own URL. A handler may read it with `url` or `full_url`, and the [session](session.md) remembers the last page the user visited:
 
@@ -170,7 +170,7 @@ let url = url::temporary_signed_route(invoices::download, 30.minutes(), 42)?;
 Laravel signs URLs with your application's `APP_KEY`, so signing fails without one. Signed URLs use the `signature` and `expires` query parameters, so don't give your own parameters those names.
 
 <a name="validating-signed-route-requests"></a>
-### Validating Signed Route Requests
+### Validating signed route requests
 
 To reject requests without a valid signature, assign the `ValidateSignature` [middleware](middleware.md#assigning-middleware-to-routes) to the route in your route file. It responds with a `403` when the signature is missing, wrong, or expired:
 
@@ -214,7 +214,7 @@ Anyone may change an ignored parameter, so don't trust its value.
 If your application runs behind a load balancer that terminates TLS, [trust the load balancer](middleware.md#trusting-proxies). Otherwise every request appears to arrive over `http`, and a URL signed for `https` fails its check.
 
 <a name="responding-to-invalid-signed-routes"></a>
-### Responding to Invalid Signed Routes
+### Responding to invalid signed routes
 
 When someone opens a signed link that has expired or been changed, they see the generic `403` error page. The error is an `InvalidSignature`: `InvalidSignature::Expired` when a temporary link has run out, and `InvalidSignature::Incorrect` otherwise. To offer a fresh link instead, register a [renderer](errors.md#rendering-errors) in `src/app.rs`:
 

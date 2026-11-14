@@ -3,15 +3,15 @@
 - [Introduction](#introduction)
 - [Configuration](#configuration)
     - [Clusters](#clusters)
-- [Running Commands](#running-commands)
-    - [Choosing a Connection](#choosing-a-connection)
-    - [Other Commands and Return Types](#other-commands-and-return-types)
-- [Pipelines and Transactions](#pipelines-and-transactions)
-    - [Lua Scripts](#lua-scripts)
+- [Running commands](#running-commands)
+    - [Choosing a connection](#choosing-a-connection)
+    - [Other commands and return types](#other-commands-and-return-types)
+- [Pipelines and transactions](#pipelines-and-transactions)
+    - [Lua scripts](#lua-scripts)
 - [Pub / Sub](#pubsub)
-- [Blocking Commands](#blocking-commands)
-- [Lost Connections](#lost-connections)
-- [Adding Connections at Runtime](#adding-connections-at-runtime)
+- [Blocking commands](#blocking-commands)
+- [Lost connections](#lost-connections)
+- [Adding connections at runtime](#adding-connections-at-runtime)
 
 <a name="introduction"></a>
 ## Introduction
@@ -84,7 +84,7 @@ redis.add_connection("sessions", ConnectionConfig::cluster([
 A cluster has only database 0. Commands that touch several keys, and transactions, must keep their keys in one hash slot, so give related keys a hash tag, such as `{user:42}:name` and `{user:42}:email`. Cluster connections don't support [Pub / Sub](#pubsub) or [blocking commands](#blocking-commands).
 
 <a name="running-commands"></a>
-## Running Commands
+## Running commands
 
 Import the `Commands` trait, then call any Redis command as a method on a connection. This handler counts a post's views and returns the new count:
 
@@ -135,7 +135,7 @@ pub async fn show(Params(id): Params<i64>) -> laravel::Result<Json<Option<Prefer
 ```
 
 <a name="choosing-a-connection"></a>
-### Choosing a Connection
+### Choosing a connection
 
 `redis::default_connection()` returns the default connection, and `redis::connection` returns one by name:
 
@@ -151,7 +151,7 @@ reports.expire("report:42", 3600).await?;
 Every lookup of a name returns a handle to one connection that all requests share, so lookups are cheap. Look connections up where you use them, instead of keeping them in a struct. A lookup doesn't open the connection. Its first command does, so connection errors show up there.
 
 <a name="other-commands-and-return-types"></a>
-### Other Commands and Return Types
+### Other commands and return types
 
 To read a value as another type, such as bytes, call the method through `client::AsyncCommands`, which lets you choose the type:
 
@@ -170,7 +170,7 @@ let info: String = redis.command("CLIENT").arg("INFO").await?;
 ```
 
 <a name="pipelines-and-transactions"></a>
-## Pipelines and Transactions
+## Pipelines and transactions
 
 Sometimes you need to run hundreds of commands at once. Instead of waiting for a round trip to Redis for each one, the `pipeline` method sends them all together. Redis runs them in order, but other clients' commands may run between them. This pipeline resets the view counts of a thousand posts. Mark a command with `ignore` to leave its result out, and write `let () =` when you need no results:
 
@@ -199,7 +199,7 @@ let (user_visits, total_visits): (i64, i64) = redis::default_connection()?
 Redis runs a transaction's commands only once it receives the whole transaction, so one command can't use another's result. Use a Lua script for that.
 
 <a name="lua-scripts"></a>
-### Lua Scripts
+### Lua scripts
 
 A Lua script also runs as one atomic operation, and it can read values while it runs and decide what to do next. Pass the script to `eval`, then add keys with `key` and other values with `arg`. The script reads them as `KEYS` and `ARGV`. This script increments a counter, and increments a second counter once the first passes five:
 
@@ -270,7 +270,7 @@ To subscribe to several channels, pass a slice, such as `&["orders", "refunds"]`
 If a subscription loses its connection, it tries to reconnect for 30 seconds. If it can't, the stream ends, and so does your `while let` loop. Redis doesn't keep messages for subscribers, so a message published while the subscription reconnects is lost. For messages that must arrive, use a [queue](queues.md) instead.
 
 <a name="blocking-commands"></a>
-## Blocking Commands
+## Blocking commands
 
 Every request shares one connection per name. A blocking command such as `BLPOP` would make every other request's commands wait behind it, and a `WATCH` would apply to other requests' transactions. Run these commands on a dedicated connection instead. This one waits up to 5 seconds for an item on the `uploads` list, and returns the list's name and the item, or `None` when time runs out:
 
@@ -285,13 +285,13 @@ let upload: Option<[String; 2]> = worker.blpop("uploads", 5.0).await?;
 `dedicated` opens a new connection to the same server and database, with no response timeout, and closes it when you drop it. It never reconnects, so if it fails, open another one.
 
 <a name="lost-connections"></a>
-## Lost Connections
+## Lost connections
 
 When Redis restarts or fails over, the next command opens a new connection, so you don't reconnect yourself. A read such as `GET` that was running when the connection dropped runs once more. A write fails instead, because it may already have run. Handle errors from writes where retrying matters.
 
 <a name="managing-connections-at-runtime"></a>
 <a name="adding-connections-at-runtime"></a>
-## Adding Connections at Runtime
+## Adding connections at runtime
 
 Some connections aren't known until the application runs, such as one whose URL you load from your database. You may add or replace a connection from a `booted` hook in `src/app.rs`:
 

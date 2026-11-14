@@ -2,23 +2,23 @@
 
 - [Introduction](#introduction)
 - [Configuration](#configuration)
-    - [The Database Store](#the-database-store)
-    - [The Redis Store](#the-redis-store)
-    - [Failing Over](#failing-over)
-- [Using the Cache](#using-the-cache)
-    - [Retrieving Items](#retrieving-items)
-    - [Retrieve and Store](#retrieve-and-store)
-    - [Stale While Revalidate](#stale-while-revalidate)
-    - [Storing Items](#storing-items)
+    - [The database store](#the-database-store)
+    - [The Redis store](#the-redis-store)
+    - [Failing over](#failing-over)
+- [Using the cache](#using-the-cache)
+    - [Retrieving items](#retrieving-items)
+    - [Retrieve and store](#retrieve-and-store)
+    - [Stale while revalidate](#stale-while-revalidate)
+    - [Storing items](#storing-items)
     - [Counters](#counters)
-    - [Removing Items](#removing-items)
-    - [Memoizing Reads](#memoizing-reads)
-- [Atomic Locks](#atomic-locks)
-    - [Managing Locks](#managing-locks)
-    - [Managing Locks Across Processes](#managing-locks-across-processes)
-    - [Refreshing Locks](#refreshing-locks)
+    - [Removing items](#removing-items)
+    - [Memoizing reads](#memoizing-reads)
+- [Atomic locks](#atomic-locks)
+    - [Managing locks](#managing-locks)
+    - [Managing locks across processes](#managing-locks-across-processes)
+    - [Refreshing locks](#refreshing-locks)
 - [Logging](#logging)
-- [Custom Drivers](#custom-drivers)
+- [Custom drivers](#custom-drivers)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -86,7 +86,7 @@ fn cache(env: &Env) -> Cache {
 <a name="the-database-cache-table"></a>
 <a name="the-database-lock-table"></a>
 <a name="pruning-expired-entries"></a>
-### The Database Store
+### The database store
 
 The `database` store keeps values in a `cache` table and [locks](#atomic-locks) in a `cache_locks` table. The skeleton's migrations don't create them, so before you switch to the store, create both tables in a [migration](migrations.md):
 
@@ -126,7 +126,7 @@ cargo run -- cache:prune reports
 > Inside a [database transaction](database.md#transactions) on the store's connection, cache writes join the transaction, and a rollback discards them. To keep the cache out of your transactions, give the store its own connection with `DB_CACHE_CONNECTION`.
 
 <a name="the-redis-store"></a>
-### The Redis Store
+### The Redis store
 
 The `redis` store keeps values on the `cache` [Redis connection](redis.md#configuration) and locks on the `default` connection. Enable Laravel's `redis` Cargo feature, as the [Redis guide](redis.md) shows, then select the store:
 
@@ -140,7 +140,7 @@ CACHE_STORE=redis
 > Flushing the `redis` store deletes every key in its connection's Redis database, whoever wrote it. Give the `cache` connection a database of its own, as the default configuration does. When values and locks share a database, as on a [cluster](redis.md#clusters), a value and a lock with the same name are the same Redis key. Give them different names.
 
 <a name="failing-over"></a>
-### Failing Over
+### Failing over
 
 When the database that holds your cache goes down, every request that reads the cache fails too. A `failover` store keeps the cache working by trying other stores in order. When an operation fails on one store, the operation runs on the next. The built-in `failover` store uses the `database` store, then `memory`:
 
@@ -157,7 +157,7 @@ cache.add_store("failover", StoreConfig::failover(["redis", "database"]));
 Laravel logs a warning when a store starts failing. It doesn't copy values between the stores. [Locks](#atomic-locks) don't fail over. They always use the first store, so while it's down, taking a lock fails.
 
 <a name="using-the-cache"></a>
-## Using the Cache
+## Using the cache
 
 The functions in `laravel::cache` use the default store. To use another store, pass its name to `cache::store`, which returns a store with the same methods:
 
@@ -170,7 +170,7 @@ let report: Option<String> = cache::store("reports")?.get("monthly").await?;
 You may use the cache in handlers, middleware, commands, jobs, and anywhere else your application's code runs. To use it in a task you start yourself, start the task with [`laravel::task::spawn`](tasks.md#spawned-tasks) rather than `tokio::spawn`.
 
 <a name="retrieving-items"></a>
-### Retrieving Items
+### Retrieving items
 
 `get` returns a value as the type you ask for, or `None` when the key is missing or expired. `has` tells you whether a key has a value:
 
@@ -191,7 +191,7 @@ let names: Vec<Option<String>> = cache::many(["user:1:name", "user:2:name"]).awa
 ```
 
 <a name="retrieve-and-store"></a>
-### Retrieve and Store
+### Retrieve and store
 
 Most often, you'll want to read a value and compute it when it's missing. `remember` does both. It returns the cached value, or runs your callback and caches what the callback returns. This caches the titles of your published posts for an hour:
 
@@ -213,7 +213,7 @@ The callback returns a `laravel::Result`, so you may use `?` inside it. When the
 When several requests miss at the same time, each of them runs the callback. If the work must happen only once, use a [lock](#atomic-locks).
 
 <a name="stale-while-revalidate"></a>
-### Stale While Revalidate
+### Stale while revalidate
 
 With `remember`, the request that finds the value expired waits while the callback runs. When the callback takes seconds, that request is slow. `flexible` instead serves the old value while it computes a new one in the background. It takes how long the value stays fresh, and how long after that it may still serve the value:
 
@@ -233,7 +233,7 @@ The callback may run after the response is sent, so move or clone the values it 
 
 <a name="storing-items"></a>
 <a name="values-and-expiration"></a>
-### Storing Items
+### Storing items
 
 `put` stores a value for a length of time. Every value has a lifetime, so give a value that rarely changes a long one:
 
@@ -278,7 +278,7 @@ let hits = cache::increment_or_add("hits:203.0.113.7", 1, 1.minute()).await?;
 
 <a name="removing-items"></a>
 <a name="clearing-the-cache"></a>
-### Removing Items
+### Removing items
 
 `forget` removes a key. `flush` removes every value in the store:
 
@@ -303,7 +303,7 @@ cargo run -- cache:clear reports
 Each process has its own `memory` store, so `cache:clear` can't reach the one in your running server. Restart the server instead.
 
 <a name="memoizing-reads"></a>
-### Memoizing Reads
+### Memoizing reads
 
 When one request reads the same key several times, such as a settings value that several parts of a page need, `cache::memo()` saves the trips to the store. It returns the default store, and remembers what it reads for the rest of the request:
 
@@ -319,12 +319,12 @@ let theme: Option<String> = cache.get("settings:theme").await?; // Doesn't...
 For another store, call `memo` on it: `cache::store("reports")?.memo()`. When you write a key, the memo forgets what it remembered for that key, so a request always reads its own writes.
 
 <a name="atomic-locks"></a>
-## Atomic Locks
+## Atomic locks
 
 Sometimes only one process should do a piece of work at a time, such as generating a report that several requests ask for at once. A lock lets the first process claim the work, and tells the others that it's taken. Every process that uses a `database` or `redis` store shares its locks. The `memory` store's locks cover only one process, and the `discard` store's locks exclude nothing.
 
 <a name="managing-locks"></a>
-### Managing Locks
+### Managing locks
 
 `cache::lock` takes a name and how long to hold the lock once you take it. `acquire` tries to take the lock and tells you whether it did:
 
@@ -393,7 +393,7 @@ match lock.block(5.seconds()).await {
 To protect a [database transaction](database.md#transactions) with a lock, take the lock first and run the transaction inside it, so the lock is released only after the commit.
 
 <a name="managing-locks-across-processes"></a>
-### Managing Locks Across Processes
+### Managing locks across processes
 
 Sometimes you take a lock in one process and release it in another. For example, a handler may take a lock and dispatch a [queued job](queues.md) that releases the lock when it finishes. This handler passes the lock's `owner` token to the `ProcessPodcast` job below:
 
@@ -443,7 +443,7 @@ impl ProcessPodcast {
 To release a lock whoever holds it, call `force_release`.
 
 <a name="refreshing-locks"></a>
-### Refreshing Locks
+### Refreshing locks
 
 For long work, take a short lock and extend it as the work makes progress, rather than guessing a long time up front. `refresh` extends the lock by its original time from now, and returns `false` when the lock has expired or someone else holds it:
 
@@ -485,7 +485,7 @@ LOG_LEVEL=info,laravel::cache=debug
 
 <a name="custom-drivers"></a>
 <a name="several-stores-one-driver"></a>
-## Custom Drivers
+## Custom drivers
 
 To keep values in a backend that Laravel has no driver for, such as Memcached, write a driver. A driver is a type that implements `laravel::cache::Store`, which keeps encoded string values by key. The cache handles serialization, prefixes, lifetimes, and logging for you:
 

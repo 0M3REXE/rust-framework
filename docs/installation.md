@@ -1,11 +1,11 @@
 # Installation
 
 - [Meet Laravel](#meet-laravel)
-- [Creating an Application](#creating-an-application)
-    - [Databases and Migrations](#databases-and-migrations)
-    - [Running the Application](#running-the-application)
-- [Running in Production](#running-in-production)
-- [Next Steps](#next-steps)
+- [Creating an application](#creating-an-application)
+    - [Databases and migrations](#databases-and-migrations)
+    - [Running the application](#running-the-application)
+- [Running in production](#running-in-production)
+- [Next steps](#next-steps)
 
 <a name="meet-laravel"></a>
 ## Meet Laravel
@@ -15,7 +15,7 @@ Laravel for Rust is a full-stack web application framework. Every web applicatio
 Laravel is built on [Axum](https://docs.rs/axum), so any Axum extractor or Tower layer works in your application. Most of the time, you'll use Laravel's own router, request, middleware, and test client. When you need Axum directly, Laravel re-exports it as `laravel::axum`.
 
 <a name="creating-an-application"></a>
-## Creating an Application
+## Creating an application
 
 New applications start from the `laravel-rust-skeleton` application skeleton, which comes set up with [Inertia](inertia.md), React, TypeScript, Tailwind, and [Vite Plus](https://viteplus.dev/).
 
@@ -36,7 +36,7 @@ Your `.env` file holds the settings that change between your machine and your se
 > The skeleton's library is always named `app`, whatever you call your project, so your imports start with `app::`. To rename your project, change the `name` in the `[package]` section of `Cargo.toml`.
 
 <a name="databases-and-migrations"></a>
-### Databases and Migrations
+### Databases and migrations
 
 Your application stores its users and queued jobs in a database, so set one up before you start the application. The skeleton uses PostgreSQL, with a `laravel` database on your machine:
 
@@ -63,7 +63,7 @@ DATABASE_URL=sqlite://storage/app/database.sqlite?mode=rwc
 The `?mode=rwc` option tells SQLite to create the file the first time your application connects. The skeleton's migrations use the [schema builder](schema.md), so they run unchanged on each of these databases. The [database guide](database.md#configuration) covers connections in detail.
 
 <a name="running-the-application"></a>
-### Running the Application
+### Running the application
 
 Install your frontend dependencies, then start your application, a queue worker, and Vite Plus together:
 
@@ -81,7 +81,7 @@ To run one process on its own, use `npm run dev:server`, `npm run dev:queue`, or
 To check your frontend's formatting, lint rules, and types, run `npm run check`. To apply the fixes it can make, run `npm run check:fix`.
 
 <a name="running-in-production"></a>
-## Running in Production
+## Running in production
 
 When you're ready to see how your application runs in production, stop Vite, build your frontend assets, and run the application in release mode:
 
@@ -100,7 +100,7 @@ Start your application from its root directory, or tell it where its files are w
 The skeleton includes a [health route](routing.md#the-health-route) at `/up` for your load balancer. When the server [shuts down](console.md#stopping-gracefully), it gives requests in progress time to finish.
 
 <a name="next-steps"></a>
-## Next Steps
+## Next steps
 
 Now that your application is running, you may be wondering what to learn next. Start with these guides to see how a Laravel application fits together:
 

@@ -1,35 +1,35 @@
 # Database: Model Relationships
 
 - [Introduction](#introduction)
-- [Declaring Relationships](#declaring-relationships)
-    - [Belongs To](#belongs-to)
-    - [Has One and Has Many](#has-one-and-has-many)
-    - [Belongs to Many](#belongs-to-many)
-    - [Has One of Many](#has-one-of-many)
-    - [Filtered Relationships](#filtered-relationships)
-    - [Has One Through and Has Many Through](#has-many-through)
-- [Querying Related Models](#querying-related-models)
-- [Filtering by Related Rows](#filtering-by-related-rows)
-    - [Filtering by the Number of Related Rows](#filtering-by-the-number-of-related-rows)
-- [Eager Loading](#eager-loading)
-    - [Nested Eager Loading](#nested-eager-loading)
-    - [Constraining Eager Loads](#constraining-eager-loads)
-    - [Counting Related Rows](#counting-related-rows)
-    - [Sums, Extremes, Averages, and Existence](#other-aggregate-functions)
-    - [Loading Into Models You Already Have](#loading-into-models-you-already-have)
-    - [Reading Loaded Relationships](#reading-loaded-relationships)
-- [Creating and Updating Related Models](#creating-related-models)
-- [Attaching and Syncing Join Rows](#attaching-and-syncing-join-rows)
-- [Reading Join-Row Columns](#reading-join-row-columns)
-    - [Filtering and Ordering by Join-Row Columns](#filtering-by-join-row-columns)
-    - [Writing Join-Row Columns](#writing-join-row-columns)
-- [Polymorphic Relationships](#polymorphic-relationships)
-    - [Declaring Polymorphic Relationships](#declaring-polymorphic-relationships)
-    - [Loading Polymorphic Relationships](#loading-polymorphic-relationships)
-    - [Filtering by the Model a Relationship Refers To](#filtering-polymorphic-relationships)
-    - [Writing Polymorphic Relationships](#writing-polymorphic-relationships)
-    - [Many-to-Many Polymorphic Relationships](#many-to-many-polymorphic-relationships)
-- [Serializing Relationships](#serializing-relationships)
+- [Declaring relationships](#declaring-relationships)
+    - [Belongs to](#belongs-to)
+    - [Has one and has many](#has-one-and-has-many)
+    - [Belongs to many](#belongs-to-many)
+    - [Has one of many](#has-one-of-many)
+    - [Filtered relationships](#filtered-relationships)
+    - [Has one through and has many through](#has-many-through)
+- [Querying related models](#querying-related-models)
+- [Filtering by related rows](#filtering-by-related-rows)
+    - [Filtering by the number of related rows](#filtering-by-the-number-of-related-rows)
+- [Eager loading](#eager-loading)
+    - [Nested eager loading](#nested-eager-loading)
+    - [Constraining eager loads](#constraining-eager-loads)
+    - [Counting related rows](#counting-related-rows)
+    - [Sums, extremes, averages, and existence](#other-aggregate-functions)
+    - [Loading into models you already have](#loading-into-models-you-already-have)
+    - [Reading loaded relationships](#reading-loaded-relationships)
+- [Creating and updating related models](#creating-related-models)
+- [Attaching and syncing join rows](#attaching-and-syncing-join-rows)
+- [Reading join-row columns](#reading-join-row-columns)
+    - [Filtering and ordering by join-row columns](#filtering-by-join-row-columns)
+    - [Writing join-row columns](#writing-join-row-columns)
+- [Polymorphic relationships](#polymorphic-relationships)
+    - [Declaring polymorphic relationships](#declaring-polymorphic-relationships)
+    - [Loading polymorphic relationships](#loading-polymorphic-relationships)
+    - [Filtering by the model a relationship refers to](#filtering-polymorphic-relationships)
+    - [Writing polymorphic relationships](#writing-polymorphic-relationships)
+    - [Many-to-many polymorphic relationships](#many-to-many-polymorphic-relationships)
+- [Serializing relationships](#serializing-relationships)
 
 <a name="introduction"></a>
 ## Introduction
@@ -111,7 +111,7 @@ pub async fn show(Params(id): Params<i64>) -> laravel::Result<inertia::Response>
 Reading a relationship field never runs a query. Every query has an `.await`, so you can always see where one runs.
 
 <a name="declaring-relationships"></a>
-## Declaring Relationships
+## Declaring relationships
 
 Mark a field with a relationship attribute, and give it the matching type:
 
@@ -133,7 +133,7 @@ Mark a field with a relationship attribute, and give it the matching type:
 A relationship field isn't a column. A query returns each model with its relationships unloaded, until you ask for them with [eager loading](#eager-loading).
 
 <a name="belongs-to"></a>
-### Belongs To
+### Belongs to
 
 A `#[belongs_to]` relationship reads a foreign key column of this model. By default, the foreign key is the field's name followed by `_id`, and it holds the related model's key, so `user` reads `user_id`:
 
@@ -165,7 +165,7 @@ pub author: BelongsTo<User>,
 ```
 
 <a name="has-one-and-has-many"></a>
-### Has One and Has Many
+### Has one and has many
 
 A `#[has_many]` relationship is the other side of a `#[belongs_to]`. A user has many posts, and each post's `user_id` column holds the user's key. By default, the foreign key is this model's name in snake case followed by `_id`, such as `user_id` for `User` and `blog_post_id` for `BlogPost`. To give the skeleton's `User` its posts, add a field:
 
@@ -204,7 +204,7 @@ pub authored_posts: HasMany<Post>,
 ```
 
 <a name="belongs-to-many"></a>
-### Belongs to Many
+### Belongs to many
 
 Some relationships go both ways. A post has many tags, and each tag is on many posts. A `#[belongs_to_many]` relationship links two models like these through a join table, where each row holds one key of each model:
 
@@ -269,7 +269,7 @@ pub roles: BelongsToMany<Role>,
 ```
 
 <a name="has-one-of-many"></a>
-### Has One of Many
+### Has one of many
 
 Sometimes a model has many related models, but you often need only one of them, such as a user's latest order. Declare a `#[has_one]` with `latest_of_many`, next to the `#[has_many]`:
 
@@ -317,7 +317,7 @@ let waiting = User::query()
 The same goes for [constrained eager loads](#constraining-eager-loads). `User::latest_order.query(|orders| orders.filter(..))` loads the latest order only when it meets the filter. To declare the latest order that meets a condition, such as the latest paid order, give the relationship a [`filter`](#filtered-relationships), which applies before the pick.
 
 <a name="filtered-relationships"></a>
-### Filtered Relationships
+### Filtered relationships
 
 Some relationships hold only some of the related rows, such as a user's published posts or the roles a user administers. Give the relationship a `filter`, a condition that every related row meets, and declare it next to the relationship that holds them all:
 
@@ -367,7 +367,7 @@ The writes of a filtered `#[belongs_to_many]`, `detach`, `sync`, `toggle`, and `
 The filter applies wherever the relationship does. `#[has_one(latest_of_many, filter = !Post::published_at.is_null())]` holds the latest published post, a [through relationship](#has-many-through) such as `#[has_many_through(User::published_posts, Post::comments)]` reads only the comments on published posts, and a [nested route binding](models.md#nested-models) scoped through a filtered relationship binds only a row that meets the filter.
 
 <a name="has-many-through"></a>
-### Has One Through and Has Many Through
+### Has one through and has many through
 
 A through relationship reaches distant rows through an intermediate model. Say a project has many environments, and each environment has many deployments. A project has no column that deployments refer to, but its deployments are the deployments of its environments:
 
@@ -428,7 +428,7 @@ let deployments = project.deployments().filter(Environment::name.eq("production"
 A through relationship only reads, since it can't choose which environment a new deployment belongs to. To create a deployment, create it through its environment, as in `create!(environment.deployments() { .. })`. A create through `project.deployments()` fails before it inserts anything, with an error that names `Environment::deployments`.
 
 <a name="querying-related-models"></a>
-## Querying Related Models
+## Querying related models
 
 The relationship method returns a query of the related rows. `user.posts()` is a `db::Builder<Post>` that already keeps only this user's posts, so every [query builder](queries.md) clause works on it. This handler lists the signed-in user's drafts, newest first:
 
@@ -463,7 +463,7 @@ let tags = post.tags().query().order_by(Tag::name).get().await?;
 ```
 
 <a name="filtering-by-related-rows"></a>
-## Filtering by Related Rows
+## Filtering by related rows
 
 You may want only the models that have related rows, such as the users who have written a post. Pass the relationship to `has`:
 
@@ -500,7 +500,7 @@ let users = User::query()
 ```
 
 <a name="filtering-by-the-number-of-related-rows"></a>
-### Filtering by the Number of Related Rows
+### Filtering by the number of related rows
 
 Sometimes one related row isn't enough, such as when a leaderboard lists only the users who have written three or more posts. `User::posts.count()` is the number of a user's posts, and you compare it with a number to get a condition:
 
@@ -535,7 +535,7 @@ let busiest = User::query().order_by(User::posts.count().desc()).limit(10).get()
 The count takes `eq`, `ne`, `lt`, `le`, `gt`, `ge`, and `between`, each with a whole number.
 
 <a name="eager-loading"></a>
-## Eager Loading
+## Eager loading
 
 Say you list 25 posts with each author's name. If you queried each post's author in the loop, you'd run 26 queries: one for the posts and one for each author. Eager loading needs two. `with` loads a relationship into every model a query returns:
 
@@ -552,7 +552,7 @@ for post in &posts {
 The query of posts runs first. Then one query loads the users of all those posts, and puts each user in its post's `user` field. To load several relationships, pass them as a tuple, such as `.with((Post::user, Post::comments))`. Each relationship runs its own query.
 
 <a name="nested-eager-loading"></a>
-### Nested Eager Loading
+### Nested eager loading
 
 To load the relationships of the related models, call `with` on the relationship. This loads each user's posts, and each post's comments and tags:
 
@@ -566,7 +566,7 @@ let users = User::query()
 ```
 
 <a name="constraining-eager-loads"></a>
-### Constraining Eager Loads
+### Constraining eager loads
 
 To load only some related models, pass a closure to the relationship's `query`. The closure adds clauses to the query that loads them. This loads each user's three newest published posts:
 
@@ -586,7 +586,7 @@ A `limit` or `offset` applies to each user's posts, not to all the posts togethe
 `with` and `query` chain in either order, so `User::posts.with(Post::comments).query(|posts| posts.limit(3))` loads the comments of each user's three posts.
 
 <a name="counting-related-rows"></a>
-### Counting Related Rows
+### Counting related rows
 
 To show how many comments each post has without loading them, use `with_count`, then read the number with the relationship field's `count()`:
 
@@ -612,7 +612,7 @@ let posts = Post::query()
 ```
 
 <a name="other-aggregate-functions"></a>
-### Sums, Extremes, Averages, and Existence
+### Sums, extremes, averages, and existence
 
 Besides counting, you may add up, average, or pick the largest or smallest value of a related model's column, without loading the related models. A list of authors may show each author's total votes across their posts, and when they last published. Pass the relationship and the related model's column to `with_sum`, `with_max`, `with_min`, or `with_avg`, then read the value back with the method of the same name on the relationship field:
 
@@ -654,7 +654,7 @@ A constrained relationship works with each of these, as it does with `with_count
 A model query has no `select` or `add_select`, because a model reads only its own columns. When a page needs other values from the database, these methods cover the common cases. For anything else, query with [`db::table`](queries.md#retrieving-rows) and map the rows into a struct that derives `db::FromRow`.
 
 <a name="loading-into-models-you-already-have"></a>
-### Loading Into Models You Already Have
+### Loading into models you already have
 
 When you already have a model, such as one from [route model binding](models.md#route-model-binding), `load` loads its relationships. It also works on a `Vec` or slice of models, and takes what `with` takes, including a tuple:
 
@@ -721,7 +721,7 @@ user.posts.load_count(Post::comments).await?;
 A model that holds only a relationship's count from [`with_count`](#counting-related-rows) doesn't hold the relationship, so `load_missing` loads it. A constrained relationship's clauses apply only to the models that `load_missing` loads into. A model that already holds the relationship keeps it as it is, even when another query loaded it. To replace it, use `load`.
 
 <a name="reading-loaded-relationships"></a>
-### Reading Loaded Relationships
+### Reading loaded relationships
 
 A loaded relationship field reads like its value. A `BelongsTo<User>` reads like a `User`, and a `HasMany<Comment>` like a slice of comments:
 
@@ -755,7 +755,7 @@ When loading depends on a condition, use the methods that don't panic:
 Reading a value the query didn't compute panics too, and names the call to add, such as `` add `.with_max(User::posts, Post::votes)` to the query ``.
 
 <a name="creating-related-models"></a>
-## Creating and Updating Related Models
+## Creating and updating related models
 
 To add a comment to a post, pass the post's `comments()` query to `create!`, followed by the comment's fields. The create sets the comment's `post_id` to the post's key:
 
@@ -808,7 +808,7 @@ update!(post { user: &user }).await?;
 The update sets `user_id` to the user's key, and puts the user in `post.user`, so you can read `post.user` without loading it.
 
 <a name="attaching-and-syncing-join-rows"></a>
-## Attaching and Syncing Join Rows
+## Attaching and syncing join rows
 
 A `#[belongs_to_many]` method also writes the join table. When a user saves a post with the tags they picked, `sync` links exactly those tags:
 
@@ -875,7 +875,7 @@ if !changes.attached.is_empty() {
 ```
 
 <a name="reading-join-row-columns"></a>
-## Reading Join-Row Columns
+## Reading join-row columns
 
 A join table often holds more than the two keys. A user's role may expire, so `role_user` has an `expires_at` column next to `user_id` and `role_id`, and the admin page shows each role with its expiry. To read these columns with the related models, describe them in a struct marked `#[join_row]`, with a field per column:
 
@@ -971,7 +971,7 @@ let expires_at = user
 `user.roles().get()` still returns plain roles.
 
 <a name="filtering-by-join-row-columns"></a>
-### Filtering and Ordering by Join-Row Columns
+### Filtering and ordering by join-row columns
 
 `#[join_row]` gives the struct a typed column per field, such as `Membership::expires_at`. It works in every query that already joins the join table: the relationship's own query, the clauses of an eager load, `has_where`, `doesnt_have_where`, and `with_count`. A scope on the join row names a filter you use often, and a method on the join row checks one row you've loaded:
 
@@ -1034,7 +1034,7 @@ let newest: Vec<String> = user
 ```
 
 <a name="writing-join-row-columns"></a>
-### Writing Join-Row Columns
+### Writing join-row columns
 
 To set a join row's columns in `attach`, `sync`, `toggle`, and `update_join_row`, pair the related model with `joined!`, followed by the join row's name and its columns. The compiler checks each column's name and the type of its value. As in a struct literal, a variable with the column's name may stand alone, as `level` does here:
 
@@ -1117,7 +1117,7 @@ let role = db::transaction(async |_| {
 ```
 
 <a name="polymorphic-relationships"></a>
-## Polymorphic Relationships
+## Polymorphic relationships
 
 Sometimes one kind of model belongs to more than one kind of parent. Say your application lets users comment on both blog posts and videos. Rather than a `comments` table for each, a polymorphic relationship keeps every comment in one table, and each row says which kind of model it belongs to and which one.
 
@@ -1137,7 +1137,7 @@ tx.schema()
 `morphs("commentable")` adds `commentable_type`, a string, and `commentable_id`, a big integer. Use `uuid_morphs` or `ulid_morphs` when the parents have UUID or ULID keys, and the `nullable_` forms when a row may belong to nothing.
 
 <a name="declaring-polymorphic-relationships"></a>
-### Declaring Polymorphic Relationships
+### Declaring polymorphic relationships
 
 First, list the models a comment may belong to as an enum, and mark it `#[morph]`. Each variant holds one model:
 
@@ -1204,7 +1204,7 @@ pub struct Post {
 `#[morph_one]` works the same way for a parent with at most one related row, such as a post's cover image. Both read like `#[has_many]` and `#[has_one]`: `post.comments` holds the loaded comments, `post.comments()` queries them, and `Post::comments` works with `with`, `has`, and `with_count`. They read only the rows whose type column holds the parent's morph name, so a video's comments never show up under the post with the same key. `local_key` names another column of the parent, as `#[has_many]` does, and `#[morph_one]` takes [`latest_of_many`](#has-one-of-many) and the other options that pick one of many rows.
 
 <a name="loading-polymorphic-relationships"></a>
-### Loading Polymorphic Relationships
+### Loading polymorphic relationships
 
 Load a `#[morph_to]` relationship with `with`, like any other. The field derefs to the enum, so match on it to reach the model:
 
@@ -1248,7 +1248,7 @@ let comments = Comment::query()
 `query::<Post>(..)` adds clauses to one model's query, as `query` does for other relationships, such as `Comment::commentable.query::<Post>(|posts| posts.with(Post::user))`. `load` and `load_missing` take the same values, and `comment.commentable().first()` reads one comment's parent without loading it into the field. A `#[morph_to]` relationship refers to one row, so passing one to `with_count` fails to compile. Filter with `has` instead.
 
 <a name="filtering-polymorphic-relationships"></a>
-### Filtering by the Model a Relationship Refers To
+### Filtering by the model a relationship refers to
 
 `has(Comment::commentable)` keeps the comments whose parent exists, and `doesnt_have` keeps the rest. To filter by the parent's columns, narrow the relationship to one model with `of`. That model's columns are the only ones the condition can name:
 
@@ -1282,7 +1282,7 @@ let comments = Comment::query().filter(Comment::commentable.is(&post)).get().awa
 On the parent's side, `post.comments()` gives the same rows. To filter by type without a model, compare the type column with `MorphType::of`, as in `Comment::commentable_type.eq(MorphType::of::<Video>())`.
 
 <a name="writing-polymorphic-relationships"></a>
-### Writing Polymorphic Relationships
+### Writing polymorphic relationships
 
 Creating a comment through its parent's relationship sets both columns:
 
@@ -1346,7 +1346,7 @@ pub async fn update(mut image: Image, Valid(input): Valid<ImageOwner>) -> larave
 `find` returns `None` when no row of that model has the key.
 
 <a name="many-to-many-polymorphic-relationships"></a>
-### Many-to-Many Polymorphic Relationships
+### Many-to-many polymorphic relationships
 
 Tags are a common use of a polymorphic many-to-many relationship. A post has many tags and a video has many tags, and each tag belongs to many posts and many videos. One `taggables` join table holds every link, with the tag's key and the type and key of the model it tags:
 
@@ -1428,7 +1428,7 @@ let tag = create!(post.tags() { name: "Tutorial" }).await?;
 As with `#[belongs_to_many]`, the second type parameter is optional. `MorphToMany<Tag, Tagging>` holds each tag with its row in `join`, where `tag.join.taggable.morph()` and `tag.join.taggable.key()` read the pair. Without it, `MorphToMany<Tag>` holds the tags alone, and it still writes the join row's other columns, such as its timestamps, because the attribute names the join row. [`joined!`](#writing-join-row-columns) writes those columns. The relationship writes the pair itself, so `joined!` has no field for it.
 
 <a name="serializing-relationships"></a>
-## Serializing Relationships
+## Serializing relationships
 
 When you serialize a model, a loaded relationship serializes under its field's name, and a `with_count` count under the field's name with `_count` added. `with_exists` adds `_exists`, and the other aggregates add the function and the column, such as `posts_sum_votes` and `posts_max_published_at`. An unloaded relationship is left out, so a page gets only what you loaded:
 

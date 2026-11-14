@@ -1,26 +1,26 @@
 # Package Development
 
 - [Introduction](#introduction)
-- [Creating a Package](#creating-a-package)
-- [Service Providers](#service-providers)
-- [Installing a Package](#installing-a-package)
-    - [Adding the Crate](#adding-the-crate)
-    - [Enabling Package Features](#enabling-package-features)
-    - [Registering the Provider](#registering-the-provider)
+- [Creating a package](#creating-a-package)
+- [Service providers](#service-providers)
+- [Installing a package](#installing-a-package)
+    - [Adding the crate](#adding-the-crate)
+    - [Enabling package features](#enabling-package-features)
+    - [Registering the provider](#registering-the-provider)
 - [Configuration](#configuration)
 - [Services](#services)
 - [Routes](#routes)
 - [Middleware](#middleware)
 - [Views](#views)
 - [Assets](#assets)
-    - [Building Assets With Vite](#building-assets-with-vite)
+    - [Building assets with Vite](#building-assets-with-vite)
 - [Migrations](#migrations)
 - [Commands](#commands)
 - [Errors](#errors)
 - [Logging](#logging)
-- [Head Metadata](#head-metadata)
-- [Checks at Boot](#checks-at-boot)
-- [Testing Packages](#testing-packages)
+- [Head metadata](#head-metadata)
+- [Checks at boot](#checks-at-boot)
+- [Testing packages](#testing-packages)
 
 <a name="introduction"></a>
 ## Introduction
@@ -32,7 +32,7 @@ Many crates, such as `reqwest` and `chrono`, work in any Rust program, and you a
 The examples on this page build `example-package`, a package that serves inspiring quotes. It adds configuration, a service, routes, middleware, a view, and a stylesheet to the applications that install it.
 
 <a name="creating-a-package"></a>
-## Creating a Package
+## Creating a package
 
 Create a library crate with `cargo new --lib`, then add Laravel to its dependencies with the default features turned off:
 
@@ -44,7 +44,7 @@ laravel-rust = { path = "../rust-framework", default-features = false }
 Cargo combines the features that every crate turns on, so a package that keeps the defaults turns on Inertia and MiniJinja in every application that installs it. Enable `inertia` only if your package uses `laravel::inertia`, and `minijinja` only if it uses the MiniJinja engine directly. A package with [migrations](#migrations) needs the `database` feature. For now, packages depend on the framework by path.
 
 <a name="service-providers"></a>
-## Service Providers
+## Service providers
 
 Everything your package adds to an application goes through its service provider, a struct that implements `ServiceProvider`:
 
@@ -75,12 +75,12 @@ impl ServiceProvider for InspireServiceProvider {
 Each method is optional. Most of what a package adds goes in `register`, through builders such as `app.routing()` and `app.views()`. The sections below show the builders one at a time, but your provider calls them all from one `register` method. [Service providers](providers.md) covers every builder and the order in which the methods run.
 
 <a name="installing-a-package"></a>
-## Installing a Package
+## Installing a package
 
 Installing a package takes two steps: add the crate to your application, then register its service provider.
 
 <a name="adding-the-crate"></a>
-### Adding the Crate
+### Adding the crate
 
 From your application's directory, add the package with `cargo add`:
 
@@ -96,7 +96,7 @@ example-package = "0.1.0"
 ```
 
 <a name="enabling-package-features"></a>
-### Enabling Package Features
+### Enabling package features
 
 Some packages put optional parts behind Cargo features, so applications that don't use them don't compile them. For example, `example-package` might keep a PDF export of its quotes behind a `pdf` feature. The package's README lists its features. Turn on the ones you need with `--features`:
 
@@ -113,7 +113,7 @@ example-package = { version = "0.1.0", features = ["pdf"] }
 You don't need to turn on Laravel features for a package. The package turns on the framework features it uses, and Cargo combines them with your application's.
 
 <a name="registering-the-provider"></a>
-### Registering the Provider
+### Registering the provider
 
 Register the package's provider in `src/app.rs` with `with_providers`:
 
@@ -301,7 +301,7 @@ Link to an asset with [`vendor_asset`](urls.md#package-assets), in Rust or in a 
 The URL includes a hash of the file, as in `/vendor/inspire/inspire.css?id=34b6aba9…`, so browsers may cache it and still pick up each new version. An application may replace one of your assets by placing its own file in `public/vendor/inspire`.
 
 <a name="building-assets-with-vite"></a>
-### Building Assets With Vite
+### Building assets with Vite
 
 A package may build its JavaScript and CSS with its own Vite setup. Build them before you publish, include the built files in the crate, and embed them like any other assets. Applications that use your package don't need Node or Vite.
 
@@ -344,7 +344,7 @@ fn register(&self, app: &mut Registrar) {
 ```
 
 <a name="including-the-build-in-the-published-crate"></a>
-#### Including the Build in the Published Crate
+#### Including the build in the published crate
 
 `embed!` reads the built files when an application compiles your package, so your published crate must include them, even if Git ignores `dist`. List every file your crate needs in the `include` list of your `[package]` section:
 
@@ -435,7 +435,7 @@ fn register(&self, app: &mut Registrar) {
 Here, `TelemetryConfig` is the package's config section, and `telemetry_layer` builds its layer. The layer receives every event that the application's log channels receive. See [Sending logs elsewhere](logging.md#sending-logs-elsewhere) for more.
 
 <a name="head-metadata"></a>
-## Head Metadata
+## Head metadata
 
 To add tags of your own to every page, such as a theme color, merge them into the [head metadata](head.md) defaults through `app.head()`:
 
@@ -451,7 +451,7 @@ fn register(&self, app: &mut Registrar) {
 The application's `with_head` runs after every package, so its settings win.
 
 <a name="checks-at-boot"></a>
-## Checks at Boot
+## Checks at boot
 
 A provider's `boot` method runs when the application boots, and returning an error stops the application from starting. Use it to catch a configuration mistake at deploy time, rather than on the first request. When its header is on, the quotes package refuses to start if a quote can't be sent in a header:
 
@@ -477,7 +477,7 @@ async fn boot(&self, app: &Container) -> laravel::Result<()> {
 The startup error names your provider, so the developer knows which package to look at.
 
 <a name="testing-packages"></a>
-## Testing Packages
+## Testing packages
 
 A package's tests build a small application around the package, the same way a real application uses it:
 

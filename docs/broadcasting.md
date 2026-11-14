@@ -2,20 +2,20 @@
 
 - [Introduction](#introduction)
 - [Configuration](#configuration)
-- [Broadcasting Events](#broadcasting-events)
+- [Broadcasting events](#broadcasting-events)
     - [Channels](#channels)
-    - [The Payload](#the-payload)
-    - [Custom Broadcasts](#custom-broadcasts)
-- [Authorizing Subscriptions](#authorizing-subscriptions)
-- [Receiving Broadcasts](#receiving-broadcasts)
+    - [The payload](#the-payload)
+    - [Custom broadcasts](#custom-broadcasts)
+- [Authorizing subscriptions](#authorizing-subscriptions)
+- [Receiving broadcasts](#receiving-broadcasts)
     - [Installing Echo](#installing-echo)
-    - [Listening for Events](#listening-for-events)
-    - [Public and Presence Channels](#public-and-presence-channels)
-    - [Client Events](#client-events)
-    - [Connection Status](#connection-status)
-- [Dispatch Options](#dispatch-options)
-- [One-Off Broadcasts](#one-off-broadcasts)
-- [Queues and Transactions](#delivery-and-transactions)
+    - [Listening for events](#listening-for-events)
+    - [Public and presence channels](#public-and-presence-channels)
+    - [Client events](#client-events)
+    - [Connection status](#connection-status)
+- [Dispatch options](#dispatch-options)
+- [One-off broadcasts](#one-off-broadcasts)
+- [Queues and transactions](#delivery-and-transactions)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -55,7 +55,7 @@ Keep `REVERB_APP_SECRET` on the server. The browser needs only the application k
 Laravel delivers broadcasts through your [queue](queues.md), so run a [queue worker](queues.md#running-the-worker) whenever you expect broadcasts to reach the browser, in development too. Until a worker runs, broadcasts wait in the queue. `BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE` choose the queue connection and the queue for broadcasts. They default to your default queue connection and its default queue. To publish without the queue, see [Queues and transactions](#delivery-and-transactions).
 
 <a name="broadcasting-events"></a>
-## Broadcasting Events
+## Broadcasting events
 
 Any [event](events.md#defining-events) may broadcast. Name its channels in its `#[event(broadcast(..))]` attribute. This `OrderShipped` event broadcasts on a private channel for its order:
 
@@ -109,7 +109,7 @@ Use private channels for anything about one user or one order, because anyone ma
 The event's name defaults to the struct's name, such as `OrderShipped`, and `name` replaces it. To listen for a name that contains dots, Echo needs a leading dot, as in `'.order.shipped'`. [Listening for events](#listening-for-events) explains why.
 
 <a name="the-payload"></a>
-### The Payload
+### The payload
 
 The payload holds the event's `pub` fields, and leaves out private and `pub(crate)` fields, so `internal_note` above never reaches the browser. Each `pub` field must implement `Serialize`. To leave out a `pub` field, or to rename one, mark it:
 
@@ -128,7 +128,7 @@ pub struct OrderShipped {
 Every subscriber receives the same payload, so broadcast only what every subscriber may see.
 
 <a name="custom-broadcasts"></a>
-### Custom Broadcasts
+### Custom broadcasts
 
 When the attribute isn't enough, such as for a payload with its own shape, or for an update that only some dispatches should broadcast, write `#[event(broadcast)]` and implement `Broadcast` yourself. `broadcast_on` returns the channels, and you may also implement `broadcast_with` for the payload, `broadcast_as` for the name, and `broadcast_when` to skip some dispatches:
 
@@ -163,7 +163,7 @@ impl Broadcast for OrderUpdated {
 `broadcast_with` returns a JSON object. When `broadcast_when` returns `false`, Laravel skips only the broadcast, and the event's listeners still run. To send new values for Inertia's live props, implement `broadcast_props`, as [Inertia](inertia.md#broadcast-new-values) describes.
 
 <a name="authorizing-subscriptions"></a>
-## Authorizing Subscriptions
+## Authorizing subscriptions
 
 Before a browser subscribes to a private or presence channel, Echo asks your application whether the current user may subscribe. The skeleton registers its channels in `src/routes/channels.rs`, and `src/app.rs` passes them to `routing.channels`, which answers Echo's requests at `POST /broadcasting/auth`. Each channel takes a pattern and a callback, which may take the same arguments as a [handler](handlers.md), such as `Auth`, `Params`, and models.
 
@@ -212,7 +212,7 @@ A callback binds a model as a handler does, from the [route parameter](models.md
 The skeleton registers an `example-channel` that returns `true`. Replace it with your application's channels.
 
 <a name="receiving-broadcasts"></a>
-## Receiving Broadcasts
+## Receiving broadcasts
 
 In the browser, [Laravel Echo](https://github.com/laravel/echo) subscribes to channels and listens for events. Echo provides hooks for React, which the skeleton uses.
 
@@ -252,7 +252,7 @@ By default, Echo prefixes every event name with an `App.Events` namespace, which
 Finally, rebuild your assets with `npm run build`, or run `npm run dev` while you develop.
 
 <a name="listening-for-events"></a>
-### Listening for Events
+### Listening for events
 
 Call `useEcho` in a component with the channel name, the event name, and a callback. Echo sends the authorization request for the private channel, and leaves the channel when the component unmounts:
 
@@ -310,7 +310,7 @@ leaveChannel();
 > With `namespace: false`, Echo turns each dot in a name into a backslash. Put a dot before a name that contains dots, as in `'.order.shipped'` or `'.export.progress'`. The leading dot tells Echo to use the rest of the name as it is.
 
 <a name="public-and-presence-channels"></a>
-### Public and Presence Channels
+### Public and presence channels
 
 `useEcho` subscribes to private channels. To subscribe to a public channel, use `useEchoPublic`:
 
@@ -344,7 +344,7 @@ export function TeamMembers({ team }) {
 ```
 
 <a name="client-events"></a>
-### Client Events
+### Client events
 
 Sometimes a browser needs to tell other browsers something that your application doesn't need to hear, such as "this user is typing". Send it straight through Reverb with the channel's `whisper` method, and listen for it with `listenForWhisper`. Client events work on private and presence channels:
 
@@ -368,7 +368,7 @@ export function MessageBox({ team, user }) {
 ```
 
 <a name="connection-status"></a>
-### Connection Status
+### Connection status
 
 To show whether the browser is connected, read the connection's status with `useConnectionStatus`. The status is `connected`, `connecting`, `reconnecting`, `disconnected`, or `failed`:
 
@@ -383,7 +383,7 @@ export function ConnectionIndicator() {
 ```
 
 <a name="dispatch-options"></a>
-## Dispatch Options
+## Dispatch options
 
 The browser whose request caused an event usually doesn't need to hear about it, because it already shows the change. To leave that browser out, dispatch the event with `broadcast::event` and `to_others`:
 
@@ -411,7 +411,7 @@ broadcast::event(OrderShipped {
 | `on_connection(name)`, `on_queue(name)` | Delivers through this queue connection, or on this queue |
 
 <a name="one-off-broadcasts"></a>
-## One-Off Broadcasts
+## One-off broadcasts
 
 Some messages don't need an event type of their own, such as the progress of a long export. To publish one, name the channel, then send an event name and a payload. Say a job exports a report, and knows its `export_id`:
 
@@ -428,7 +428,7 @@ broadcast::private(format!("exports.{export_id}"))
 A one-off broadcast doesn't dispatch an event, so no listener runs.
 
 <a name="delivery-and-transactions"></a>
-## Queues and Transactions
+## Queues and transactions
 
 Dispatching a broadcast event prepares its channels and payload, then queues a job that publishes them. If Reverb is down, the job retries. If Reverb refuses the broadcast, such as for a wrong `REVERB_APP_SECRET`, the job fails at once, and its error gives Reverb's reason. Inside a [database transaction](events.md#database-transactions), the event waits for the commit, and a rollback discards it, so browsers never hear about data that rolled back.
 

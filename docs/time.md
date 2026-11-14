@@ -1,16 +1,16 @@
 # Dates and Time
 
 - [Introduction](#introduction)
-- [The Current Time](#the-current-time)
+- [The current time](#the-current-time)
     - [Timezones](#timezones)
-- [Formatting Dates](#formatting-dates)
-    - [Dates in Views](#dates-in-views)
-- [Date Arithmetic](#date-arithmetic)
-    - [Comparing Dates](#comparing-dates)
-    - [The Time Between Dates](#the-time-between-dates)
-- [Lengths of Time](#lengths-of-time)
-- [Parsing Dates](#parsing-dates)
-- [Storing Dates](#storing-and-serializing-dates)
+- [Formatting dates](#formatting-dates)
+    - [Dates in views](#dates-in-views)
+- [Date arithmetic](#date-arithmetic)
+    - [Comparing dates](#comparing-dates)
+    - [The time between dates](#the-time-between-dates)
+- [Lengths of time](#lengths-of-time)
+- [Parsing dates](#parsing-dates)
+- [Storing dates](#storing-and-serializing-dates)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -29,7 +29,7 @@ You'll mostly use three of its types:
 The `Dates` trait in `laravel::time` adds helpers to all three, such as `is_past`, `plus`, `minus`, `diff_in_days`, and `format`. The [prelude](README.md#the-prelude) imports it.
 
 <a name="the-current-time"></a>
-## The Current Time
+## The current time
 
 `laravel::now()` returns the current time as a `Zoned` in UTC. You may call it anywhere in your application, such as in a handler or a job:
 
@@ -55,7 +55,7 @@ let chicago = laravel::now().in_tz("America/Chicago")?;
 Jiff includes the IANA time zone database, so names such as `America/Chicago` work even on a server that doesn't have one installed.
 
 <a name="formatting-dates"></a>
-## Formatting Dates
+## Formatting dates
 
 To show a date, call `format` with `strftime`'s `%` directives:
 
@@ -73,7 +73,7 @@ now.format("%Y-%m-%d");          // 2026-10-05
 Jiff's documentation lists [every directive](https://docs.rs/jiff/latest/jiff/fmt/strtime/). `format` panics on an invalid format, so cover the formats you write with a test. A `Timestamp` formats in UTC, so convert it with `in_tz` first to show a user's local time.
 
 <a name="dates-in-views"></a>
-### Dates in Views
+### Dates in views
 
 In [templates](templates.md), the `date` filter formats a date with the same directives, and the `for_humans` filter says how long ago or until it is, as [`for_humans`](#the-time-between-dates) does in Rust. Without a format, `date` shows a date such as `October 5, 2026`. Dates display in UTC unless you pass a `tz`:
 
@@ -85,7 +85,7 @@ In [templates](templates.md), the `date` filter formats a date with the same dir
 ```
 
 <a name="date-arithmetic"></a>
-## Date Arithmetic
+## Date arithmetic
 
 To find the date a week from now or three days ago, call `plus` or `minus` with a span. Each returns a new date and leaves the original as it was. `ToSpan`, which the prelude also imports, builds spans from integers in any unit:
 
@@ -115,7 +115,7 @@ now.round(Unit::Minute)?;
 ```
 
 <a name="comparing-dates"></a>
-### Comparing Dates
+### Comparing dates
 
 To check whether a date has passed, use `is_past`, or `is_future` for one that hasn't come yet. Both compare with `laravel::now()`. This handler sends users to the billing page once their 30-day trial is over:
 
@@ -140,7 +140,7 @@ user.created_at.in_tz("America/Chicago")?.is_today();
 To compare two dates, use operators such as `<` and `==`, or `is_same_day(&other)` and `is_between(&start, &end)`. `is_between` includes both ends.
 
 <a name="the-time-between-dates"></a>
-### The Time Between Dates
+### The time between dates
 
 To show how many days a trial has left, count the whole days until it ends with `diff_in_days`. `diff_in_hours`, `diff_in_minutes`, and `diff_in_seconds` count the other units. The result is negative when the other date is earlier:
 
@@ -161,7 +161,7 @@ laravel::time::today().for_humans();            // today
 ```
 
 <a name="lengths-of-time"></a>
-## Lengths of Time
+## Lengths of time
 
 Anywhere Laravel takes a length of time, such as a cache lifetime or a job's delay, you may pass a span such as `10.minutes()`. This handler caches the number of users for ten minutes:
 
@@ -186,7 +186,7 @@ Application::configure()
 ```
 
 <a name="parsing-dates"></a>
-## Parsing Dates
+## Parsing dates
 
 Dates often arrive as text, from a form, an API, or a file. To parse one, call `parse` and name the type you expect:
 
@@ -207,7 +207,7 @@ let meeting = civil::date(2026, 10, 5).at(14, 30, 0, 0).in_tz("America/Chicago")
 Request [input](requests.md#typed-input-values) deserializes into these types like any other value. For a form, declare the [`date`](validation.md#calendar-dates) rule on a `civil::Date` field, or [`datetime`](validation.md#date-times) on a `Timestamp` field. For other formats, use [`date_format`](validation.md#date-formats) on a `String` field, then parse it with `civil::Date::strptime("%d/%m/%Y", &input)?`.
 
 <a name="storing-and-serializing-dates"></a>
-## Storing Dates
+## Storing dates
 
 Store moments, such as a post's `created_at`, as `Timestamp`s, and convert them to `Zoned` values when you show them. A `Timestamp` field reads the columns that the schema builder's [`timestamps()`](schema.md#column-types) and `soft_deletes()` add, and a `civil::Date` field reads a `date` column:
 

@@ -5,15 +5,15 @@
     - [Google](#google)
     - [GitHub](#github)
     - [Microsoft](#microsoft)
-- [Preparing Your Users Table](#preparing-your-users-table)
+- [Preparing your users table](#preparing-your-users-table)
 - [Authentication](#authentication)
     - [Routing](#routing)
-    - [Logging the User In](#logging-the-user-in)
-    - [Linking Existing Accounts](#linking-existing-accounts)
-    - [When the User Cancels](#when-the-user-cancels)
-    - [Access Scopes and Optional Parameters](#access-scopes-and-optional-parameters)
-- [Retrieving User Details](#retrieving-user-details)
-    - [Restricting Logins to Your Organization](#restricting-logins-to-your-organization)
+    - [Logging the user in](#logging-the-user-in)
+    - [Linking existing accounts](#linking-existing-accounts)
+    - [When the user cancels](#when-the-user-cancels)
+    - [Access scopes and optional parameters](#access-scopes-and-optional-parameters)
+- [Retrieving user details](#retrieving-user-details)
+    - [Restricting logins to your organization](#restricting-logins-to-your-organization)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -74,7 +74,7 @@ The **Supported account types** you pick must match `MICROSOFT_TENANT`:
 Under **Token configuration**, add the `xms_edov` optional claim to the ID token. The claim tells Laravel whether a work or school account's email address belongs to the person logging in. Without it, Laravel reports those addresses as unverified, and your application can't [link the accounts](#linking-existing-accounts) to existing users. Personal Microsoft accounts don't need the claim.
 
 <a name="preparing-your-users-table"></a>
-## Preparing Your Users Table
+## Preparing your users table
 
 Your users table needs to record which provider account belongs to each user, so add `provider` and `provider_id` columns. Users who sign up through a provider have no password, so make the `password` column nullable too. This migration changes the skeleton's `users` table:
 
@@ -171,7 +171,7 @@ import { Link } from "@inertiajs/react";
 ```
 
 <a name="logging-the-user-in"></a>
-### Logging the User In
+### Logging the user in
 
 When the user approves your application, the provider sends them back to your callback route. There, `social::user` checks that the callback belongs to a login this user's session started, then asks the provider who the user is. This callback handler, in the same file, creates the user's account on their first visit and logs them in:
 
@@ -237,7 +237,7 @@ The handler finds a returning user by their ID at the provider, which stays the 
 The provider confirmed the new user's email address, so the handler marks it verified, and the user doesn't get a [verification email](verification.md). When the provider sends no verified address, the handler sends the user back to the login page with a message instead.
 
 <a name="linking-existing-accounts"></a>
-### Linking Existing Accounts
+### Linking existing accounts
 
 Someone who signed up with a password may later click **Continue with Google**. The handler above finds their account by email address, links it to their Google account, and logs them in.
 
@@ -248,7 +248,7 @@ Only link accounts by an email address that `verified_email` returns. It returns
 When you need the address for something else, such as a contact address, read `profile.email`. It holds the address even when the provider didn't verify it, and its `verified` field says whether the provider did.
 
 <a name="when-the-user-cancels"></a>
-### When the User Cancels
+### When the user cancels
 
 When the user declines on the provider's consent screen, `social::user` returns `social::Error::Denied`. Returned with `?`, it responds with a `403`. Most applications send the user back to the login page instead, by replacing the first line of the callback handler with a `match`:
 
@@ -263,7 +263,7 @@ let profile = match social::user(provider).await {
 You may return the other errors with `?`. `Error::InvalidState`, a `403`, means the callback doesn't belong to a login from this session, such as when someone opens an old callback URL again. `Error::Provider`, a `502`, means the provider failed or sent a response that Laravel doesn't trust. Laravel reports it, so you'll find the reason in your logs.
 
 <a name="access-scopes-and-optional-parameters"></a>
-### Access Scopes and Optional Parameters
+### Access scopes and optional parameters
 
 Each provider asks for the user's profile and email address by default. To ask for more, such as access to the user's GitHub repositories, start with `social::provider` and add scopes before redirecting. The scopes add to the defaults:
 
@@ -285,7 +285,7 @@ social::provider(Provider::Google).with([("prompt", "select_account")]).redirect
 Social login sets `state`, `scope`, `redirect_uri`, and a few other parameters itself, and `with` panics if you pass one of them. Use `scopes` to ask for scopes.
 
 <a name="retrieving-user-details"></a>
-## Retrieving User Details
+## Retrieving user details
 
 `social::user` returns a `social::User`. These are its fields:
 
@@ -309,7 +309,7 @@ let company = profile.raw["company"].as_str();
 ```
 
 <a name="restricting-logins-to-your-organization"></a>
-### Restricting Logins to Your Organization
+### Restricting logins to your organization
 
 To let only your own organization's Microsoft accounts log in, set [`MICROSOFT_TENANT`](#microsoft) to your tenant ID. Microsoft then refuses everyone else.
 

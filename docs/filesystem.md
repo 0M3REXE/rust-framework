@@ -2,21 +2,21 @@
 
 - [Introduction](#introduction)
 - [Configuration](#configuration)
-    - [The Public Disk](#the-public-disk)
-    - [S3-Compatible Disks](#s3-compatible-disks)
-    - [Read-Through Disks](#read-through-disks)
-- [Obtaining Disk Instances](#obtaining-disk-instances)
-    - [On-Demand Disks](#on-demand-disks)
-- [Retrieving Files](#retrieving-files)
-    - [Downloading Files](#downloading-files)
+    - [The public disk](#the-public-disk)
+    - [S3-compatible disks](#s3-compatible-disks)
+    - [Read-through disks](#read-through-disks)
+- [Obtaining disk instances](#obtaining-disk-instances)
+    - [On-demand disks](#on-demand-disks)
+- [Retrieving files](#retrieving-files)
+    - [Downloading files](#downloading-files)
     - [File URLs](#file-urls)
     - [Temporary URLs](#temporary-urls)
-    - [File Metadata](#file-metadata)
-- [Storing Files](#storing-files)
-    - [Streaming Large Files](#streaming-large-files)
-    - [Copying and Moving Files](#copying-and-moving-files)
-    - [File Uploads](#file-uploads)
-- [Deleting Files](#deleting-files)
+    - [File metadata](#file-metadata)
+- [Storing files](#storing-files)
+    - [Streaming large files](#streaming-large-files)
+    - [Copying and moving files](#copying-and-moving-files)
+    - [File uploads](#file-uploads)
+- [Deleting files](#deleting-files)
 - [Directories](#directories)
 - [Testing](#testing)
 
@@ -54,7 +54,7 @@ fn filesystems(env: &Env) -> Filesystems {
 ```
 
 <a name="the-public-disk"></a>
-### The Public Disk
+### The public disk
 
 The `public` disk is for files that anyone may download, such as avatars. Your application serves its files at `/storage`, so a file stored at `avatars/1.png` is at `https://example.com/storage/avatars/1.png`. You don't need to create a symbolic link.
 
@@ -69,7 +69,7 @@ filesystems.add_disk("documents", LocalDisk::new("storage/app/documents").mount(
 If one of your routes uses the same path as a mount, the route wins.
 
 <a name="s3-compatible-disks"></a>
-### S3-Compatible Disks
+### S3-compatible disks
 
 To store files in Amazon S3, enable Laravel's `s3` feature in your `Cargo.toml`:
 
@@ -111,7 +111,7 @@ filesystems.add_disk("documents", documents);
 ```
 
 <a name="read-through-disks"></a>
-### Read-Through Disks
+### Read-through disks
 
 When you move your files from one disk to another, such as from local storage to S3, a read-through disk lets your application keep running while the files move. It reads each file from its primary disk, or from its fallback when the primary doesn't have the file. It writes to the primary:
 
@@ -126,7 +126,7 @@ When a read finds a file on the fallback, the disk copies the file to the primar
 Deleting a file deletes it from both disks, so an old copy can't come back from the fallback.
 
 <a name="obtaining-disk-instances"></a>
-## Obtaining Disk Instances
+## Obtaining disk instances
 
 The functions in `laravel::storage` use the default disk. This handler writes a report to it:
 
@@ -150,7 +150,7 @@ storage::disk("s3")?.put("reports/monthly.csv", "name,total\nTaylor,42\n").await
 You may use storage anywhere your application's code runs, such as handlers, commands, and jobs. Paths are relative to the disk's root, so on the `local` disk, `reports/monthly.csv` is `storage/app/private/reports/monthly.csv`. A path that starts with `/` or has a `..` segment fails with `storage::InvalidPath`.
 
 <a name="on-demand-disks"></a>
-### On-Demand Disks
+### On-demand disks
 
 Sometimes you need a disk that your config doesn't define, such as a directory that a console command receives as an argument. Pass its configuration to `storage::build`:
 
@@ -166,7 +166,7 @@ let orders = imports.get("orders.csv").await?;
 A disk from `build` has no mount, so it can't generate URLs. It can still send [downloads](#downloading-files).
 
 <a name="retrieving-files"></a>
-## Retrieving Files
+## Retrieving files
 
 `get` reads a file's contents, and `json` reads a JSON file into any type that implements `Deserialize`:
 
@@ -203,7 +203,7 @@ pub async fn show(Params(name): Params<String>) -> laravel::Result<Bytes> {
 ```
 
 <a name="downloading-files"></a>
-### Downloading Files
+### Downloading files
 
 To send a file to the user, return `download` from a handler. The browser saves the file under the last segment of its path, and `name` gives it another name. To show the file in the browser instead, such as a PDF or an image, return `response`. Both respond with a `404` when the file is missing:
 
@@ -257,7 +257,7 @@ let upload = storage::temporary_upload_url("incoming/video.mp4", 5.minutes()).aw
 ```
 
 <a name="file-metadata"></a>
-### File Metadata
+### File metadata
 
 `size`, `last_modified`, and `mime_type` return a file's details, and `metadata` returns all three at once:
 
@@ -272,7 +272,7 @@ let modified = storage::last_modified("reports/monthly.csv").await?;
 The MIME type comes from the file's name or from the storage service, not from the file's contents, so don't trust it to tell you what the file holds.
 
 <a name="storing-files"></a>
-## Storing Files
+## Storing files
 
 `put` writes a file, and replaces any file already at the path. It takes text or bytes, owned or borrowed. This stores a report, then an avatar that the [HTTP client](http-client.md) downloads:
 
@@ -288,7 +288,7 @@ storage::put("avatars/1.png", avatar.bytes()).await?;
 ```
 
 <a name="streaming-large-files"></a>
-### Streaming Large Files
+### Streaming large files
 
 `put` holds the whole file in memory. For a large file, such as a video or a database export, use `write_stream`, which writes the file as its bytes arrive. This saves a large export from a partner's API to S3:
 
@@ -307,7 +307,7 @@ storage::disk("s3")?.write_stream("exports/orders.csv", Box::pin(chunks)).await?
 `read_stream` reads a file the same way. Its `stream` field yields the file's bytes, which you may pass to `write_stream` on another disk.
 
 <a name="copying-and-moving-files"></a>
-### Copying and Moving Files
+### Copying and moving files
 
 `copy` and `move_to` copy or move a file within a disk. `copy_to_disk` and `move_to_disk` copy or move a file to the same path on another disk, and `to` gives it a new path there:
 
@@ -326,7 +326,7 @@ local.move_to_disk(&s3, "reports/annual.pdf").to("archive/annual.pdf").await?;
 Moving a file to another disk copies it, then deletes the original. If the copy fails, the original stays where it was.
 
 <a name="file-uploads"></a>
-### File Uploads
+### File uploads
 
 Most files that your users send you, such as avatars and documents, arrive as uploads. Declare the upload as an `UploadedFile` field of a [validated form](validation.md#files), then call `store` with a directory. `store` saves the file in that directory under a random name, with an extension that matches its contents. It returns the file's path on the disk, for you to keep in your database:
 
@@ -373,7 +373,7 @@ pub async fn update(user: Authenticated<User>, Valid(form): Valid<UpdateAvatar>)
 Never pass the upload's `client_name` to `store_as`. The user chooses that name, so one user could name their upload after another user's avatar and replace it. [Requests](requests.md#files) describes the other details of an `UploadedFile`.
 
 <a name="deleting-files"></a>
-## Deleting Files
+## Deleting files
 
 `delete` removes a file. Deleting a file that isn't there succeeds:
 

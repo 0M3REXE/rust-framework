@@ -2,15 +2,15 @@
 
 - [Introduction](#introduction)
 - [Configuration](#configuration)
-    - [Rotating Your Encryption Key](#gracefully-rotating-encryption-keys)
-- [Encrypting Model Columns](#encrypting-model-columns)
-    - [Lists and Structs](#encrypted-lists-and-structs)
-    - [Querying Encrypted Columns](#querying-encrypted-columns)
-    - [Re-Encrypting Columns With a New Key](#re-encrypting-columns)
-- [Using the Encrypter](#using-the-encrypter)
-    - [Encrypting a Value](#encrypting-a-value)
-    - [Decrypting a Value](#decrypting-a-value)
-    - [Encrypting Other Types](#encrypting-other-types)
+    - [Rotating your encryption key](#gracefully-rotating-encryption-keys)
+- [Encrypting model columns](#encrypting-model-columns)
+    - [Lists and structs](#encrypted-lists-and-structs)
+    - [Querying encrypted columns](#querying-encrypted-columns)
+    - [Re-encrypting columns with a new key](#re-encrypting-columns)
+- [Using the encrypter](#using-the-encrypter)
+    - [Encrypting a value](#encrypting-a-value)
+    - [Decrypting a value](#decrypting-a-value)
+    - [Encrypting other types](#encrypting-other-types)
 
 <a name="introduction"></a>
 ## Introduction
@@ -33,7 +33,7 @@ Keep the key secret. Anyone who has it can read your encrypted values, forge you
 The default cipher, AES-256-CBC, is fine for most applications. You may choose `AES-128-CBC`, `AES-128-GCM`, or `AES-256-GCM` with `APP_CIPHER`. Set it before you generate your key, because the AES-128 ciphers take a shorter key. Changing the cipher later makes everything you've encrypted unreadable, even with your old keys in `APP_PREVIOUS_KEYS`.
 
 <a name="gracefully-rotating-encryption-keys"></a>
-### Rotating Your Encryption Key
+### Rotating your encryption key
 
 If you change your application's key, every encrypted cookie becomes unreadable, including the session cookie, so all your users are logged out. Anything else you encrypted with the old key can't be decrypted either.
 
@@ -55,7 +55,7 @@ cargo run -- key:generate --force
 Values you stored in your database stay encrypted with the old key until you encrypt them again, so keep a previous key for as long as you have data encrypted with it. [Re-encrypting columns with a new key](#re-encrypting-columns) shows how to move them over.
 
 <a name="encrypting-model-columns"></a>
-## Encrypting Model Columns
+## Encrypting model columns
 
 Most secrets an application stores live in a model, such as the API token a user pastes into a settings page. Declare the field as `Encrypted<String>`, and Laravel encrypts the value whenever a create or an update writes it, and decrypts it whenever a query loads the model. Your code works with the plain value, and the database holds only ciphertext.
 
@@ -121,7 +121,7 @@ pub async fn sync(user: Authenticated<User>) -> laravel::Result<Redirect> {
 Loading decrypts with your current key, then with each key in `APP_PREVIOUS_KEYS`. When no key decrypts a value, such as one you encrypted with a key you no longer have, the query fails with an error that names the column. To handle that case yourself, store the column as a `String` and use [the encrypter](#using-the-encrypter) instead.
 
 <a name="encrypted-lists-and-structs"></a>
-### Lists and Structs
+### Lists and structs
 
 To encrypt a list or a map, declare the field as `Encrypted<Vec<T>>`, `Encrypted<HashMap<K, V>>`, or `Encrypted<serde_json::Value>`, and Laravel encrypts its JSON. This field holds a user's two-factor recovery codes:
 
@@ -162,12 +162,12 @@ update!(project { deploy_hook: hook }).await?;
 The [social login](social-login.md) `Token` a provider issues works the same way, so `Encrypted<Token>` stores a user's tokens. An `Encrypted<String>` stores the text itself, and other types store their JSON.
 
 <a name="querying-encrypted-columns"></a>
-### Querying Encrypted Columns
+### Querying encrypted columns
 
 The database can't find a row by an encrypted value, because each encryption of the same value gives a different ciphertext. So an encrypted column's typed column, such as `User::github_token`, takes no value to compare with, and `User::github_token.eq(token)` doesn't compile. `is_null` still works on an `Option` column. When you need to look a row up by a secret, such as an API key a client sends, store a [hash](hashing.md) of it in another column and query that.
 
 <a name="re-encrypting-columns"></a>
-### Re-Encrypting Columns With a New Key
+### Re-encrypting columns with a new key
 
 After you [rotate your key](#gracefully-rotating-encryption-keys), the values in your database stay encrypted with the old key until something writes them again. Setting a value in an update encrypts it with the current key. Otherwise, an update that sets the value a column already holds writes nothing. `uses_previous_key` tells you which values need it, so a command can move every token to the new key before you remove the old one from `APP_PREVIOUS_KEYS`:
 
@@ -200,12 +200,12 @@ pub async fn reencrypt_tokens(console: &mut Console) -> laravel::Result<()> {
 ```
 
 <a name="using-the-encrypter"></a>
-## Using the Encrypter
+## Using the encrypter
 
 The `laravel::crypt` functions encrypt and decrypt values yourself, for a value that doesn't live in a model, or a column whose read should handle a value that doesn't decrypt.
 
 <a name="encrypting-a-value"></a>
-### Encrypting a Value
+### Encrypting a value
 
 You may encrypt a string with `encrypt_string`. Say your `users` table has a nullable `github_token` column, held in a `String` field, and your settings page lets users paste in a GitHub token. This handler encrypts the token before storing it:
 
@@ -236,7 +236,7 @@ pub async fn store(
 ```
 
 <a name="decrypting-a-value"></a>
-### Decrypting a Value
+### Decrypting a value
 
 You may decrypt a value with `decrypt_string`. It returns an error when the value can't be decrypted, such as when someone changed it, or when it was encrypted with a key you no longer have. This handler decrypts the token that the handler above stored, to sync the user's repositories:
 
@@ -263,7 +263,7 @@ pub async fn sync(user: Authenticated<User>) -> laravel::Result<Redirect> {
 When you don't need to handle the failure, return it with `crypt::decrypt_string(encrypted)?`, and the request gets a server error instead.
 
 <a name="encrypting-other-types"></a>
-### Encrypting Other Types
+### Encrypting other types
 
 To encrypt a value that isn't a string, such as a struct, use `encrypt`. It encrypts any value that implements `Serialize`, as JSON, and `decrypt` turns it back into your type. This [social login](social-login.md) callback stores the tokens GitHub issues, in a nullable `github_token` column:
 

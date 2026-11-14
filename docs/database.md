@@ -4,29 +4,29 @@
 - [Configuration](#configuration)
     - [Drivers](#drivers)
     - [SQLite](#sqlite)
-    - [Defining More Connections](#defining-more-connections)
-    - [Driver Options](#typed-options-and-session-policy)
-- [Running Queries](#raw-queries)
-    - [Running a Select Query](#running-a-select-query)
-    - [Running Insert, Update, and Delete Statements](#running-insert-update-and-delete-statements)
-    - [Binding Values](#captured-bindings)
-    - [Mapping Rows to Structs](#mapping-rows-to-structs)
-    - [Returning Inserted IDs and Rows](#typed-and-bulk-returning-writes)
-    - [JSON Columns](#json-collections-and-identifiers)
-    - [Enums, UUIDs, and IP Addresses](#enums-and-ip-addresses)
-    - [Dates, Timestamps, and Decimals](#dates-timestamps-and-decimals)
-    - [Streaming Results](#scalars-streaming-and-multiple-results)
-    - [Handling Errors](#metadata-errors-and-escaping)
+    - [Defining more connections](#defining-more-connections)
+    - [Driver options](#typed-options-and-session-policy)
+- [Running queries](#raw-queries)
+    - [Running a select query](#running-a-select-query)
+    - [Running insert, update, and delete statements](#running-insert-update-and-delete-statements)
+    - [Binding values](#captured-bindings)
+    - [Mapping rows to structs](#mapping-rows-to-structs)
+    - [Returning inserted IDs and rows](#typed-and-bulk-returning-writes)
+    - [JSON columns](#json-collections-and-identifiers)
+    - [Enums, UUIDs, and IP addresses](#enums-and-ip-addresses)
+    - [Dates, timestamps, and decimals](#dates-timestamps-and-decimals)
+    - [Streaming results](#scalars-streaming-and-multiple-results)
+    - [Handling errors](#metadata-errors-and-escaping)
 - [Transactions](#transactions)
-    - [Handling Deadlocks](#retrying-concurrency-failures)
-    - [After-Commit Work](#after-commit-work-from-business-logic)
-    - [Managing a Transaction Yourself](#managing-a-transaction-yourself)
-- [Using Multiple Connections](#driver-neutral-connections)
-    - [Scoped Default Connections](#scoped-default-connections)
-    - [Adding Connections at Runtime](#laziness-and-dynamic-connections)
-- [Read and Write Connections](#read-and-write-connections)
-- [Listening for Queries](#query-diagnostics)
-- [Native SQLx Access](#native-sqlx-access)
+    - [Handling deadlocks](#retrying-concurrency-failures)
+    - [After-commit work](#after-commit-work-from-business-logic)
+    - [Managing a transaction yourself](#managing-a-transaction-yourself)
+- [Using multiple connections](#driver-neutral-connections)
+    - [Scoped default connections](#scoped-default-connections)
+    - [Adding connections at runtime](#laziness-and-dynamic-connections)
+- [Read and write connections](#read-and-write-connections)
+- [Listening for queries](#query-diagnostics)
+- [Native SQLx access](#native-sqlx-access)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -79,7 +79,7 @@ DATABASE_URL=sqlite://storage/app/database.sqlite?mode=rwc
 The path is relative to your application's root directory. `mode=rwc` creates the file on first use, but the directory must already exist. SQLite connections enforce foreign key constraints.
 
 <a name="defining-more-connections"></a>
-### Defining More Connections
+### Defining more connections
 
 When your application talks to more than one database, such as a separate reporting database, give each one a named connection. Add them in `src/config/database.rs`, before the call to `apply_env`, so that `DATABASE_URL` and `DB_MAX_CONNECTIONS` still apply to the default connection:
 
@@ -116,7 +116,7 @@ Laravel opens a connection the first time a query needs one, so a database that'
 To run a query on a named connection, see [Using multiple connections](#driver-neutral-connections).
 
 <a name="typed-options-and-session-policy"></a>
-### Driver Options
+### Driver options
 
 For TLS, Unix sockets, or other settings that don't fit in a URL, build the connection in `src/config/database.rs` from SQLx's options for your driver. `initialize` runs SQL each time the pool opens a new connection:
 
@@ -147,7 +147,7 @@ fn database(env: &Env) -> Database {
 `ConnectionConfig::mysql`, `ConnectionConfig::mariadb`, and `ConnectionConfig::sqlite` work the same way. Leave out the call to `apply_env` here, or `DATABASE_URL` replaces these options with its URL. Without that call, `DB_MAX_CONNECTIONS` doesn't apply either, so set `max_connections` on the configuration instead.
 
 <a name="raw-queries"></a>
-## Running Queries
+## Running queries
 
 Once your connection is configured, you may run queries with the `db::query!` macro. Write your SQL as usual, and wrap any Rust variable in braces. The macro binds each one as a query parameter, so a variable can never inject SQL. This handler finds a user by the ID in the URL, and responds with a `404` when there's no such user:
 
@@ -170,7 +170,7 @@ pub async fn show(Params(id): Params<i64>) -> laravel::Result<String> {
 The macro runs the query on your default connection. It doesn't check the SQL against your schema when you compile, so a misspelled column is an error when the query runs, not a compile error.
 
 <a name="running-a-select-query"></a>
-### Running a Select Query
+### Running a select query
 
 `select` returns every matching row, and `select_one` returns the first, if there is one. Read a row's columns with `try_get`, by name or by zero-based position:
 
@@ -197,7 +197,7 @@ let count = db::query!("SELECT COUNT(*) FROM users").scalar::<i64>().await?.unwr
 To call a stored procedure that returns several result sets, use `select_result_sets`. It returns each set's rows in order.
 
 <a name="running-insert-update-and-delete-statements"></a>
-### Running Insert, Update, and Delete Statements
+### Running insert, update, and delete statements
 
 The `insert`, `update`, and `delete` methods run a write. `update` and `delete` return the number of rows they affected:
 
@@ -226,7 +226,7 @@ db::query!("DROP TABLE users").statement().await?;
 To run several statements separated by semicolons, such as a SQL file you load at startup, use `unprepared`. It sends the SQL as written, so it can't bind values, and a query with a capture returns an error.
 
 <a name="captured-bindings"></a>
-### Binding Values
+### Binding values
 
 A capture may name a variable or a field, such as `{email}`, `{user.id}`, or `{form.address.city}`. The macro borrows each one, so you can keep using your variables afterward. It accepts only names and fields, so compute anything else, such as a method call, into a variable first.
 
@@ -245,7 +245,7 @@ let users = db::query!("SELECT * FROM users WHERE role IN ({...roles})")
 An empty list returns an error without running the query, so check for one first when the list comes from input. Place captures outside SQL quotes and comments, and write a literal brace as `{{` or `}}`.
 
 <a name="bulk-row-expansion"></a>
-#### Inserting Many Rows
+#### Inserting many rows
 
 To insert a collection in one statement, expand it with `{...users(name, email)}`. The expansion writes one parenthesized row per item, binding the fields you list:
 
@@ -272,7 +272,7 @@ let count = inserted.rows_affected();
 Put the expansion directly after `VALUES`, without parentheses around it. Each field is a parameter, and PostgreSQL and MySQL allow 65,535 parameters in one query, while SQLite allows 32,766. Insert a larger collection in chunks.
 
 <a name="mapping-rows-to-structs"></a>
-### Mapping Rows to Structs
+### Mapping rows to structs
 
 To map rows into your own structs, derive `db::FromRow` and call `select_as` or `select_one_as`. Fields map to columns by name, and `#[db(rename = "...")]` maps a field to a column with another name:
 
@@ -321,7 +321,7 @@ struct User {
 To map a column into a struct of your own with one field, such as `struct Email(String)`, derive `db::Newtype` on it. The struct then binds and decodes as the value it wraps, so it works as a `FromRow` field and as a [model column](models.md#column-types-of-your-own). For any other conversion, implement `db::Decode` for the type.
 
 <a name="typed-and-bulk-returning-writes"></a>
-### Returning Inserted IDs and Rows
+### Returning inserted IDs and rows
 
 After an insert, you'll often need the new row's ID, such as to redirect to the page that shows it. `insert_returning_id` returns that ID. On PostgreSQL and SQLite, add a `RETURNING id` clause. On MySQL and MariaDB, leave it off, and Laravel reads the auto-increment ID:
 
@@ -360,7 +360,7 @@ let user = db::query!("UPDATE users SET name = {name} WHERE id = {id} RETURNING 
 Without `_as`, the methods return rows that you read with `try_get`. PostgreSQL and SQLite support `RETURNING` on all three statements, and MariaDB on `INSERT` and `DELETE`. MySQL doesn't support it.
 
 <a name="json-collections-and-identifiers"></a>
-### JSON Columns
+### JSON columns
 
 To store one of your own types as JSON, derive `db::Json` along with Serde's traits. Bind it like any other value, and read it back with `try_get` or as a `FromRow` field:
 
@@ -391,7 +391,7 @@ let preferences: Preferences = row.try_get("preferences")?;
 A `Vec` or other collection captured as `{roles}` binds as a single JSON value, while `{...roles}` spreads it into one parameter per item. For a type you can't derive on, wrap it in `db::Json(value)` to bind it, and read it as `db::Json<T>`. PostgreSQL and MySQL store JSON in native JSON columns, and SQLite stores it as text.
 
 <a name="enums-and-ip-addresses"></a>
-### Enums, UUIDs, and IP Addresses
+### Enums, UUIDs, and IP addresses
 
 To store an enum without fields as text, derive `db::Enum`. It uses the same names as Serde, so `#[serde(rename_all)]` and `#[serde(rename)]` decide what's stored:
 
@@ -418,7 +418,7 @@ This stores `pending_review`. Reading a string that matches no variant returns a
 For UUIDs and ULIDs, use `laravel::str::Uuid` and `laravel::str::Ulid`. A `Uuid` binds as a native UUID on PostgreSQL and as text on other databases, and a `Ulid` always binds as text. `IpAddr` binds as text too, so store it in a text column, as the schema builder's `ip_address` column does.
 
 <a name="dates-timestamps-and-decimals"></a>
-### Dates, Timestamps, and Decimals
+### Dates, timestamps, and decimals
 
 Dates and times use the types in [`laravel::time`](time.md), and exact decimals, such as prices, use `laravel::numeric::Decimal`:
 
@@ -459,7 +459,7 @@ Laravel stores times in UTC, so a `Timestamp` field reads the schema builder's `
 Parse decimals from strings, never from floats, so they keep every digit. SQLite has no exact decimal type and stores a `decimal` column's fractions as floating-point numbers, which keep about 15 digits. That's enough for prices, but store larger decimals in a text column on SQLite.
 
 <a name="scalars-streaming-and-multiple-results"></a>
-### Streaming Results
+### Streaming results
 
 `select` loads every row into memory, which is too much when you send a newsletter to every subscriber. To work through a large table one row at a time, use `each`, which calls an async closure for each row and stops at the first error:
 
@@ -493,7 +493,7 @@ while let Some(row) = cursor.try_next().await? {
 ```
 
 <a name="metadata-errors-and-escaping"></a>
-### Handling Errors
+### Handling errors
 
 Query errors are ordinary `laravel::Error` values, so `?` returns them from a handler as a `500` response. Their message leads with the database's reason, followed by the connection, the driver, and the SQL, such as ``no such table: subscribers (Connection: primary, Driver: SQLite, SQL: INSERT INTO subscribers (email) VALUES (?))``. Bound values stay out of the message, and the error points at the line of your code that built the query. To act on a specific failure, such as a duplicate email address, check the error with `db::is_unique_violation`:
 
@@ -554,7 +554,7 @@ A few queries behave differently inside a transaction:
 - MySQL commits the transaction when it runs a statement that changes a table, such as `CREATE TABLE`, so keep schema changes out of transactions.
 
 <a name="retrying-concurrency-failures"></a>
-### Handling Deadlocks
+### Handling deadlocks
 
 Busy applications sometimes see two transactions deadlock, and the database cancels one of them. `transaction_with_attempts` runs the whole closure again when that happens, up to the number of attempts you give it, counting the first. It also retries when a MySQL or SQLite transaction gives up waiting for a lock:
 
@@ -576,7 +576,7 @@ db::transaction_with_attempts(3, async |tx| {
 Each attempt runs a fresh copy of the closure, so the closure must be `Clone`. It may borrow your variables, but not change them. Other errors, such as a constraint violation, don't retry. Keep side effects that can't run twice, such as sending an email, out of the closure, and register them as [after-commit work](#after-commit-work-from-business-logic) instead.
 
 <a name="after-commit-work-from-business-logic"></a>
-### After-Commit Work
+### After-commit work
 
 Some work should happen only once the data it describes is committed, such as sending an order confirmation. `db::after_commit` registers that work from anywhere inside a transaction, without passing the transaction around. This function records an order, and logs it once the order is committed:
 
@@ -606,7 +606,7 @@ The work runs after the connection is released, so it may query the committed da
 The work lives in memory, so it's lost if the process stops before it runs. For work that must not be lost, [dispatch a job](queues.md) instead. A job dispatched in a transaction waits for the commit, and so do [events](events.md#database-transactions), except for listeners marked `at_dispatch`.
 
 <a name="managing-a-transaction-yourself"></a>
-### Managing a Transaction Yourself
+### Managing a transaction yourself
 
 `db::transaction` commits and rolls back for you, and it's the right choice for most code. When you need to decide yourself when to commit or roll back, call `db::begin`, or `begin` on a connection. Calling `begin` on a transaction creates a savepoint:
 
@@ -633,7 +633,7 @@ transaction.commit().await?;
 Dropping a transaction you haven't committed rolls it back. Queries that don't go through the transaction, and `db::after_commit`, join it only inside `transaction.scope(async |tx| { .. })`.
 
 <a name="driver-neutral-connections"></a>
-## Using Multiple Connections
+## Using multiple connections
 
 `db::query!` runs on your default connection. To run a query on another, look the connection up by name with `db::connection` and pass it before the SQL:
 
@@ -651,7 +651,7 @@ let totals = db::query!(reporting, "SELECT region, SUM(total) FROM sales WHERE m
 `db::default_connection()` returns the default connection. A connection is cheap to clone, and looking one up doesn't open it. Laravel doesn't translate SQL between databases, so when you write SQL for more than one, `connection.driver()` tells you which one you're talking to.
 
 <a name="scoped-default-connections"></a>
-### Scoped Default Connections
+### Scoped default connections
 
 Some applications keep each tenant in its own database, so every query in a request must go to that tenant's connection. `db::using_connection` changes the default connection while a future runs, for every query inside it, including the query builder's and your models':
 
@@ -671,7 +671,7 @@ db::using_connection("tenant_42", async {
 The default goes back to the previous one when the future finishes. Tasks you start with `task::spawn` inherit the override, but raw Tokio tasks don't.
 
 <a name="laziness-and-dynamic-connections"></a>
-### Adding Connections at Runtime
+### Adding connections at runtime
 
 You may also add connections while your application runs, such as when connection details live in another database. A `booted` callback in `src/app.rs` can add them with the database manager:
 
@@ -691,7 +691,7 @@ use laravel::db::DatabaseManager;
 Handlers may take an `Inject<DatabaseManager>` argument instead. Adding a connection doesn't open it. Laravel opens each pool on the first query that needs it, and closes every pool when the server or a console command shuts down. The manager's Rustdoc covers replacing, removing, and closing connections.
 
 <a name="read-and-write-connections"></a>
-## Read and Write Connections
+## Read and write connections
 
 As your traffic grows, you may want to send `SELECT` statements to read replicas and every write to your primary database. Give a connection a `read` endpoint, and optionally a `write` endpoint, in `src/config/database.rs`:
 
@@ -725,7 +725,7 @@ let order = db::query!("SELECT * FROM orders WHERE id = {id}")
 To send every read to the writer for the rest of the request, call `use_write_connection_when_reading(true)` on the connection.
 
 <a name="query-diagnostics"></a>
-## Listening for Queries
+## Listening for queries
 
 To see each query your application runs, such as to log slow ones, register a listener with `db::listen`. Do it in a `booted` callback in `src/app.rs`, or in a service provider's `boot` method:
 
@@ -745,7 +745,7 @@ use laravel::time::ToSpan;
 The listener sees every successful query on every connection, with its SQL, its connection's name, how long it ran, and where your code built it. It sees each binding's type, but not its value, so passwords and tokens stay out of your logs. To show a binding's value, bind it with `bind_visible`.
 
 <a name="native-sqlx-access"></a>
-## Native SQLx Access
+## Native SQLx access
 
 When you need something Laravel doesn't wrap, such as a type only one database has, use SQLx directly. Laravel re-exports it as `laravel::db::sqlx`. `db::default_connection_for` and `db::connection_for` return a connection for one driver, whose queries bind values with `bind` and return SQLx's own rows:
 

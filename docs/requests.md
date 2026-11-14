@@ -1,26 +1,26 @@
 # Requests
 
 - [Introduction](#introduction)
-- [Typed, Validated Input](#typed-validated-input)
-- [Accessing the Request](#accessing-the-request)
-- [Request Path, Host, and Method](#request-path-host-and-method)
-- [Request Headers](#request-headers)
-- [Content Negotiation](#content-negotiation)
+- [Typed, validated input](#typed-validated-input)
+- [Accessing the request](#accessing-the-request)
+- [Request path, host, and method](#request-path-host-and-method)
+- [Request headers](#request-headers)
+- [Content negotiation](#content-negotiation)
 - [Cookies](#cookies)
 - [Input](#input)
-    - [Retrieving Input](#retrieving-input)
-    - [Determining If Input Is Present](#determining-if-input-is-present)
-    - [Typed Input Values](#typed-input-values)
-    - [Deserializing Input](#deserializing-input)
-    - [The Raw Body and JSON](#the-raw-body-and-json)
-    - [Old Input](#old-input)
+    - [Retrieving input](#retrieving-input)
+    - [Determining if input is present](#determining-if-input-is-present)
+    - [Typed input values](#typed-input-values)
+    - [Deserializing input](#deserializing-input)
+    - [The raw body and JSON](#the-raw-body-and-json)
+    - [Old input](#old-input)
 - [Files](#files)
-    - [Retrieving Uploaded Files](#retrieving-uploaded-files)
-    - [File Names, Types, and Extensions](#file-names-types-and-extensions)
-    - [Keeping Uploaded Files](#keeping-uploaded-files)
-- [Input in Middleware](#input-in-middleware)
-    - [Changing Input](#changing-input)
-    - [Transforming Input](#transforming-input)
+    - [Retrieving uploaded files](#retrieving-uploaded-files)
+    - [File names, types, and extensions](#file-names-types-and-extensions)
+    - [Keeping uploaded files](#keeping-uploaded-files)
+- [Input in middleware](#input-in-middleware)
+    - [Changing input](#changing-input)
+    - [Transforming input](#transforming-input)
 
 <a name="introduction"></a>
 ## Introduction
@@ -30,7 +30,7 @@ Every handler answers something the client sent: a sign-up form's fields, an API
 For most forms and API endpoints, you won't need the `Request` itself. Describe the input as a struct instead, and Laravel validates it before your handler runs.
 
 <a name="typed-validated-input"></a>
-## Typed, Validated Input
+## Typed, validated input
 
 Describe the input you expect as a type, and take a `Valid<T>` argument in your handler:
 
@@ -59,7 +59,7 @@ Your handler runs only when the input fits its type and passes its rules. Otherw
 When you need headers, cookies, or input that no struct describes, take a `Request` instead.
 
 <a name="accessing-the-request"></a>
-## Accessing the Request
+## Accessing the request
 
 To get the current request in a handler, take a `Request` argument:
 
@@ -90,7 +90,7 @@ pub async fn update(Params(id): Params<u64>, request: Request) -> laravel::Resul
 The examples on the rest of this page call methods on this `request`.
 
 <a name="request-path-host-and-method"></a>
-## Request Path, Host, and Method
+## Request path, host, and method
 
 These methods describe where the request was sent:
 
@@ -126,7 +126,7 @@ request.full_url_without_query(["page"]);        // "https://example.com/users"
 To read a route parameter or check which route matched, such as in middleware, see [Accessing the current route](routing.md#accessing-the-current-route).
 
 <a name="request-headers"></a>
-## Request Headers
+## Request headers
 
 `header` returns a header's value, or `None` when the client didn't send it. For an API that authenticates with tokens, `bearer_token` reads the token from an `Authorization: Bearer` header:
 
@@ -137,7 +137,7 @@ let headers = request.headers();          // Every header, as a `HeaderMap`
 ```
 
 <a name="content-negotiation"></a>
-## Content Negotiation
+## Content negotiation
 
 One URL may serve a browser that wants HTML and a script that wants JSON. These methods tell you which kind of response the client wants:
 
@@ -183,7 +183,7 @@ To set or delete cookies, attach them to the response, as [Cookies](cookies.md#s
 ## Input
 
 <a name="retrieving-input"></a>
-### Retrieving Input
+### Retrieving input
 
 Input merges the query string with a JSON, URL-encoded, or `multipart/form-data` body, so you read it the same way whichever HTTP method or content type the request used:
 
@@ -215,7 +215,7 @@ let everything_else = request.except(&["password"]);
 The default middleware trim whitespace from input, except passwords, and turn empty strings into `null`, in the query string and the body alike. You may turn either off, or exempt a field, as [Customizing the defaults](middleware.md#customizing-the-defaults) shows. A body over the route's [size limit](middleware.md#body-size) gets a `413 Content Too Large` response before your handler runs.
 
 <a name="determining-if-input-is-present"></a>
-### Determining If Input Is Present
+### Determining if input is present
 
 `has` tells you whether a field is present, even when its value is empty. `filled` also requires a value that isn't `null`, blank, or an empty list:
 
@@ -242,7 +242,7 @@ if request.missing("name") {
 ```
 
 <a name="typed-input-values"></a>
-### Typed Input Values
+### Typed input values
 
 Input values are JSON, and a form sends every value as text. These methods retrieve a value as the type you want:
 
@@ -272,7 +272,7 @@ let since: Option<Date> = request.get("since")?;
 ```
 
 <a name="deserializing-input"></a>
-### Deserializing Input
+### Deserializing input
 
 When a handler needs several fields, deserialize the input into a type of your own with `parse`. Unlike `Valid<T>`, `parse` only decodes the input, and doesn't run validation rules:
 
@@ -301,7 +301,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 If the input doesn't fit, `parse` fails with [`InvalidInput`](errors.md#invalid-input), which names every wrong field with a message such as "The email field is required." As with a failed validation, Laravel redirects a browser form back, and gives other requests a `422`.
 
 <a name="the-raw-body-and-json"></a>
-### The Raw Body and JSON
+### The raw body and JSON
 
 Input is always a map of fields, so a JSON body that's a list or a single value, such as `[{"sku": "A"}]`, isn't available as input. Deserialize the whole body into any type with `json` instead:
 
@@ -335,7 +335,7 @@ let signature = request.header("stripe-signature").or_abort(400)?;
 ```
 
 <a name="old-input"></a>
-### Old Input
+### Old input
 
 When a form fails validation, Laravel flashes its input to the session, so you can refill the form with what the user typed. Templates read it with `old`, as [Displaying errors and old input](validation.md#errors-and-old-input) shows. In a handler, call `old` on the request with the type you expect:
 
@@ -350,7 +350,7 @@ let tags = request.old::<Vec<String>>("tags").unwrap_or_default();
 ## Files
 
 <a name="retrieving-uploaded-files"></a>
-### Retrieving Uploaded Files
+### Retrieving uploaded files
 
 When a user uploads an avatar or attaches photos to a post, the files arrive in a `multipart/form-data` body, and you read the form's other fields as ordinary input. Retrieve an uploaded file with `file`, which returns an `UploadedFile`:
 
@@ -381,7 +381,7 @@ To check a file's type and size before you use it, declare it as an `UploadedFil
 A form with uploads may be up to 16 MB, and may upload at most 20 files. Give routes that accept large files a [`LimitUploads`](middleware.md#body-size) of their own, such as `.middleware(LimitUploads::megabytes(100))`, and set `SERVER_MAX_FILE_UPLOADS` to allow more files. A form over a limit gets a `413` response.
 
 <a name="file-names-types-and-extensions"></a>
-### File Names, Types, and Extensions
+### File names, types, and extensions
 
 An `UploadedFile` describes the uploaded file:
 
@@ -404,7 +404,7 @@ let contents = avatar.bytes().await?; // Vec<u8>
 ```
 
 <a name="keeping-uploaded-files"></a>
-### Keeping Uploaded Files
+### Keeping uploaded files
 
 Laravel saves uploads in a temporary directory, and deletes each one once the request is done with it. To keep an upload, copy it to a [filesystem disk](filesystem.md):
 
@@ -416,7 +416,7 @@ let path = avatar.store_as("avatars", "profile.png").disk("public").await?;
 `store` generates a filename, and `store_as` uses yours. Both return the file's path on the disk, which you may save in your database. Leave out `.disk(..)` to use the default disk.
 
 <a name="input-in-middleware"></a>
-## Input in Middleware
+## Input in middleware
 
 [Middleware](middleware.md) receive a `Request` too, with the query string already in its input. The request doesn't read its body until something asks for it, though, so fields from a form or JSON body aren't there yet. To read body input in middleware, load it first:
 
@@ -434,7 +434,7 @@ pub async fn log_login_attempts(mut request: Request, next: Next) -> laravel::Re
 ```
 
 <a name="changing-input"></a>
-### Changing Input
+### Changing input
 
 Middleware may change the input the rest of your application sees, such as to add a field that every handler behind it reads. `merge` adds input, replacing any fields with the same names, and `replace` replaces all input. Both read the body first, so they're `async`:
 
@@ -443,7 +443,7 @@ request.merge(json!({ "source": "api" })).await?;
 ```
 
 <a name="transforming-input"></a>
-### Transforming Input
+### Transforming input
 
 To change input whenever it's read, without forcing the body to load, use `transform_input`. The transform runs on the input the request has so far, and again on the body when the request reads it. `TrimStrings` and `ConvertEmptyStringsToNull` work this way. This middleware lowercases the `email` field:
 

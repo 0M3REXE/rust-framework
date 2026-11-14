@@ -1,31 +1,31 @@
 # HTTP Client
 
 - [Introduction](#introduction)
-- [Making Requests](#making-requests)
+- [Making requests](#making-requests)
     - [Responses](#responses)
-    - [Request Data](#request-data)
-    - [Attaching Files](#attaching-files)
+    - [Request data](#request-data)
+    - [Attaching files](#attaching-files)
     - [Headers](#headers)
     - [Authentication](#authentication)
-    - [Base URLs and Reusable Requests](#base-urls-and-reusable-requests)
-    - [URL Parameters](#url-parameters)
+    - [Base URLs and reusable requests](#base-urls-and-reusable-requests)
+    - [URL parameters](#url-parameters)
     - [Timeouts](#timeouts)
     - [Retries](#retries)
-    - [Error Handling](#error-handling)
-- [Concurrent Requests](#concurrent-requests)
-- [Streaming Responses](#streaming-responses)
-    - [Server-Sent Events](#server-sent-events)
-- [Configuring the Client](#configuring-the-client)
-    - [Transport Options](#transport-options)
-    - [Dedicated Clients](#dedicated-clients)
+    - [Error handling](#error-handling)
+- [Concurrent requests](#concurrent-requests)
+- [Streaming responses](#streaming-responses)
+    - [Server-sent events](#server-sent-events)
+- [Configuring the client](#configuring-the-client)
+    - [Transport options](#transport-options)
+    - [Dedicated clients](#dedicated-clients)
 - [Logging](#logging)
 - [Testing](#testing)
-    - [Faking Responses](#faking-responses)
-    - [Response Sequences](#response-sequences)
-    - [Fake Callbacks](#fake-callbacks)
-    - [Faking Streamed Responses](#faking-streamed-responses)
-    - [Inspecting Requests](#inspecting-requests)
-    - [Stray Requests](#stray-requests)
+    - [Faking responses](#faking-responses)
+    - [Response sequences](#response-sequences)
+    - [Fake callbacks](#fake-callbacks)
+    - [Faking streamed responses](#faking-streamed-responses)
+    - [Inspecting requests](#inspecting-requests)
+    - [Stray requests](#stray-requests)
 
 <a name="introduction"></a>
 ## Introduction
@@ -35,7 +35,7 @@ Most applications call other services' APIs, to fetch a user's GitHub profile, c
 The client is in the `laravel::http::client` module, and is built on [reqwest](https://docs.rs/reqwest).
 
 <a name="making-requests"></a>
-## Making Requests
+## Making requests
 
 To make a request, start it with `get`, `post`, `put`, `patch`, `delete`, or `head`, chain any options, and await it:
 
@@ -85,7 +85,7 @@ let name = &user["name"];
 ```
 
 <a name="request-data"></a>
-### Request Data
+### Request data
 
 To send a JSON body, use `json`, which takes anything Serde can serialize:
 
@@ -133,7 +133,7 @@ client::put("https://example.com/backups/latest")
 ```
 
 <a name="attaching-files"></a>
-### Attaching Files
+### Attaching files
 
 To upload files as a multipart form, give `attach` the form field's name and an `Attachment`. The client sends any `form` fields alongside the files:
 
@@ -228,7 +228,7 @@ client::get("https://example.com/user")
 ```
 
 <a name="base-urls-and-reusable-requests"></a>
-### Base URLs and Reusable Requests
+### Base URLs and reusable requests
 
 When you call the same API from several places, configure it once. A request without a URL is a template. Set its base URL, token, and other options, then start each request from it with a verb. The client resolves relative URLs against the base URL:
 
@@ -256,7 +256,7 @@ pub async fn show(config: Section<GitHub>) -> laravel::Result<Json<serde_json::V
 To give an API methods of its own, keep a template in one of your [services](container.md). `client::fake()` still answers the template's requests in your [tests](#testing).
 
 <a name="url-parameters"></a>
-### URL Parameters
+### URL parameters
 
 Don't build a URL from user input with `format!`, because a value such as `../admin` changes the path you request. Write `{name}` placeholders in the URL instead, and give their values to `url_parameters`. The client encodes each value as a single path segment:
 
@@ -337,7 +337,7 @@ client::get("https://example.com")
 ```
 
 <a name="error-handling"></a>
-### Error Handling
+### Error handling
 
 A `4xx` or `5xx` response isn't an error by itself. To treat one as an error, call `ensure_successful` on the request. Awaiting the request then returns an `Error::Status` for any status outside `2xx`:
 
@@ -387,7 +387,7 @@ the HTTP request to https://api.example.com/users returned 404 Not Found: {"mess
 ```
 
 <a name="concurrent-requests"></a>
-## Concurrent Requests
+## Concurrent requests
 
 Sometimes you need several responses that don't depend on each other, such as a repository and its latest release. Sending them one after another makes your user wait for each in turn. Requests are futures, so you may send them at once with [`task::try_join!`](tasks.md#concurrent-operations). Call `send()` to get each request's future:
 
@@ -414,7 +414,7 @@ let responses: Vec<_> = stream::iter(["laravel", "symfony", "rust-lang"])
 ```
 
 <a name="streaming-responses"></a>
-## Streaming Responses
+## Streaming responses
 
 Awaiting a request reads the whole body into memory. For a large download, or an API that answers in pieces, such as an AI model that streams its reply, end the request with `stream()` instead. You get a `StreamedResponse` as soon as the headers arrive, and read its body as it comes in. This writes a large export to your [`local` disk](filesystem.md) without holding all of it in memory:
 
@@ -435,7 +435,7 @@ storage::disk("local")?.write_stream("exports/orders.csv", Box::pin(chunks)).awa
 When you stream, the [timeout](#timeouts) limits each wait for more of the body rather than the whole body, so a long stream that keeps sending never times out.
 
 <a name="server-sent-events"></a>
-### Server-Sent Events
+### Server-sent events
 
 Many AI APIs stream their replies as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events). `events()` gives you each event once it's complete. Each event has its `data()`, and `json()` decodes the data.
 
@@ -473,7 +473,7 @@ pub async fn chat(openai: Section<OpenAi>) -> laravel::Result<EventStream> {
 ```
 
 <a name="configuring-the-client"></a>
-## Configuring the Client
+## Configuring the client
 
 Requests that you start with `client::get`, `client::post`, and the other module functions use your application's `Client`. The `Client` holds the request defaults, the hooks that see each request, and the connections that requests share. Its defaults are fine for most applications:
 
@@ -516,7 +516,7 @@ Client::new().before_sending(|request| {
 ```
 
 <a name="transport-options"></a>
-### Transport Options
+### Transport options
 
 For options such as a private certificate authority, mutual TLS, a proxy, or a redirect policy, use `configure_transport`. Its closure receives reqwest's `ClientBuilder`. Name reqwest's types through `laravel::http::client::reqwest`, so that they match the client's version of reqwest:
 
@@ -531,7 +531,7 @@ Client::new().configure_transport(|transport| {
 You may also call `configure_transport` on one request. That request then gets connections of its own, and the client's shared connections stay as they are.
 
 <a name="dedicated-clients"></a>
-### Dedicated Clients
+### Dedicated clients
 
 To give one integration its own settings and connections without changing the application's client, build a `Client` and start requests from it. It has the same `get`, `post`, and other methods, and its `base_url` starts a [template](#base-urls-and-reusable-requests):
 
@@ -557,7 +557,7 @@ When you [export traces](tracing.md#traces-across-services), each request runs i
 
 <a name="faking-responses"></a>
 <a name="fake-lifetime-and-isolation"></a>
-### Faking Responses
+### Faking responses
 
 Your tests shouldn't wait on another service, or charge a real card. `client::fake()` answers your application's requests with fake responses, and records each request for your assertions. By default, every request gets an empty `200`:
 
@@ -599,7 +599,7 @@ Faked requests go through the client's hooks and retries as real requests do, bu
 > The fake answers requests sent with `laravel::http::client`. It doesn't fake libraries that make their own requests, such as an SDK with its own HTTP client. Give those libraries a fake of their own, or point them at a local server.
 
 <a name="response-sequences"></a>
-### Response Sequences
+### Response sequences
 
 To give a URL different responses in turn, such as failing twice and then succeeding, use a `client::sequence()`. Each request gets the next response:
 
@@ -618,7 +618,7 @@ let http = client::fake().with(
 Once a sequence runs out, its requests fail with `Error::Invalid`. To keep returning a response instead, use `when_empty`, as in `client::sequence().push("Hello World").when_empty(404)`.
 
 <a name="fake-callbacks"></a>
-### Fake Callbacks
+### Fake callbacks
 
 When the response depends on the request, pass a closure. It receives the request and returns any fake that `with` accepts:
 
@@ -631,7 +631,7 @@ let http = client::fake().with("api.example.com/*", |request: &Request| {
 ```
 
 <a name="faking-streamed-responses"></a>
-### Faking Streamed Responses
+### Faking streamed responses
 
 When your code calls `stream()`, a fake response's body arrives one line at a time. To fake a stream of server-sent events, give the response a body in the event stream format. This test fakes OpenAI's reply for the [chat handler](#server-sent-events):
 
@@ -655,7 +655,7 @@ async fn chat_replies_stream(app: Application) {
 ```
 
 <a name="inspecting-requests"></a>
-### Inspecting Requests
+### Inspecting requests
 
 The fake records every request your application sends while the fake is active, including each retry. `assert_sent` takes a closure that receives each request, and passes when the closure returns `true` for one of them:
 
@@ -689,7 +689,7 @@ assert_eq!(response.status(), 500);
 ```
 
 <a name="stray-requests"></a>
-### Stray Requests
+### Stray requests
 
 A request that no pattern matches gets an empty `200`. To make sure your test fakes every request it expects, call `prevent_stray_requests`. A request that no pattern matches then fails with an `Error::Invalid` that names its method and URL:
 

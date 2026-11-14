@@ -1,31 +1,31 @@
 # Database: Query Builder
 
 - [Introduction](#introduction)
-- [Running Queries](#running-queries)
-    - [Retrieving Rows](#retrieving-rows)
+- [Running queries](#running-queries)
+    - [Retrieving rows](#retrieving-rows)
     - [Aggregates](#aggregates)
-    - [Chunking and Streaming](#chunking-and-streaming)
-- [Select Statements](#select-statements)
+    - [Chunking and streaming](#chunking-and-streaming)
+- [Select statements](#select-statements)
 - [Conditions](#conditions)
-    - [Comparing Columns and Values](#comparing-columns-and-values)
-    - [Combining Conditions](#combining-conditions)
-    - [Lists, Nulls, and Ranges](#lists-nulls-and-ranges)
-    - [Subqueries and Exists](#subqueries-and-exists)
-    - [JSON Columns](#json-columns)
+    - [Comparing columns and values](#comparing-columns-and-values)
+    - [Combining conditions](#combining-conditions)
+    - [Lists, nulls, and ranges](#lists-nulls-and-ranges)
+    - [Subqueries and exists](#subqueries-and-exists)
+    - [JSON columns](#json-columns)
     - [Dates](#dates)
-    - [Full-Text Search](#full-text-search)
-    - [Vector Similarity](#vector-similarity)
-- [Ordering, Grouping, Limit, and Offset](#ordering-grouping-limit-and-offset)
-- [Conditional Clauses](#conditional-clauses)
+    - [Full-text search](#full-text-search)
+    - [Vector similarity](#vector-similarity)
+- [Ordering, grouping, limit, and offset](#ordering-grouping-limit-and-offset)
+- [Conditional clauses](#conditional-clauses)
 - [Joins](#joins)
 - [Unions](#unions)
-- [Raw Expressions](#raw-expressions)
+- [Raw expressions](#raw-expressions)
 - [Inserts](#inserts)
     - [Upserts](#upserts)
 - [Updates](#updates)
 - [Deletes](#deletes)
-- [Connections and Transactions](#connections-and-transactions)
-    - [Pessimistic Locking](#pessimistic-locking)
+- [Connections and transactions](#connections-and-transactions)
+    - [Pessimistic locking](#pessimistic-locking)
 - [Debugging](#debugging)
 
 <a name="introduction"></a>
@@ -65,10 +65,10 @@ let users: Vec<User> = active.order_by("id").limit(20).get().await?;
 A query maps its rows with [`db::FromRow`](database.md#mapping-rows-to-structs), which every [model](models.md) implements, so a query that selects every column of `users` returns `User` values. When you select only some columns, map them into a struct of your own that derives `db::FromRow`. The examples on the rest of this page use `User` and the imports above.
 
 <a name="running-queries"></a>
-## Running Queries
+## Running queries
 
 <a name="retrieving-rows"></a>
-### Retrieving Rows
+### Retrieving rows
 
 `get` maps every row with [`db::FromRow`](database.md#mapping-rows-to-structs), so a query returns structs, or single values when it selects one column:
 
@@ -142,7 +142,7 @@ let revenue: Option<Decimal> = db::table("orders")
 `avg` decodes into `f64`. A `sum` of integers decodes into `i64` or `Decimal`, and a sum of decimals into `Decimal`. To count distinct values, select `col("user_id").count_distinct()`.
 
 <a name="chunking-and-streaming"></a>
-### Chunking and Streaming
+### Chunking and streaming
 
 When you need to work through thousands of rows, you don't want them all in memory at once. `chunk_by_id` returns a stream of pages of rows, ordered by an integer key. Each page starts after the last key of the previous one, so the loop may update or delete the rows it reads:
 
@@ -176,7 +176,7 @@ while let Some(user) = newest_first.try_next().await? {
 `chunk(size)` pages with a limit and an offset instead, so the query needs an `order_by`. Use it only when the loop doesn't change which rows match. `cursor` streams every row of one query and holds its connection until the stream ends.
 
 <a name="select-statements"></a>
-## Select Statements
+## Select statements
 
 Without `select`, a query selects every column. `select` takes column names, each with an optional alias, and `add_select` adds to the list. `distinct` removes duplicate rows:
 
@@ -204,7 +204,7 @@ Laravel quotes every table and column name, so a name can never run as SQL.
 ## Conditions
 
 <a name="comparing-columns-and-values"></a>
-### Comparing Columns and Values
+### Comparing columns and values
 
 `filter` keeps the rows that meet a condition. Build a condition with `col` and a comparison method:
 
@@ -230,7 +230,7 @@ db::table("posts").filter(col("updated_at").gt(col("created_at")));
 `like` matches a pattern, ignoring case with each database's default settings. Comparing with `None`, such as an `Option` field that holds nothing, writes `is null`.
 
 <a name="combining-conditions"></a>
-### Combining Conditions
+### Combining conditions
 
 Combine conditions with `&` for `and`, `|` for `or`, and `!` for `not`. They group the way SQL does, so `a & b | c` means `(a and b) or c`. Use parentheses to group differently:
 
@@ -287,7 +287,7 @@ pub async fn index(Valid(search): Valid<UserSearch>) -> laravel::Result<Json<Vec
 The handler checks for an empty list before it filters, because `db::any` of no conditions matches no rows, while an empty search form should show everyone. `db::all` of no conditions matches every row.
 
 <a name="lists-nulls-and-ranges"></a>
-### Lists, Nulls, and Ranges
+### Lists, nulls, and ranges
 
 `is_in` takes an array, a `Vec`, a slice, or a reference to one. An empty list matches no rows:
 
@@ -320,7 +320,7 @@ db::table("patients").filter(col("weight").between(col("min_weight"), col("max_w
 ```
 
 <a name="subqueries-and-exists"></a>
-### Subqueries and Exists
+### Subqueries and exists
 
 A query works as a list in `is_in`, and as a single value anywhere a value goes:
 
@@ -358,7 +358,7 @@ let customers = db::table("users")
 ```
 
 <a name="json-columns"></a>
-### JSON Columns
+### JSON columns
 
 Use `->` in a column name to read inside a JSON column, and `[n]` for an array element:
 
@@ -396,7 +396,7 @@ db::table("orders").filter(col("created_at").year().eq(2026));
 ```
 
 <a name="full-text-search"></a>
-### Full-Text Search
+### Full-text search
 
 A `like` condition gets slow on large text columns and can't rank its matches. For a search box over articles or posts, use a full-text search instead. `db::search(columns, terms)` is a condition that matches rows whose columns contain the search terms as words, not as an exact substring. It runs on PostgreSQL, MySQL, and MariaDB. A search filters rows but doesn't order them, so pass it to `order_by` too, to put the most relevant first:
 
@@ -426,7 +426,7 @@ A query that uses another database's method fails when it runs. PostgreSQL stems
 MySQL can't search rows that aren't committed yet, so a test that inserts rows in its own transaction finds nothing. Seed those rows outside the test's transaction.
 
 <a name="vector-similarity"></a>
-### Vector Similarity
+### Vector similarity
 
 Vector search finds rows by meaning rather than by matching words. You store an embedding for each row, such as the one an AI model returns for a piece of text, and then look for the rows closest to another embedding. Vector queries run on PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension, and on MariaDB 11.7 or later.
 
@@ -462,7 +462,7 @@ let documents: Vec<Document> = db::table("documents")
 The embedding you search with must have as many dimensions as the column. For more control, `col("embedding").cosine_distance(&embedding)` is an expression you may select, filter, and order by. To read a stored vector back, decode it into `db::Vector`, which you may pass to `similar_to` as it is.
 
 <a name="ordering-grouping-limit-and-offset"></a>
-## Ordering, Grouping, Limit, and Offset
+## Ordering, grouping, limit, and offset
 
 `order_by` takes a column name, which sorts ascending, or an expression with a direction. Each call adds to the ordering:
 
@@ -516,7 +516,7 @@ db::table("users").order_by("id").for_page(3, 15); // limit 15 offset 30
 To read the page from the request and link to the other pages, use `paginate` instead, as [Pagination](pagination.md) describes.
 
 <a name="conditional-clauses"></a>
-## Conditional Clauses
+## Conditional clauses
 
 Sometimes a clause should apply only in some cases, such as a filter for a field the request may leave out. `when` applies clauses only when a condition is true. `when_some` applies them with the value of an `Option`:
 
@@ -583,7 +583,7 @@ let users = db::table("users")
 ```
 
 <a name="raw-expressions"></a>
-## Raw Expressions
+## Raw expressions
 
 Sometimes you need SQL the builder doesn't model, such as a window function. `db::raw!` writes your SQL into the query. Wrap a Rust variable in braces to bind it, as in [`db::query!`](database.md#captured-bindings), and spread a list with `{...name}`. A raw expression works as a condition, a value, a selected column, an ordering, or a table:
 
@@ -722,7 +722,7 @@ db::table("sessions").truncate().await?;
 ```
 
 <a name="connections-and-transactions"></a>
-## Connections and Transactions
+## Connections and transactions
 
 `db::table` runs on the default connection. To use another connection, name it:
 
@@ -755,7 +755,7 @@ db::transaction(async |_| {
 Reads go to a [read replica](database.md#read-and-write-connections) when the connection has one. To read from the writer, call `use_write_connection()` on the query.
 
 <a name="pessimistic-locking"></a>
-### Pessimistic Locking
+### Pessimistic locking
 
 When two requests read and then change the same row, such as an account balance, one can overwrite the other. Locking prevents that. Inside a transaction, `lock_for_update` locks the selected rows until the transaction ends, and `shared_lock` stops other transactions from changing them:
 

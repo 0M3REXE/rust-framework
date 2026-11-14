@@ -1,22 +1,22 @@
 # Service Container
 
 - [Introduction](#introduction)
-- [Registering Services](#registering-services)
-    - [Registering Services in `src/app.rs`](#registering-services-in-app)
-    - [Service Functions](#service-functions)
-    - [Depending on Other Services](#depending-on-other-services)
-    - [Services Built From Their Fields](#services-built-from-their-fields)
-    - [Trait Contracts](#trait-contracts)
-    - [Replacing a Service](#replacing-a-service)
-- [Using Services](#using-services)
-    - [In Handlers](#in-handlers)
-    - [Anywhere Else](#anywhere-else)
-    - [When the Application Boots](#when-the-application-boots)
-- [Services Are Shared](#services-are-shared)
-    - [Changing a Service's State](#changing-a-services-state)
+- [Registering services](#registering-services)
+    - [Registering services in `src/app.rs`](#registering-services-in-app)
+    - [Service functions](#service-functions)
+    - [Depending on other services](#depending-on-other-services)
+    - [Services built from their fields](#services-built-from-their-fields)
+    - [Trait contracts](#trait-contracts)
+    - [Replacing a service](#replacing-a-service)
+- [Using services](#using-services)
+    - [In handlers](#in-handlers)
+    - [Anywhere else](#anywhere-else)
+    - [When the application boots](#when-the-application-boots)
+- [Services are shared](#services-are-shared)
+    - [Changing a service's state](#changing-a-services-state)
     - [Locks and `.await`](#locks-and-await)
-- [When Something Goes Wrong](#when-something-goes-wrong)
-- [Swapping Services in Tests](#swapping-services-in-tests)
+- [When something goes wrong](#when-something-goes-wrong)
+- [Swapping services in tests](#swapping-services-in-tests)
 
 <a name="introduction"></a>
 ## Introduction
@@ -28,10 +28,10 @@ A handler that takes `Inject<Stripe>` doesn't need to know where the API key com
 Laravel registers its own services, such as the database, the cache, and the mailer, and you reach them through helpers such as `laravel::mail::to(..)`. You'll use the container for the services your application adds.
 
 <a name="registering-services"></a>
-## Registering Services
+## Registering services
 
 <a name="registering-services-in-app"></a>
-### Registering Services in `src/app.rs`
+### Registering services in `src/app.rs`
 
 Say your application charges cards through Stripe. The client needs your Stripe key, which a [config section](configuration.md#your-own-config-sections) reads from the environment. This file defines the client and its config section:
 
@@ -93,7 +93,7 @@ To depend on another service, resolve it from the container, as in `app.resolve:
 Register the service itself, such as `Stripe`, rather than an `Arc<Stripe>`. The container already shares one instance, and `Inject<Stripe>` looks for it under `Stripe`. Keep `Arc<T>` for the fields of services that [depend on other services](#depending-on-other-services).
 
 <a name="service-functions"></a>
-### Service Functions
+### Service functions
 
 As your application adds services, `src/app.rs` grows with a factory for each one. A service function keeps the factory next to the service instead. Mark an async function with `#[singleton]`, and it becomes the factory of the service it returns. The function takes what the service needs as arguments, the same way a handler does: config sections as `Section<T>`, and other services as `Inject<T>`.
 
@@ -112,7 +112,7 @@ async fn stripe(config: Section<StripeConfig>) -> laravel::Result<Stripe> {
 Laravel finds every service function in your application, so you don't add anything to `src/app.rs`. Declare the module with `mod`, such as `pub mod services;` in `src/lib.rs`, or Rust won't compile it and Laravel won't find the function.
 
 <a name="depending-on-other-services"></a>
-### Depending on Other Services
+### Depending on other services
 
 Services often need other services. A checkout, for example, needs Stripe to take payments. Take the other service as an `Inject<T>` argument and keep it in an `Arc<T>` field. `.into()` converts one to the other:
 
@@ -145,7 +145,7 @@ async fn checkout(stripe: Inject<Stripe>) -> laravel::Result<Checkout> {
 Sometimes a factory doesn't know which services it needs until it runs, such as when only some configurations turn on a fraud check. Take a `Container` argument as well, and call `container.resolve::<T>().await?` for each service you need. It returns the service as an `Arc<T>`, ready to keep in a field, and a service that's never resolved is never built.
 
 <a name="services-built-from-their-fields"></a>
-### Services Built From Their Fields
+### Services built from their fields
 
 When a service only holds other services and config, you may skip the function. Derive `Service`, and the container builds the struct from its fields. It resolves each `Arc<T>` field as a service and reads each `Section<T>` field from your configuration:
 
@@ -171,7 +171,7 @@ A field marked `#[service(default)]` starts from its type's `Default`, which sui
 Services are singletons by default: the container builds one and shares it. To build a fresh service each time something asks for it, such as a report that collects its own rows, add `#[service(transient)]` to the struct. A transient service is built in the request that asks for it, so it may read the request's [context](context.md) and URL. A singleton serves every request, so its factory runs in a context of its own and can't see any one request.
 
 <a name="trait-contracts"></a>
-### Trait Contracts
+### Trait contracts
 
 When you'd like code to use a service without naming its implementation, register the service under a trait contract. Code that uses it asks for `Inject<dyn Billing>`, so moving from Stripe to Paddle changes one registration and no handlers.
 
@@ -221,7 +221,7 @@ async fn stripe(config: Section<StripeConfig>) -> laravel::Result<Stripe> {
 A derived service takes the same option, as `#[service(as = dyn Billing)]`. In `src/app.rs`, use `singleton_as` or `instance_as` with a value cast to `Arc<dyn Billing>`. Registering `Stripe` alone doesn't register the contract, because the container never binds a struct's traits on its own.
 
 <a name="replacing-a-service"></a>
-### Replacing a Service
+### Replacing a service
 
 Registering the same type again replaces the earlier registration. Packages register their services first, then Laravel registers your service functions and derived services, and then your `with_services` callbacks run. So when a package registers a service, such as a `Stripe` client from a billing package, your application can replace it with its own:
 
@@ -235,10 +235,10 @@ Application::configure().with_services(|app| {
 Give each type one service function or derived service. If two register the same type, the application doesn't start, and the startup error lists each conflict.
 
 <a name="using-services"></a>
-## Using Services
+## Using services
 
 <a name="in-handlers"></a>
-### In Handlers
+### In handlers
 
 Handlers take an `Inject<T>` argument, which dereferences to the service:
 
@@ -257,7 +257,7 @@ pub async fn store(stripe: Inject<Stripe>) -> laravel::Result<Redirect> {
 [Middleware functions](middleware.md#middleware-arguments), [jobs](queues.md), [listeners](events.md), and [console commands](console.md) take services as `Inject<T>` arguments the same way.
 
 <a name="anywhere-else"></a>
-### Anywhere Else
+### Anywhere else
 
 Code without handler arguments, such as a scheduled task or the closure given to [`once`](context.md#memoizing-with-once), can call `laravel::resolve`. Resolving may build the service, so `.await` it:
 
@@ -274,7 +274,7 @@ pub async fn charge_monthly_fee() -> laravel::Result<()> {
 `laravel::resolve` works anywhere your application runs: in requests, commands, jobs, boot hooks, and [`Application::scope`](context.md#working-outside-a-request).
 
 <a name="when-the-application-boots"></a>
-### When the Application Boots
+### When the application boots
 
 Laravel builds each service the first time something uses it, not when the application boots. If a factory fails, such as when its server is down, the first request that needs the service fails. To build a service at boot instead, resolve it in a `booted` callback in `src/app.rs`. The callback runs once, after every package's provider boots, and an error from it stops the application from booting:
 
@@ -292,12 +292,12 @@ Application::configure().booted(async |app| {
 ```
 
 <a name="services-are-shared"></a>
-## Services Are Shared
+## Services are shared
 
 A singleton is shared by every request, and requests run on many threads at once. `Inject<T>` gives you a shared reference, so you can read a service's fields but not assign them. Pass the current user and other per-request values to a service's methods instead of storing them in its fields.
 
 <a name="changing-a-services-state"></a>
-### Changing a Service's State
+### Changing a service's state
 
 When a service needs state that changes, give it fields you can change through a shared reference. Use an atomic for a number, and put anything else behind a `Mutex`:
 
@@ -355,7 +355,7 @@ pub async fn show(visits: Inject<Visits>, request: Request) -> laravel::Result<R
 If you need to `.await` while you hold the lock, use an async lock such as `tokio::sync::Mutex` instead.
 
 <a name="when-something-goes-wrong"></a>
-## When Something Goes Wrong
+## When something goes wrong
 
 When the container can't build a service, its error says why:
 
@@ -366,7 +366,7 @@ When the container can't build a service, its error says why:
 For an `Inject<T>` argument, the request responds with a server error, and Laravel [reports](errors.md#reporting-errors) the error. `laravel::resolve` returns the error, and a boot hook that fails stops the application from booting.
 
 <a name="swapping-services-in-tests"></a>
-## Swapping Services in Tests
+## Swapping services in tests
 
 In a test, you'll often want a fake in place of a real service, such as a billing service that records charges instead of making them. `swap` registers a fake in place of the application's service and returns a handle for your assertions. For a [trait contract](#trait-contracts), keep your own handle to the fake and swap it in with `swap_as`. [Swapping services](testing.md#swapping-services) shows both.
 

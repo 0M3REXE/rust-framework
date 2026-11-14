@@ -1,17 +1,17 @@
 # Rate Limiting
 
 - [Introduction](#introduction)
-    - [Cache Configuration](#cache-configuration)
-- [Defining Limits](#defining-limits)
-- [Throttling Routes](#throttling-routes)
-    - [Who a Throttle Counts](#who-a-throttle-counts)
-    - [Several Limits](#several-limits)
-    - [One Limit for Every Client](#one-limit-for-every-client)
-    - [Choosing a Limit for Each Request](#choosing-a-limit-for-each-request)
+    - [Cache configuration](#cache-configuration)
+- [Defining limits](#defining-limits)
+- [Throttling routes](#throttling-routes)
+    - [Who a throttle counts](#who-a-throttle-counts)
+    - [Several limits](#several-limits)
+    - [One limit for every client](#one-limit-for-every-client)
+    - [Choosing a limit for each request](#choosing-a-limit-for-each-request)
     - [Responses](#responses)
-- [Limiting Your Own Code](#limiting-your-own-code)
-    - [Counting Only Some Attempts](#counting-only-some-attempts)
-    - [Outside a Request](#outside-a-request)
+- [Limiting your own code](#limiting-your-own-code)
+    - [Counting only some attempts](#counting-only-some-attempts)
+    - [Outside a request](#outside-a-request)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -22,12 +22,12 @@ Rate limits keep one client from using more than its share: they stop a bot from
 The `Throttle` middleware limits the requests to a route, and the functions in `laravel::rate_limit` limit any code you write.
 
 <a name="cache-configuration"></a>
-### Cache Configuration
+### Cache configuration
 
 Laravel counts attempts in your default [cache store](cache.md). The memory, database, and Redis stores support rate limiting. The memory store keeps counts in one process, so when you run more than one server, use the database or Redis store so that every server shares the counts.
 
 <a name="defining-limits"></a>
-## Defining Limits
+## Defining limits
 
 A `Limit` is a number of attempts and a span of time. You may keep one in a `const`:
 
@@ -47,7 +47,7 @@ const LOGIN: Limit = Limit::per_minute(5);
 A client may use all of a limit's attempts at once, then gets them back one at a time. A client that makes 60 requests to a `per_minute(60)` route in a few seconds may make its next request about a second later, and one more each second after that.
 
 <a name="throttling-routes"></a>
-## Throttling Routes
+## Throttling routes
 
 To limit the requests to a route, attach a `Throttle` in a route file:
 
@@ -79,7 +79,7 @@ route.post("/uploads", uploads::store).middleware(Throttle::new(Limit::per_minut
 When a route has throttles from several groups, each one counts the request. To keep a group's throttle off one route, use [`without_middleware::<Throttle>()`](middleware.md#excluding-middleware).
 
 <a name="who-a-throttle-counts"></a>
-### Who a Throttle Counts
+### Who a throttle counts
 
 A throttle counts each logged-in user's requests together, from any device or IP address. It counts each guest by IP address, as your [trusted proxies](middleware.md#trusting-proxies) report it.
 
@@ -95,7 +95,7 @@ route
 ```
 
 <a name="several-limits"></a>
-### Several Limits
+### Several limits
 
 To require several limits at once, add them with `and`. A request must be within every limit:
 
@@ -109,7 +109,7 @@ route
 ```
 
 <a name="one-limit-for-every-client"></a>
-### One Limit for Every Client
+### One limit for every client
 
 To count every client's requests together, call `global`. Give the throttle a bucket too, so that it doesn't share its count with another route's global throttle. This route allows 1,000 sign-ups a minute in total, whoever makes them:
 
@@ -120,7 +120,7 @@ route
 ```
 
 <a name="choosing-a-limit-for-each-request"></a>
-### Choosing a Limit for Each Request
+### Choosing a limit for each request
 
 To choose a limit from the request, write a [`#[middleware]` function](middleware.md#defining-middleware) that builds a `Throttle` and calls its `handle` method. The function may take `Auth` and any other argument a handler can.
 
@@ -178,7 +178,7 @@ use laravel::rate_limit::TooManyAttempts;
 ```
 
 <a name="limiting-your-own-code"></a>
-## Limiting Your Own Code
+## Limiting your own code
 
 The functions in `laravel::rate_limit` take a key and a `Limit`. The key may be any string you choose that names what you're limiting, such as `messages:` and the user's ID.
 
@@ -198,7 +198,7 @@ pub async fn store(user: Authenticated<User>) -> laravel::Result<Redirect> {
 ```
 
 <a name="counting-only-some-attempts"></a>
-### Counting Only Some Attempts
+### Counting only some attempts
 
 Sometimes only some outcomes should count, such as failed logins. To check the limit without counting an attempt, call `check`, then count it afterward with `hit`. `clear` forgets a key's attempts.
 
@@ -241,7 +241,7 @@ pub async fn login(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
 [`ValidRequest`](validation.md#reading-the-request-with-the-input) gives the handler the request as well as the validated `Login` form, so it can read the IP address.
 
 <a name="outside-a-request"></a>
-### Outside a Request
+### Outside a request
 
 Outside a handler, match the result instead. A [queued job](queues.md) can put itself back on the queue until the limit allows it to run. This job sends at most 14 newsletters a second:
 

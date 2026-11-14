@@ -5,7 +5,7 @@ Welcome to Laravel for Rust! It's a full-stack web framework, with async handler
 If you're new here, start with [Installation](installation.md), then read [Routing](routing.md).
 
 <a name="the-prelude"></a>
-### The Prelude
+### The prelude
 
 Most examples in these docs assume Laravel's prelude:
 
@@ -24,20 +24,20 @@ Tests use `laravel::testing::prelude` instead. It adds the test clients' traits 
 
 Examples also assume your own application's models, such as `User` and `Post`, as [Models](models.md) describes, and import `serde::{Deserialize, Serialize}`, `serde_json::json`, and `tokio` items such as `tokio::fs` where needed. The skeleton depends on all three crates.
 
-## Getting Started
+## Getting started
 
 - [Installation](installation.md)
 - [Configuration](configuration.md)
 - [Directory structure](structure.md)
 
-## Architecture Concepts
+## Architecture concepts
 
 - [Request lifecycle](lifecycle.md)
 - [Service container](container.md)
 - [Service providers](providers.md)
 - [The context](context.md)
 
-## The Basics
+## The basics
 
 - [Routing](routing.md)
 - [Middleware](middleware.md)
@@ -61,7 +61,7 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 - [Templates](templates.md)
 - [Head metadata](head.md)
 
-## Digging Deeper
+## Digging deeper
 
 - [Broadcasting](broadcasting.md)
 - [Cache](cache.md)
@@ -120,6 +120,6 @@ Examples also assume your own application's models, such as `User` and `Post`, a
 - [Testing](testing.md)
 
 <a name="whats-next"></a>
-## What's Next
+## What's next
 
 Some features aren't built yet: route parameter constraints, unique queued jobs, a `schedule:interrupt` command, and maintenance mode. For now, the [database](database.md) gives you named connections and raw SQL through SQLx, the [query builder](queries.md) writes SQL for you, [models](models.md) map rows to structs, and the [schema builder](schema.md) creates and changes tables. [Validation](validation.md) covers the common rules, including database rules, but wildcard field paths and translated messages aren't built yet.

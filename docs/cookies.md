@@ -1,12 +1,12 @@
 # Cookies
 
 - [Introduction](#introduction)
-- [Reading Cookies](#reading-cookies)
-- [Sending Cookies](#sending-cookies)
-    - [Cookie Attributes](#cookie-attributes)
-    - [Deleting Cookies](#deleting-cookies)
-- [Cookies and Encryption](#cookies-and-encryption)
-    - [Excluding Cookies From Encryption](#excluding-cookies-from-encryption)
+- [Reading cookies](#reading-cookies)
+- [Sending cookies](#sending-cookies)
+    - [Cookie attributes](#cookie-attributes)
+    - [Deleting cookies](#deleting-cookies)
+- [Cookies and encryption](#cookies-and-encryption)
+    - [Excluding cookies from encryption](#excluding-cookies-from-encryption)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -17,7 +17,7 @@ Your application often needs to remember small things about a visitor between re
 Routes in the `web` group encrypt their cookies, so visitors can't read or change the values. Routes outside it, such as your API's, send cookies as they are. For data that should stay on your server, use the [session](session.md) instead.
 
 <a name="reading-cookies"></a>
-## Reading Cookies
+## Reading cookies
 
 To read a cookie in a handler, call `cookie` on the request. It returns `None` when the browser didn't send the cookie:
 
@@ -34,7 +34,7 @@ pub async fn show(request: Request) -> String {
 On routes in the `web` group, `cookie` returns the decrypted value.
 
 <a name="sending-cookies"></a>
-## Sending Cookies
+## Sending cookies
 
 To send a cookie, attach it to the response with `with_cookie`. A `(name, value)` pair makes a cookie that lasts until the visitor closes their browser:
 
@@ -55,7 +55,7 @@ Redirect::to("/settings").with_cookie(("theme", "dark"))
 A cookie replaces any cookie on the response with the same name, path, and domain. Middleware may also attach cookies to the response that `next.run(request)` returns.
 
 <a name="cookie-attributes"></a>
-### Cookie Attributes
+### Cookie attributes
 
 To give a cookie a lifetime or other attributes, build it with `Cookie`. A lifetime is a [span](time.md), such as `30.days()`:
 
@@ -84,7 +84,7 @@ pub async fn update() -> Response {
 A cookie takes your session cookie's `Path`, `Domain`, `Secure`, and `SameSite` attributes unless you set them yourself, and it's `HttpOnly`. These defaults are right for most cookies, so you'll usually set only the lifetime.
 
 <a name="deleting-cookies"></a>
-### Deleting Cookies
+### Deleting cookies
 
 To remove a cookie from the browser, use `without_cookie`. It sends an expired cookie in its place:
 
@@ -103,7 +103,7 @@ Response::new("Dismissed").without_cookie(Cookie::new("tour", "").path("/admin")
 ```
 
 <a name="cookies-and-encryption"></a>
-## Cookies and Encryption
+## Cookies and encryption
 
 The `EncryptCookies` middleware, the first in the `web` [middleware group](middleware.md#middleware-groups), encrypts the cookies on each response with your application's [encryption key](encryption.md#configuration). When the browser sends them back, the middleware decrypts them before your handler runs. If a value doesn't decrypt, such as one the visitor edited, the middleware drops it, and `cookie` returns `None` as if the browser hadn't sent it.
 
@@ -111,7 +111,7 @@ The `EncryptCookies` middleware, the first in the `web` [middleware group](middl
 > `EncryptCookies` encrypts only the cookies on the response that passes back through it. A middleware that runs outside it, such as a global middleware, sends its cookies unencrypted.
 
 <a name="excluding-cookies-from-encryption"></a>
-### Excluding Cookies From Encryption
+### Excluding cookies from encryption
 
 Sometimes JavaScript or another application needs to read a cookie, such as a script that applies the visitor's theme before the page renders. To exclude the cookie from encryption, replace `EncryptCookies` in the `with_middleware` call in `src/app.rs`:
 

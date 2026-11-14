@@ -1,11 +1,11 @@
 # Handlers
 
 - [Introduction](#introduction)
-- [Writing Handlers](#writing-handlers)
-    - [Basic Handlers](#basic-handlers)
-    - [Handlers and Routes](#handlers-and-routes)
-- [Handler Arguments](#handler-arguments)
-    - [When a Function Can't Handle Requests](#when-a-function-cant-handle-requests)
+- [Writing handlers](#writing-handlers)
+    - [Basic handlers](#basic-handlers)
+    - [Handlers and routes](#handlers-and-routes)
+- [Handler arguments](#handler-arguments)
+    - [When a function can't handle requests](#when-a-function-cant-handle-requests)
 
 <a name="introduction"></a>
 ## Introduction
@@ -13,10 +13,10 @@
 Instead of writing all of your request handling as closures in your route files, you may organize it in handlers. A handler is an async function that handles a request, and related handlers live together in a module. For example, a `users` module might hold the handlers that list, show, and create users. The application skeleton keeps these modules in `src/http/handlers`.
 
 <a name="writing-handlers"></a>
-## Writing Handlers
+## Writing handlers
 
 <a name="basic-handlers"></a>
-### Basic Handlers
+### Basic handlers
 
 A handler asks for what it needs through its arguments and returns a [response](responses.md). Here's a `users` module that lists users, shows one user, and creates a user from a form:
 
@@ -67,7 +67,7 @@ pub mod welcome;
 ```
 
 <a name="handlers-and-routes"></a>
-### Handlers and Routes
+### Handlers and routes
 
 Once you've written a handler, point a route at it in a route file, such as `src/routes/web.rs`:
 
@@ -96,7 +96,7 @@ route.get("/users/{user}", users::show).middleware(Authenticate);
 A module with handlers named `index`, `create`, `store`, `show`, `edit`, `update`, and `destroy` is a resource. `resource!(users)` registers a route for each of them, as [Resource routes](routing.md#resource-routes) describes.
 
 <a name="handler-arguments"></a>
-## Handler Arguments
+## Handler arguments
 
 A handler may take any number of arguments. Each one is an extractor, which Laravel builds from the request before it calls your handler. When it can't build one, it responds without calling the handler, such as with a `404` for a missing user or a redirect back to a form with invalid input. These are the arguments handlers take most often:
 
@@ -144,7 +144,7 @@ pub async fn update(
 Any Axum extractor works too, but prefer the arguments above to Axum's `Query` and `Form`. Those reject bad input with a plain-text response that skips your [error handler](errors.md). To read query or form input, take `Valid<T>`, or take `Request` and call `request.parse()` or `request.get(..)`. A form then gets its errors back after a redirect, and a JSON client gets them as JSON.
 
 <a name="when-a-function-cant-handle-requests"></a>
-### When a Function Can't Handle Requests
+### When a function can't handle requests
 
 When a function can't handle requests, its route fails to compile with "this function can't handle requests". The usual cause is an argument that reads the body, such as `Request`, before another argument. To find the argument that's wrong, add `#[debug_handler]` to the handler:
 

@@ -1,13 +1,13 @@
 # Concurrency and Tasks
 
 - [Introduction](#introduction)
-- [Running Operations Concurrently](#concurrent-operations)
-- [Time Limits and Pauses](#time-limits-and-pauses)
-- [Background Work](#managed-background-work)
-- [Spawned Tasks](#spawned-tasks)
-- [Blocking Work](#blocking-work)
+- [Running operations concurrently](#concurrent-operations)
+- [Time limits and pauses](#time-limits-and-pauses)
+- [Background work](#managed-background-work)
+- [Spawned tasks](#spawned-tasks)
+- [Blocking work](#blocking-work)
 - [Ticks](#ticks)
-    - [Testing Ticks](#testing-ticks)
+    - [Testing ticks](#testing-ticks)
 
 <a name="introduction"></a>
 ## Introduction
@@ -17,7 +17,7 @@ Sometimes a request needs to do several slow things that don't depend on one ano
 The `laravel::task` module runs work concurrently and in the background. Use its helpers rather than `tokio::spawn`. They carry the application's context and tracing span into the work, so `resolve`, `config`, the HTTP client, and logging keep working there.
 
 <a name="concurrent-operations"></a>
-## Running Operations Concurrently
+## Running operations concurrently
 
 To run a few operations at the same time and wait for all of them, use `try_join!`. It returns every value in the order you wrote the operations, or the first error. This dashboard handler counts the users and the orders at once:
 
@@ -54,7 +54,7 @@ pub async fn rates() -> laravel::Result<String> {
 These are Tokio's own macros. They run the operations within the current task, so the operations may borrow the handler's local values. The operations share one thread, and one runs while the others wait, which suits database queries and HTTP requests. Code that blocks the thread blocks the other operations too, so move it to [`spawn_blocking`](#blocking-work).
 
 <a name="time-limits-and-pauses"></a>
-## Time Limits and Pauses
+## Time limits and pauses
 
 A handler that calls another service waits as long as that service takes, and a slow service can hold up your response for a long time. To give an operation a time limit, pass the limit and the operation to `timeout`. The operation's own `Result` comes back inside the timeout's, so write `??`:
 
@@ -93,7 +93,7 @@ task::sleep(500.milliseconds()).await;
 ```
 
 <a name="managed-background-work"></a>
-## Background Work
+## Background work
 
 When the user doesn't need to wait for some work, run it with `background`. The work starts right away, and the handler returns without waiting for it. This handler marks an order as shipped, then notifies a webhook in the background:
 
@@ -126,7 +126,7 @@ When the server stops, it waits for background work to finish, up to `SERVER_SHU
 > Background work isn't a [queue](queues.md). It doesn't retry, and work that hasn't finished is lost when the process exits. For work that must happen, such as charging a card or sending a receipt, dispatch a queued job instead.
 
 <a name="spawned-tasks"></a>
-## Spawned Tasks
+## Spawned tasks
 
 Sometimes you want to start an operation, do other work, and collect the result later in the same handler. `spawn` starts the operation as a task of its own, which may run on another thread, and gives you a handle to await. Like the other helpers, it carries the current context and tracing span into the task. This handler starts counting the orders, then counts the users while the task runs:
 
@@ -150,7 +150,7 @@ The task must own what it uses, so capture values with `async move`. Awaiting th
 Dropping the handle doesn't stop the task. It keeps running, but when the server stops, it doesn't wait for the task. Use [`background`](#managed-background-work) for work that shutdown should wait for.
 
 <a name="blocking-work"></a>
-## Blocking Work
+## Blocking work
 
 Some code blocks its thread until it's done, such as a synchronous library that resizes images, or a long computation. While it runs, the other requests on that thread wait. Run it with `spawn_blocking`, which moves it to a thread set aside for blocking work. Like `spawn`, it carries the context and tracing span, and returns a handle. This handler builds a CSV export:
 
@@ -206,7 +206,7 @@ Only `serve` runs ticks. Console commands, the scheduler, and tests don't.
 > Every server process runs every tick. For work that should run once across all your servers, or at a time of day, use the [scheduler](scheduling.md) instead.
 
 <a name="testing-ticks"></a>
-### Testing Ticks
+### Testing ticks
 
 Tests don't run ticks on their own. To run one, call `tick` with its name. It returns the callback's result:
 

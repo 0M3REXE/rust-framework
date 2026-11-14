@@ -1,30 +1,30 @@
 # Testing
 
 - [Introduction](#introduction)
-- [Writing Tests](#unit-and-application-tests)
-    - [Running Tests](#running-tests)
-- [Configuring Your Tests](#configuring-your-tests)
-- [Making Requests](#making-requests)
-    - [Customizing Request Headers](#customizing-request-headers)
-    - [Sending Input](#sending-input)
-    - [Cookies and Sessions](#cookies-and-sessions)
-    - [Acting as a User](#acting-as-a-user)
-    - [Following Redirects](#following-redirects)
-- [Available Assertions](#available-assertions)
+- [Writing tests](#unit-and-application-tests)
+    - [Running tests](#running-tests)
+- [Configuring your tests](#configuring-your-tests)
+- [Making requests](#making-requests)
+    - [Customizing request headers](#customizing-request-headers)
+    - [Sending input](#sending-input)
+    - [Cookies and sessions](#cookies-and-sessions)
+    - [Acting as a user](#acting-as-a-user)
+    - [Following redirects](#following-redirects)
+- [Available assertions](#available-assertions)
 - [Testing JSON APIs](#testing-json-apis)
-- [Testing Inertia Pages](#testing-inertia-pages)
-- [Testing Views](#testing-views)
-- [Testing Head Metadata](#testing-head-metadata)
-- [Testing Errors](#testing-errors)
-- [Testing the Database](#testing-the-database)
-    - [Refreshing the Database](#refreshing-the-database)
-    - [Seeding the Database](#seeding-the-database)
-    - [Database Assertions](#database-assertions)
-- [Faking Events, Processes, and HTTP Requests](#testing-events)
-- [Swapping Services](#swapping-services)
-- [Time Travel](#time-travel)
-- [Testing Without Requests](#testing-without-requests)
-- [Testing Console Commands](#testing-console-commands)
+- [Testing Inertia pages](#testing-inertia-pages)
+- [Testing views](#testing-views)
+- [Testing head metadata](#testing-head-metadata)
+- [Testing errors](#testing-errors)
+- [Testing the database](#testing-the-database)
+    - [Refreshing the database](#refreshing-the-database)
+    - [Seeding the database](#seeding-the-database)
+    - [Database assertions](#database-assertions)
+- [Faking events, processes, and HTTP requests](#testing-events)
+- [Swapping services](#swapping-services)
+- [Time travel](#time-travel)
+- [Testing without requests](#testing-without-requests)
+- [Testing console commands](#testing-console-commands)
 
 <a name="introduction"></a>
 ## Introduction
@@ -45,7 +45,7 @@ async fn the_application_returns_a_successful_response(app: Application) {
 `laravel::testing::prelude` imports everything in the [prelude](README.md#the-prelude), plus the traits that add the test client's methods to `Application` and the `json!` macro for JSON bodies and assertions. The examples on this page assume it.
 
 <a name="unit-and-application-tests"></a>
-## Writing Tests
+## Writing tests
 
 Put your tests in the `tests/` directory, as the skeleton does, and mark each one with `#[laravel::test]`. A test's arguments say what it needs, so a test without arguments runs without an application, as a unit test:
 
@@ -77,7 +77,7 @@ fn secrets_can_be_decrypted(_app: Application) -> laravel::Result<()> {
 A test may be `async`, and may return a `Result` so that it can use `?`. Each test gets its own services, clock, and memoized values, so one test can't change what another sees.
 
 <a name="running-tests"></a>
-### Running Tests
+### Running tests
 
 Run your tests with Cargo. To run only some of them, pass part of their names:
 
@@ -90,7 +90,7 @@ cargo test invitations
 Cargo runs your tests in parallel, and `cargo nextest run` works too. Each test has its own application and, when you [refresh the database](#refreshing-the-database), its own database, so tests don't wait for each other.
 
 <a name="configuring-your-tests"></a>
-## Configuring Your Tests
+## Configuring your tests
 
 Application tests call `app::testing::create`, which the skeleton defines in `src/testing.rs`. It builds your application with `for_testing`, which ignores your `.env` file and your shell's environment, and sets these variables instead:
 
@@ -152,7 +152,7 @@ fn the_application_refuses_an_invalid_debug_flag() {
 ```
 
 <a name="making-requests"></a>
-## Making Requests
+## Making requests
 
 To make a request, call `get`, `post`, `put`, `patch`, or `delete` with a path, then await it. Awaiting sends the request and returns a `TestResponse` for your [assertions](#available-assertions):
 
@@ -168,7 +168,7 @@ async fn posts_are_listed(app: Application) {
 Requests go to the host in your `APP_URL`, from the IP address `127.0.0.1`. The test client marks each request as coming from your own pages, as a browser does, so [CSRF protection](csrf.md) lets it through.
 
 <a name="customizing-request-headers"></a>
-### Customizing Request Headers
+### Customizing request headers
 
 To set a request's headers, call `header`:
 
@@ -193,7 +193,7 @@ app.post("/login").with_ip([203, 0, 113, 7]).await.assert_redirect();
 ```
 
 <a name="sending-input"></a>
-### Sending Input
+### Sending input
 
 To send a form, as a browser does, use `form`. To send JSON, use `json`, which also asks for a JSON response:
 
@@ -244,7 +244,7 @@ app.post("/webhooks/stripe")
 ```
 
 <a name="cookies-and-sessions"></a>
-### Cookies and Sessions
+### Cookies and sessions
 
 Each request starts with no cookies, as a new browser does. To carry the cookies from one response to the next request, and with them the user's session, use `with_cookies_from`:
 
@@ -281,7 +281,7 @@ app.post("/tour/dismiss").await.assert_cookie_expired("tour");
 ```
 
 <a name="acting-as-a-user"></a>
-### Acting as a User
+### Acting as a user
 
 To send a request as a logged-in user, use `acting_as`, as [Authentication](authentication.md#testing) describes:
 
@@ -300,7 +300,7 @@ async fn users_see_their_dashboard(app: Application) -> laravel::Result<()> {
 ```
 
 <a name="following-redirects"></a>
-### Following Redirects
+### Following redirects
 
 To test the page that a form redirects to, call `follow_redirects`:
 
@@ -316,7 +316,7 @@ app.post("/posts")
 The test client follows each redirect with a `GET` and carries the cookies along, so the session and its flashed data reach the final page. It stops at a redirect to another site, such as a payment provider, and returns that redirect for you to check with `assert_redirect_to`.
 
 <a name="available-assertions"></a>
-## Available Assertions
+## Available assertions
 
 `TestResponse` has the assertions below. Each one returns the response, so you may chain them.
 
@@ -388,7 +388,7 @@ app.get("/api/users")
 To assert the whole body, with no extra keys or items, use `assert_exact_json`. `assert_similar_json` is the same, but accepts lists in any order.
 
 <a name="testing-inertia-pages"></a>
-## Testing Inertia Pages
+## Testing Inertia pages
 
 To test an [Inertia](inertia.md) page, call `assert_inertia`, then assert on the page's component and props:
 
@@ -405,7 +405,7 @@ app.get("/users/1")
 [Testing pages](inertia.md#testing-pages) lists every page assertion, and shows how to test partial reloads.
 
 <a name="testing-views"></a>
-## Testing Views
+## Testing views
 
 A response that rendered a [view](views.md) remembers the view's name and the data it received:
 
@@ -427,7 +427,7 @@ async fn the_user_list_shows_each_user(app: Application) -> laravel::Result<()> 
 ```
 
 <a name="testing-head-metadata"></a>
-## Testing Head Metadata
+## Testing head metadata
 
 `assert_head` reads a response's [head metadata](head.md), whether it's an HTML page or an Inertia page:
 
@@ -443,7 +443,7 @@ app.get("/posts/1")
 [Testing the head](head.md#testing-the-head) lists every assertion.
 
 <a name="testing-errors"></a>
-## Testing Errors
+## Testing errors
 
 A response rendered for an [error](errors.md) keeps the error, so you may check the error instead of reading its page. Say your checkout handler fails with a `PaymentFailed` error of your own. `assert_error` checks the error's type, and `assert_error_where` checks its fields too:
 
@@ -458,12 +458,12 @@ app.post("/checkout")
 `assert_reported::<E>()` asserts that an error of the type was [reported](errors.md#failures-and-expected-outcomes), whether it failed the request or you passed it to [`laravel::report`](errors.md#reporting-and-carrying-on). `assert_nothing_reported()` asserts that nothing was.
 
 <a name="testing-the-database"></a>
-## Testing the Database
+## Testing the database
 
 A test that signs a user up or places an order needs a database with your tables in it, and with no rows left over from the tests before it. Laravel gives each test a database of its own and rolls back what the test wrote.
 
 <a name="refreshing-the-database"></a>
-### Refreshing the Database
+### Refreshing the database
 
 To give each test a database that your [migrations](migrations.md) built, call `refresh_database` in `src/testing.rs`, as the skeleton does. Point `DATABASE_URL` at a database for your tests:
 
@@ -495,7 +495,7 @@ Each test runs in a transaction that's never committed, so its changes disappear
 To give a test the rows it needs, create them with [`create!`](models.md#creating-models), as the test in [Acting as a user](#acting-as-a-user) does.
 
 <a name="seeding-the-database"></a>
-### Seeding the Database
+### Seeding the database
 
 To give a test the rows that one of your [seeders](seeding.md) writes, call `seed` with the seeder. It runs in the test's transaction, so its rows disappear when the test ends:
 
@@ -544,7 +544,7 @@ async fn the_archive_paginates(app: Application) {
 `seed` and `seed_once` need `refresh_database`, so a test can't write seed data to your development database.
 
 <a name="database-assertions"></a>
-### Database Assertions
+### Database assertions
 
 To check what your application wrote, use `assert_database_has` and the other database assertions. Each one reads the table when you await it:
 
@@ -577,7 +577,7 @@ To read a connection other than the default, name it with `connection`, as in `a
 <a name="testing-events"></a>
 <a name="testing-processes"></a>
 <a name="faking-http-requests"></a>
-## Faking Events, Processes, and HTTP Requests
+## Faking events, processes, and HTTP requests
 
 Your tests shouldn't call another site's API or run real programs, and sometimes you only want to know that your application dispatched an event, without running its listeners. A fake takes the real thing's place and records what your application asked of it, so you can assert on it afterward.
 
@@ -635,7 +635,7 @@ async fn deploying_reads_the_commit(app: Application) {
 [Mail](mail.md#testing), [notifications](notifications.md#testing), [queues](queues.md#testing), and [file storage](filesystem.md#testing) have fakes of their own, which their guides describe.
 
 <a name="swapping-services"></a>
-## Swapping Services
+## Swapping services
 
 To test code that calls an outside system of your own, such as a payment provider, swap the real [service](container.md) for a fake. Say your `Stripe` service has a `fake` constructor that records charges instead of making them. `swap` puts the fake in place of the application's service, and returns a handle for your assertions:
 
@@ -688,7 +688,7 @@ async fn checkout_charges_the_customer(app: Application) {
 ```
 
 <a name="time-travel"></a>
-## Time Travel
+## Time travel
 
 To test what happens later, such as an invitation expiring, move your application's time forward instead of waiting. Say your invitation links work for a day:
 
@@ -715,7 +715,7 @@ async fn invitations_expire_after_a_day(app: Application) {
 Each test's application has its own clock, so tests running at the same time don't move each other's clocks. In your own code, read the time with [`laravel::now()`](time.md#the-current-time), not `Zoned::now()` or `SystemTime::now()`, so tests can move it.
 
 <a name="testing-without-requests"></a>
-## Testing Without Requests
+## Testing without requests
 
 Some of your code is easier to test by calling it than through a request. A test with an `Application` argument runs inside the application, as in [Writing tests](#unit-and-application-tests), so you may call your own code directly. To resolve a [service](container.md), call `resolve` on the application, which returns the same instance your handlers get. Say your application has a `Cart` service, whose `count` method returns the number of items in the cart:
 
@@ -733,7 +733,7 @@ async fn the_cart_starts_empty(app: Application) {
 [The context](context.md#working-outside-a-request) describes the helpers that work outside a request.
 
 <a name="testing-console-commands"></a>
-## Testing Console Commands
+## Testing console commands
 
 `command` runs a [console command](console.md) and captures its output, so you may assert on the output and the exit status:
 

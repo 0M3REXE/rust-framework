@@ -1,14 +1,14 @@
 # The Context
 
 - [Introduction](#introduction)
-- [What Needs a Request](#what-needs-a-request)
-- [Memoizing With Once](#memoizing-with-once)
-    - [Keyed Values](#keyed-values)
-    - [Once Closures](#once-closures)
-- [Context Values](#adding-values)
-    - [Hidden Values](#hidden-values)
-- [Spawned Tasks](#spawned-tasks)
-- [Working Outside a Request](#working-outside-a-request)
+- [What needs a request](#what-needs-a-request)
+- [Memoizing with once](#memoizing-with-once)
+    - [Keyed values](#keyed-values)
+    - [Once closures](#once-closures)
+- [Context values](#adding-values)
+    - [Hidden values](#hidden-values)
+- [Spawned tasks](#spawned-tasks)
+- [Working outside a request](#working-outside-a-request)
 
 <a name="introduction"></a>
 ## Introduction
@@ -29,7 +29,7 @@ pub fn profile_url(user: &User) -> laravel::Result<String> {
 Each request and console command runs in its own context, and so does each job, listener, and scheduled task. Tests and other code outside the application may enter one with [`app.scope(..)`](#working-outside-a-request).
 
 <a name="what-needs-a-request"></a>
-## What Needs a Request
+## What needs a request
 
 Most helpers need only the application, so they work in a request, a command, a job, or a test alike. The session and cookies belong to a request, so `laravel::session::csrf_token` and `laravel::session::csrf_field` fail outside the routes of the `web` group, which start the session.
 
@@ -41,7 +41,7 @@ A few helpers fall back on the application's settings when there's no request:
 | `Redirect::back` | Goes to the previous page | Goes to the home page |
 
 <a name="memoizing-with-once"></a>
-## Memoizing With Once
+## Memoizing with once
 
 Sometimes several parts of a request need the same value, such as a count that both the handler and a shared Inertia prop show. Rather than query it twice, mark an async function with `#[laravel::once]`. Its body runs once per request, and later calls get a clone of the first result. You may put these functions in any module, such as `src/models/mod.rs`, next to your models:
 
@@ -57,7 +57,7 @@ pub async fn user_count() -> laravel::Result<u64> {
 The body runs once even when several callers ask at the same time, and the next request starts fresh. Each caller gets a clone, so the value must implement `Clone`. Return an `Arc` when the value is large. `once` remembers an error like any other result, so a failed query isn't retried until the next request.
 
 <a name="keyed-values"></a>
-### Keyed Values
+### Keyed values
 
 When the value depends on arguments, the arguments are its key, and each distinct argument gets its own value:
 
@@ -73,7 +73,7 @@ pub async fn find_user(id: i64) -> laravel::Result<Option<User>> {
 Arguments must be owned values that implement `Hash`, such as an `i64` or a `String`, not a `&str`. The function can't be generic or take `self`.
 
 <a name="once-closures"></a>
-### Once Closures
+### Once closures
 
 To memoize a value in the middle of a function, call `laravel::once` with a closure, or `laravel::once_for` with a key and a closure that receives it:
 
@@ -88,7 +88,7 @@ pub async fn find_user(id: i64) -> laravel::Result<Option<User>> {
 The closure can't capture variables, and one that does won't compile. Pass whatever the value depends on as the key instead.
 
 <a name="adding-values"></a>
-## Context Values
+## Context values
 
 When you're reading logs, you often want to know which tenant or user a line came from. The context can hold values like these for you. Every log line written in the context carries them, so you can find every line a tenant's request logged. A [middleware](middleware.md) is a good place to add them:
 
@@ -122,7 +122,7 @@ if context::has("tenant") {
 The values belong to the context, so they're gone when the request ends. A [queued job](queues.md) starts with the values of the code that dispatched it, so its log lines carry the same tenant as the request. When the job fails, its error is reported with those values and the ones the job added. [Adding context](logging.md#adding-context) in the logging guide shows how the values appear in each log format.
 
 <a name="hidden-values"></a>
-### Hidden Values
+### Hidden values
 
 For a value that only your own code needs, use `add_hidden`, which keeps the value out of the logs. Read it back with `get_hidden`, and remove it with `forget_hidden`:
 
@@ -135,7 +135,7 @@ let plan: Option<String> = context::get_hidden("plan");
 ```
 
 <a name="spawned-tasks"></a>
-## Spawned Tasks
+## Spawned tasks
 
 A task you spawn with `tokio::spawn` has no context, so a helper inside it panics with a message that names the helper:
 
@@ -156,7 +156,7 @@ let url = handle.await?;
 The task shares the context, so `once` still computes each value only once, and the task's log lines carry the values you've [added](#adding-values). If you need `tokio::spawn` itself, wrap the task's future with `Context::scope`. See [Concurrency and tasks](tasks.md) for running work concurrently and in the background.
 
 <a name="working-outside-a-request"></a>
-## Working Outside a Request
+## Working outside a request
 
 Code that holds the application but runs outside a request, such as a test, may enter a context with `app.scope(..)`. It boots the application if needed, then runs an async closure in a fresh context. Inside the scope, URLs start with `APP_URL`, and `once` remembers values until the scope ends.
 

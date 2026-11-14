@@ -1,22 +1,22 @@
 # Slack
 
 - [Introduction](#introduction)
-- [Setting Up a Slack App](#setting-up-a-slack-app)
-- [Routing Notifications](#routing-notifications)
-- [Writing Messages](#writing-messages)
-    - [Text and Escaping](#text-and-escaping)
+- [Setting up a Slack app](#setting-up-a-slack-app)
+- [Routing notifications](#routing-notifications)
+- [Writing messages](#writing-messages)
+    - [Text and escaping](#text-and-escaping)
     - [Blocks](#blocks)
-    - [Message Options](#message-options)
-    - [Slack's Limits](#slacks-limits)
-- [Buttons and Menus](#buttons-and-menus)
-    - [Receiving Interactions](#receiving-interactions)
-    - [Writing Actions](#writing-actions)
+    - [Message options](#message-options)
+    - [Slack's limits](#slacks-limits)
+- [Buttons and menus](#buttons-and-menus)
+    - [Receiving interactions](#receiving-interactions)
+    - [Writing actions](#writing-actions)
     - [Menus](#menus)
-    - [Replying to the User](#replying-to-the-user)
-- [Posting to Your Users' Workspaces](#posting-to-your-users-workspaces)
-    - [Distributing Your App](#distributing-your-app)
-    - [Adding the App to a Workspace](#adding-the-app-to-a-workspace)
-    - [Routing to an Installation](#routing-to-an-installation)
+    - [Replying to the user](#replying-to-the-user)
+- [Posting to your users' workspaces](#posting-to-your-users-workspaces)
+    - [Distributing your app](#distributing-your-app)
+    - [Adding the app to a workspace](#adding-the-app-to-a-workspace)
+    - [Routing to an installation](#routing-to-an-installation)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -50,7 +50,7 @@ impl Deployed {
 You send it like any other notification, as in `notification::to(&team).send(deployed)`, once you've [set up a Slack app](#setting-up-a-slack-app) and given the team a [Slack route](#routing-notifications).
 
 <a name="setting-up-a-slack-app"></a>
-## Setting Up a Slack App
+## Setting up a Slack app
 
 Before you send Slack messages, create a Slack app. The app is the bot that posts your messages, and its token goes in `SLACK_BOT_TOKEN`. To post to your own workspace, such as alerts for your team:
 
@@ -65,7 +65,7 @@ To post to any public channel without an invitation, add the `chat:write.public`
 When your messages have buttons or menus, you'll also set `SLACK_SIGNING_SECRET`, as [Receiving interactions](#receiving-interactions) describes. An application that posts only to its customers' workspaces stores a token for each workspace instead, and may leave `SLACK_BOT_TOKEN` unset. See [Posting to your users' workspaces](#posting-to-your-users-workspaces).
 
 <a name="routing-notifications"></a>
-## Routing Notifications
+## Routing notifications
 
 A notifiable implements `ReceivesSlack` to say where its Slack messages go. Say your teams table has a nullable `slack_channel_id` column:
 
@@ -87,7 +87,7 @@ When `slack_route` returns `None`, as it does here for a team that hasn't picked
 `Route::webhook(url)` posts to an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) instead, which needs no token. Each webhook posts to the one channel you chose when you created it.
 
 <a name="writing-messages"></a>
-## Writing Messages
+## Writing messages
 
 A notification's `slack` method returns a `slack::Message`, which starts with its text. Slack shows the text in desktop and mobile notifications, and screen readers read it instead of the blocks, so make it say what the blocks say:
 
@@ -98,7 +98,7 @@ let message = Message::new("Invoice #42 was paid by Taylor");
 ```
 
 <a name="text-and-escaping"></a>
-### Text and Escaping
+### Text and escaping
 
 Slack reads `&`, `<`, and `>` as markup. For example, `<!channel>` notifies a whole channel, and `<https://example.com|click>` is a link. Laravel escapes these characters in every string you give a message, so a customer who names themselves `<!channel>` can't notify your whole channel. Slack's other formatting still works in strings, such as `*bold*`, `_italic_`, and `` `code` ``.
 
@@ -169,14 +169,14 @@ A `Section` holds markdown text, up to ten fields in two columns, and an accesso
 To preview a message while you design it, print `message.builder_url()`. It links to Slack's Block Kit Builder with the message's blocks.
 
 <a name="message-options"></a>
-### Message Options
+### Message options
 
 A message has a few options besides its blocks. `thread(ts)` replies in the thread of the message with that timestamp, and `reply_broadcast()` shows the reply in the channel too. `unfurl_links(false)` and `unfurl_media(false)` turn off Slack's previews of links and media.
 
 To post under another name or icon, such as a "Deploy bot" with a rocket, call `username(name)`, `icon_emoji(":rocket:")`, or `icon_url(url)`. These need the `chat:write.customize` scope, and webhooks ignore them.
 
 <a name="slacks-limits"></a>
-### Slack's Limits
+### Slack's limits
 
 Slack refuses messages over its Block Kit limits, such as 50 blocks a message, 3,000 characters of section text, and 75 characters in a button's label. Laravel checks each message against these limits before it sends anything, so a message over a limit fails in your tests rather than only in production. The error names the block:
 
@@ -187,12 +187,12 @@ the Slack message can't be sent: block 3 (section): text has 3,214 characters; S
 When Slack refuses a message for another reason, the send fails with Slack's error, such as `channel_not_found` or `not_in_channel`.
 
 <a name="buttons-and-menus"></a>
-## Buttons and Menus
+## Buttons and menus
 
 Some messages ask for a response, such as a payment alert with a **Refund** button or an incident with a menu to set its priority. When someone clicks a button or picks from a menu, Slack sends a request to your application. Laravel checks that Slack signed the request, then runs the button's action, which may update the message or reply to the person who clicked.
 
 <a name="receiving-interactions"></a>
-### Receiving Interactions
+### Receiving interactions
 
 1. Add a route for `slack::interactions` to `routes::api`, whose routes skip CSRF protection:
 
@@ -210,7 +210,7 @@ Some messages ask for a response, such as a payment alert with a **Refund** butt
 Slack waits only three seconds for an answer, so `slack::interactions` queues each action and answers straight away. [Run a queue worker](queues.md#running-the-worker), or set `QUEUE_CONNECTION=sync` in development, which runs each action during the request.
 
 <a name="writing-actions"></a>
-### Writing Actions
+### Writing actions
 
 An action is a serializable struct with `#[slack::action]` on the `impl` that holds its async `handle` method. Say your users table has a nullable `slack_id` column and an `is_admin` column, and your invoices table has a nullable `refunded_at` column. This action refunds an invoice when an admin clicks its button:
 
@@ -284,7 +284,7 @@ let priority = Select::new("Set priority")
 Put menus in `actions`, or beside a section's text with `accessory`.
 
 <a name="replying-to-the-user"></a>
-### Replying to the User
+### Replying to the user
 
 `Interaction` replies through a URL that Slack sends with each click, so it needs no token:
 
@@ -297,12 +297,12 @@ Put menus in `actions`, or beside a section's text with `accessory`.
 `reply` and `update` take a `slack::Message` or text. Slack accepts up to five replies to a click, within 30 minutes of it. To post after that, send a notification.
 
 <a name="posting-to-your-users-workspaces"></a>
-## Posting to Your Users' Workspaces
+## Posting to your users' workspaces
 
 A platform that notifies its customers, such as with deployment messages in each team's channel, needs its app in each customer's workspace. Each customer adds your app through Slack's OAuth flow, which gives your application a bot token for their workspace.
 
 <a name="distributing-your-app"></a>
-### Distributing Your App
+### Distributing your app
 
 1. In your app's settings, open **OAuth & Permissions**. Under **Redirect URLs**, add your callback URL, such as `https://example.com/slack/callback`. It must use HTTPS.
 2. Add the bot token scopes your app needs, such as `chat:write` and `incoming-webhook`. With `incoming-webhook`, the person who adds the app picks a channel on Slack's consent screen.
@@ -325,7 +325,7 @@ pub struct SlackApp {
 ```
 
 <a name="adding-the-app-to-a-workspace"></a>
-### Adding the App to a Workspace
+### Adding the app to a workspace
 
 Two handlers add the app: one that sends the customer to Slack, and one that Slack sends them back to. The first stores a random `state` in the session, and the second checks it, so another site can't connect its own workspace to your customer's team.
 
@@ -413,7 +413,7 @@ Then link to the first route with an **Add to Slack** button on your team's sett
 ```
 
 <a name="routing-to-an-installation"></a>
-### Routing to an Installation
+### Routing to an installation
 
 Route each team's notifications with its own token. `Route::token` replaces `SLACK_BOT_TOKEN` for that route:
 

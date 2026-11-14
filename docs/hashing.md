@@ -2,11 +2,11 @@
 
 - [Introduction](#introduction)
 - [Configuration](#configuration)
-- [Basic Usage](#basic-usage)
-    - [Hashing Passwords](#hashing-passwords)
-    - [Storing Hashes](#storing-hashes)
-    - [Verifying That a Password Matches a Hash](#verifying-that-a-password-matches-a-hash)
-    - [Determining If a Password Needs to Be Rehashed](#determining-if-a-password-needs-to-be-rehashed)
+- [Basic usage](#basic-usage)
+    - [Hashing passwords](#hashing-passwords)
+    - [Storing hashes](#storing-hashes)
+    - [Verifying that a password matches a hash](#verifying-that-a-password-matches-a-hash)
+    - [Determining if a password needs to be rehashed](#determining-if-a-password-needs-to-be-rehashed)
 
 <a name="introduction"></a>
 ## Introduction
@@ -27,10 +27,10 @@ BCRYPT_ROUNDS=12
 Tests that use [`for_testing`](testing.md#configuring-your-tests), as the skeleton's do, hash with fewer rounds to stay fast.
 
 <a name="basic-usage"></a>
-## Basic Usage
+## Basic usage
 
 <a name="hashing-passwords"></a>
-### Hashing Passwords
+### Hashing passwords
 
 You may hash a password by calling `make`. It returns a [`PasswordHash`](#storing-hashes) to store in your users table. This sign-up handler hashes the password from its form and creates the user:
 
@@ -63,14 +63,14 @@ pub async fn sign_up(Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
 A model write hashes for you, so the handler may skip `make` and pass `password: &form.password` to `create!` instead. Call `make` yourself when you need the hash first, such as to store it somewhere other than a model.
 
 <a name="password-length"></a>
-#### Password Fields
+#### Password fields
 
 Declare password fields in your forms as `Password` rather than `String`. Its debug output is `Password([redacted])`, so the plain-text password stays out of your logs.
 
 `Password` also enforces bcrypt's length limit. Bcrypt uses only the first 72 bytes of a password, so `make` refuses a longer one with a `422` error. A `Password` field fails validation instead, with a message on the field that you can show the user.
 
 <a name="storing-hashes"></a>
-### Storing Hashes
+### Storing hashes
 
 Store a hash in a `PasswordHash` field. [Database queries](database.md) bind and read it as text, and its debug output is `PasswordHash([redacted])`:
 
@@ -91,7 +91,7 @@ pub struct User {
 `PasswordHash` doesn't implement `Serialize`, so a JSON response can't include the hash by accident. A struct that derives `Serialize` must mark the field `#[serde(skip)]`, or it doesn't compile.
 
 <a name="verifying-that-a-password-matches-a-hash"></a>
-### Verifying That a Password Matches a Hash
+### Verifying that a password matches a hash
 
 `check` verifies that a plain-text password, such as the one from your form, matches the user's stored hash. It returns `false` for a wrong password, and for a hash it can't read:
 
@@ -106,7 +106,7 @@ if hash::check(&form.password, &user.password).await {
 To log a user in, use [`Auth::attempt`](authentication.md#attempting-a-login) instead. It checks the password for you, and takes as long to fail whether or not the account exists.
 
 <a name="determining-if-a-password-needs-to-be-rehashed"></a>
-### Determining If a Password Needs to Be Rehashed
+### Determining if a password needs to be rehashed
 
 `needs_rehash` tells you when a hash was made with different rounds from your configuration. Hash the password again right after `check` accepts it, while you still have the plain text:
 

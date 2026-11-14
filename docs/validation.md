@@ -1,40 +1,40 @@
 # Validation
 
 - [Introduction](#introduction)
-- [Validation Quickstart](#validation-quickstart)
-    - [Defining the Input](#typed-input)
-    - [Optional Fields](#optional-fields)
-    - [Fields a Request May Leave Out](#fields-a-request-may-leave-out)
-    - [Stopping on a Field's First Failure](#bail)
-    - [Validation Responses](#validation-responses)
-- [Displaying Errors and Old Input](#errors-and-old-input)
-    - [Pages With Several Forms](#pages-with-several-forms)
-- [Authorization and Rules From the Request](#request-hooks)
-    - [Authorizing the Request](#authorizing-the-request)
-    - [Adding Rules From the Request](#adding-rules-from-the-request)
-    - [Reading the Request With the Input](#reading-the-request-with-the-input)
-- [Validating in a Handler](#validating-in-a-handler)
-    - [Adding Rules in the Handler](#adding-rules-in-the-handler)
-    - [Adding Errors After Validation](#adding-errors-after-validation)
-- [Filters That Ignore Bad Values](#lenient-input)
-- [Available Rules](#rules)
-    - [Text and Choices](#text-and-choices)
+- [Validation quickstart](#validation-quickstart)
+    - [Defining the input](#typed-input)
+    - [Optional fields](#optional-fields)
+    - [Fields a request may leave out](#fields-a-request-may-leave-out)
+    - [Stopping on a field's first failure](#bail)
+    - [Validation responses](#validation-responses)
+- [Displaying errors and old input](#errors-and-old-input)
+    - [Pages with several forms](#pages-with-several-forms)
+- [Authorization and rules from the request](#request-hooks)
+    - [Authorizing the request](#authorizing-the-request)
+    - [Adding rules from the request](#adding-rules-from-the-request)
+    - [Reading the request with the input](#reading-the-request-with-the-input)
+- [Validating in a handler](#validating-in-a-handler)
+    - [Adding rules in the handler](#adding-rules-in-the-handler)
+    - [Adding errors after validation](#adding-errors-after-validation)
+- [Filters that ignore bad values](#lenient-input)
+- [Available rules](#rules)
+    - [Text and choices](#text-and-choices)
     - [Numbers](#numeric-bounds)
-    - [Dates and Times](#calendar-dates)
+    - [Dates and times](#calendar-dates)
     - [Formats](#formats)
-    - [Presence and Acceptance](#presence-and-acceptance)
-    - [Database Records](#database-records)
-    - [Current Password](#current-password)
+    - [Presence and acceptance](#presence-and-acceptance)
+    - [Database records](#database-records)
+    - [Current password](#current-password)
     - [Files](#files)
-- [Conditional Rules](#conditional-rules)
-- [Nested Objects](#nested-objects)
-- [Validating Lists](#validating-lists)
-    - [Contains and Distinct](#contains-and-distinct)
-    - [Collection Keys](#collection-keys)
-- [Custom Messages and Labels](#custom-messages-and-labels)
-- [Custom Rules](#custom-rules)
-    - [Asynchronous Checks](#async-rules)
-    - [Writing Rules by Hand](#writing-rules-by-hand)
+- [Conditional rules](#conditional-rules)
+- [Nested objects](#nested-objects)
+- [Validating lists](#validating-lists)
+    - [Contains and distinct](#contains-and-distinct)
+    - [Collection keys](#collection-keys)
+- [Custom messages and labels](#custom-messages-and-labels)
+- [Custom rules](#custom-rules)
+    - [Asynchronous checks](#async-rules)
+    - [Writing rules by hand](#writing-rules-by-hand)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -45,7 +45,7 @@ Every form and API endpoint receives input you can't trust. A sign-up form may a
 Laravel includes rules for text, numbers, dates, formats such as email addresses, files, and database records, and you may write your own. Let's start with a complete example.
 
 <a name="validation-quickstart"></a>
-## Validation Quickstart
+## Validation quickstart
 
 Say your application lets users write blog posts. Your `src/routes/web.rs` file has a route that shows the form and one that stores the post:
 
@@ -61,7 +61,7 @@ pub fn routes(route: &mut Router) {
 ```
 
 <a name="typed-input"></a>
-### Defining the Input
+### Defining the input
 
 In the handler file, describe the form's input as a struct, and mark it `#[laravel::form]`, which derives `Deserialize` and `Validate` for it. Put each field's rules in a `#[validate(...)]` attribute. Then take `Valid<T>` as the handler's last argument:
 
@@ -95,7 +95,7 @@ Your handler runs only when the input fits its type and passes its rules. Otherw
 A `String` field accepts only text, and a number field such as `u32` accepts only numbers that fit it, so you don't need rules for the type. Serde ignores submitted keys that the struct doesn't declare, unless you add `#[serde(deny_unknown_fields)]`.
 
 <a name="optional-fields"></a>
-### Optional Fields
+### Optional fields
 
 Declare a field the user may leave out as an `Option`. The global `TrimStrings` and `ConvertEmptyStringsToNull` [middleware](middleware.md) turn an empty text input into `null` before validation runs, and an `Option` field accepts it. The field's other rules still check a value when there is one:
 
@@ -112,7 +112,7 @@ pub struct StorePost {
 Ordinary rules, such as `max_length` and `date`, skip a field that's missing, blank, or `null`. Add `required` when an empty value should fail.
 
 <a name="fields-a-request-may-leave-out"></a>
-### Fields a Request May Leave Out
+### Fields a request may leave out
 
 An `Option` field can't tell a field the request left out from one it sent empty. An HTML form sends every field, so that's usually fine. A JSON `PATCH` request, or an Inertia form that sends only what changed, leaves out the fields the user didn't touch. There, a missing field means "keep the current value", and `null` means "clear it".
 
@@ -143,7 +143,7 @@ So `required` on a `Sometimes` field means "not empty, if sent". A `Sometimes<St
 In the handler, match on the field or use its helpers. `present()` returns the sent value as an `Option`, `is_missing()` says whether the request left the field out, and `is_null()` says whether a `Sometimes<Option<T>>` field was sent empty. To save the input to a model, add `fills = User` to `#[laravel::form]`, which skips every `Missing` field. [Updating only the fields a request sends](models.md#updating-only-the-fields-a-request-sends) shows the handler.
 
 <a name="bail"></a>
-### Stopping on a Field's First Failure
+### Stopping on a field's first failure
 
 Sometimes you want to stop checking a field after its first failure. Add `bail` to its rules. Here, if `title` is too long, the `unique` rule doesn't query the database:
 
@@ -155,7 +155,7 @@ title: String,
 `bail` stops only its own field. Other fields keep validating, so the user still sees every field that needs fixing. When a [presence rule](#presence-and-acceptance) such as `required` fails, Laravel skips the rest of that field's rules even without `bail`. `prohibited` is the exception.
 
 <a name="validation-responses"></a>
-### Validation Responses
+### Validation responses
 
 When validation fails, Laravel responds based on the kind of request:
 
@@ -177,7 +177,7 @@ The JSON response has a `message` with the first error and a count of the rest, 
 ```
 
 <a name="errors-and-old-input"></a>
-## Displaying Errors and Old Input
+## Displaying errors and old input
 
 After a failed form redirects back, the next request has the errors and the user's input in the session. Templates read a field's first error with `error`, and its submitted value with `old`, which takes a default:
 
@@ -213,7 +213,7 @@ In a handler, [`request.old::<String>("title")`](requests.md#old-input) returns 
 Old input never includes passwords or uploaded files, so the user enters those again. Laravel leaves out every [`Password`](hashing.md#password-length) field of the validated type, and any field named `password`, `password_confirmation`, or `current_password`. To keep other fields out of the session, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
 
 <a name="pages-with-several-forms"></a>
-### Pages With Several Forms
+### Pages with several forms
 
 When a page has two forms with the same field, such as a login form and a registration form that both have an `email` field, name each form on its input type to keep its errors apart:
 
@@ -243,7 +243,7 @@ Every named form's errors are also in `form_errors`, as in `{% for message in fo
 When several forms on a page submit the same input type, such as a reply form under each comment, name each form with a hidden `_form` field instead, as in `<input type="hidden" name="_form" value="reply-7">`. When validation redirects back, the submitted name wins over the type's.
 
 <a name="request-hooks"></a>
-## Authorization and Rules From the Request
+## Authorization and rules from the request
 
 Most forms need more than rules. An update form should check that the user may change the record, and a rule may depend on who's asking. Implement `ValidatesRequest` on the input type to put that logic next to the rules, rather than in every handler that takes the type.
 
@@ -284,7 +284,7 @@ pub async fn update(Valid(team): Valid<UpdateTeam>) -> laravel::Result<Redirect>
 `authorize` is required, and `rules` is optional. Without `rules`, Laravel validates with the declared rules. A nested type or list item uses its declared rules, so only the type the handler validates needs `ValidatesRequest`.
 
 <a name="authorizing-the-request"></a>
-### Authorizing the Request
+### Authorizing the request
 
 `authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized.", and Laravel doesn't validate the input. `authorize` may load the user, read the route, or resolve services, and `?` works inside it.
 
@@ -319,7 +319,7 @@ pub struct UpdateProfile {
 A type that also needs a `rules` function implements `ValidatesRequest` itself, with an `authorize` that returns `Ok(true)` or checks the user.
 
 <a name="authorizing-with-a-policy"></a>
-#### Authorizing With a Policy
+#### Authorizing with a policy
 
 When a [policy](authorization.md) decides who may submit a form, name the policy method instead of writing `authorize`. For each record the method takes, pass `route("...")` with the route parameter that names the record:
 
@@ -339,7 +339,7 @@ On a route such as `PUT /posts/{post}`, Laravel finds the post and checks `PostP
 A type with `#[validate(authorize(..))]` can't have a `rules` function. When it needs one, implement `ValidatesRequest` yourself and call `request.authorize(..)` in `authorize`.
 
 <a name="adding-rules-from-the-request"></a>
-### Adding Rules From the Request
+### Adding rules from the request
 
 `rules` receives the request and the type's declared rules, and returns the rules to validate with. `field` adds to a field's declared rules, so in `UpdateTeam`, `required` and `max_length = 255` run before the plan's limit. Build on the `rules` argument rather than on `Rules::new()`, which would drop the declared rules.
 
@@ -356,7 +356,7 @@ async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
 For this common case, the attribute `unique(Team::name, ignore = route("team"))` is shorter, as [Ignoring a row](#ignoring-a-row) shows.
 
 <a name="reading-the-request-with-the-input"></a>
-### Reading the Request With the Input
+### Reading the request with the input
 
 `Valid<T>` and `Request` both read the request body, so a handler can't take both. When a handler needs the request too, take `ValidRequest<T>` as the last argument instead. It validates `T` the same way. You may read the input's fields through it, and `request()` returns the request:
 
@@ -385,7 +385,7 @@ let (form, request) = login.into_parts();
 ```
 
 <a name="validating-in-a-handler"></a>
-## Validating in a Handler
+## Validating in a handler
 
 `Valid<T>` covers most handlers. To decide what happens when validation fails, take the `Request` and call `request.validate::<T>()` instead. With `?`, you get the same responses as `Valid<T>`:
 
@@ -429,7 +429,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
 `ValidationError::Invalid` holds the field errors. `ValidationError::Failed` holds an error that stopped validation, such as a database outage in a [`unique` rule](#database-records). Return it with `?` so that your exception handler reports it.
 
 <a name="adding-rules-in-the-handler"></a>
-### Adding Rules in the Handler
+### Adding rules in the handler
 
 Sometimes a rule needs a value that only the handler has, such as the ID of a record the handler loaded. `request.validate_with` runs the type's rules plus the rules you add in its closure. `Valid<T>` validates before your handler runs, so it can't use the handler's values:
 
@@ -466,7 +466,7 @@ rules.field("name", (Rule::max_length(100), Rule::unique(Team::name).ignore(team
 ```
 
 <a name="adding-errors-after-validation"></a>
-### Adding Errors After Validation
+### Adding errors after validation
 
 Some checks need more than the rules can express, such as comparing a date with today. To reject the input from your handler, return errors with `invalid!`. The user gets the same response as a failed validation: a redirect back with the errors and old input, or a `422` for a JSON client:
 
@@ -516,7 +516,7 @@ return Ok(Redirect::to("/cart").with_errors(errors).with_input(request.all()));
 For a page with [several forms](#pages-with-several-forms), name the form with `errors.for_form("login")`.
 
 <a name="lenient-input"></a>
-## Filters That Ignore Bad Values
+## Filters that ignore bad values
 
 A list page often reads its filters from the query string, as in `/issues?priority=high&assignee=7`. Users bookmark and share those URLs, so a filter may arrive with a value that's no longer valid. Redirecting back doesn't help a user who opened a bookmark, because there's no previous page with a form to show the error on. It's better to drop the bad filter and show the list.
 
@@ -555,14 +555,14 @@ pub async fn index(Valid(filters): Valid<IssueFilters>) -> laravel::Result<Respo
 `/issues?priority=bogus&assignee=7` reaches the handler with `priority` as `None` and `assignee` as `Some(7)`. Every field of a lenient input must be an `Option` or a `Sometimes`, or have `#[serde(default)]`, so it has a value when it's left out. A `Sometimes` field that fails is `Missing`. Authorization still runs, so `authenticated` and `authorize(..)` reject a request as usual.
 
 <a name="rules"></a>
-## Available Rules
+## Available rules
 
 Each rule has a `#[validate(...)]` attribute and a `Rule` constructor with the same name, so `max_length = 100` is `Rule::max_length(100)`. An attribute's list of values is an array in the constructor, as in `one_of("draft", "published")` and `Rule::one_of(["draft", "published"])`. The tables below list the attributes, and `Rule`'s Rustdoc lists the few constructors whose names or arguments differ.
 
 Unless a rule says otherwise, it skips a field that's missing, blank, or `null`.
 
 <a name="text-and-choices"></a>
-### Text and Choices
+### Text and choices
 
 | Attribute | Passes when the value is |
 | --- | --- |
@@ -635,7 +635,7 @@ pub struct PriceRange {
 ```
 
 <a name="decimal-places-and-multiples"></a>
-#### Decimal Places and Multiples
+#### Decimal places and multiples
 
 `decimal` counts the decimal places the user wrote. With `decimal(2)`, `"12.50"` passes, while `"12"`, `"12.5"`, and `"12.500"` fail. Add `min_value = 0` if a price can't be negative:
 
@@ -654,7 +654,7 @@ pub struct StoreProduct {
 For money and other exact amounts, use `laravel::numeric::Decimal` rather than `f64`. `Valid<T>` decodes form text and JSON numbers into a `Decimal` without rounding them, and [databases](database.md#dates-timestamps-and-decimals) store it exactly. An `f64` field receives an approximate value.
 
 <a name="calendar-dates"></a>
-### Dates and Times
+### Dates and times
 
 | Attribute | Passes when the value is |
 | --- | --- |
@@ -687,7 +687,7 @@ The comparison rules always name another field, never a literal date such as `"t
 `timezone` accepts a name from the IANA time zone database, such as `America/Chicago` or `UTC`. To get the time zone itself, declare the field as a `String` and pass it to `laravel::time::tz::TimeZone::get(&form.timezone)`.
 
 <a name="date-times"></a>
-#### Date-Times
+#### Date-times
 
 `datetime` requires an RFC 3339 timestamp with seconds and a UTC offset, such as `2024-02-29T09:30:00Z` or `2024-02-29T09:30:00-05:00`. Declare the field as a [`laravel::time::Timestamp`](time.md) to receive the instant. Comparison rules compare timestamps as instants, whatever their offsets:
 
@@ -707,7 +707,7 @@ pub struct StoreAppointment {
 > An HTML `<input type="datetime-local">` submits a time without an offset, so it can't pass `datetime`. Validate it with `date_format("%Y-%m-%dT%H:%M")`, and choose the time zone in your handler.
 
 <a name="date-formats"></a>
-#### Date Formats
+#### Date formats
 
 `date_format` checks text against one or more [strftime formats](https://docs.rs/jiff/latest/jiff/fmt/strtime/index.html), such as `%d/%m/%Y`. The text must be a real date in exactly that format, so `%d/%m/%Y` rejects both `29/02/2023` and `1/02/2024`.
 
@@ -773,7 +773,7 @@ pub struct UpdateContact {
 You may decode a checked value into a typed field. IP addresses decode into `std::net::IpAddr`, `Ipv4Addr`, or `Ipv6Addr`. For UUIDs and ULIDs, declare a `laravel::str::Uuid` or `laravel::str::Ulid` field.
 
 <a name="regular-expressions"></a>
-#### Regular Expressions
+#### Regular expressions
 
 Patterns use [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax), without `/` delimiters. A pattern matches anywhere in the text, so anchor it with `\A` and `\z` to match the whole value:
 
@@ -788,7 +788,7 @@ pub struct StoreProduct {
 Rust's regex syntax doesn't support look-around or backreferences.
 
 <a name="presence-and-acceptance"></a>
-### Presence and Acceptance
+### Presence and acceptance
 
 | Attribute | Passes when the field is |
 | --- | --- |
@@ -821,7 +821,7 @@ pub struct Register {
 ```
 
 <a name="database-records"></a>
-### Database Records
+### Database records
 
 `unique` checks that no row of a table already has the submitted value, such as an email address that's taken. `exists` checks that a row does, such as a category the user picked. Pass the model's column:
 
@@ -848,7 +848,7 @@ Each rule checks one value. To check each ID in a list, use `each(exists(..))`. 
 The comparison follows the column's collation. A MySQL column with a case-insensitive collation finds `Taylor@example.com` when the row has `taylor@example.com`, while PostgreSQL compares text exactly.
 
 <a name="ignoring-a-row"></a>
-#### Ignoring a Row
+#### Ignoring a row
 
 When users update their profile, their current email address is already in the `users` table, so a plain `unique` rule reports it as taken. Add `ignore = user` to skip the logged-in user's row:
 
@@ -889,7 +889,7 @@ The rule finds the team the same way a `team: Team` handler argument does, so it
 `ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
 
 <a name="filtering-rows"></a>
-#### Filtering Rows
+#### Filtering rows
 
 `filter` limits a `unique` or `exists` rule to the rows that meet a [query builder condition](queries.md#conditions). This rule accepts only categories that aren't archived:
 
@@ -963,7 +963,7 @@ pub async fn store(Params(team): Params<i64>, request: Request) -> laravel::Resu
 ```
 
 <a name="current-password"></a>
-### Current Password
+### Current password
 
 `current_password` checks that the field matches the logged-in user's password. Use it on forms that change a user's password or email address:
 
@@ -1028,7 +1028,7 @@ Use `Option<UploadedFile>` for an optional file. For an `<input type="file" mult
 The [`LimitUploads`](middleware.md#body-size) middleware rejects a form that's too large before validation reads it, so set its limit above your largest `max_kilobytes`.
 
 <a name="conditional-rules"></a>
-## Conditional Rules
+## Conditional rules
 
 Some fields matter only when another field has a certain value. A shipping address is required when the customer wants delivery, and pickup instructions make no sense then. Declare such fields as `Option`, so they may be absent when their condition doesn't apply:
 
@@ -1071,7 +1071,7 @@ Text values must match exactly. A boolean or number value also matches its form 
 A conditional rule doesn't remove a field. A field that isn't an `Option` must still decode when its condition doesn't apply.
 
 <a name="nested-objects"></a>
-## Nested Objects
+## Nested objects
 
 Forms often group related fields, such as the shipping and billing addresses of a checkout form. Declare the group as its own type marked `#[laravel::form]`, and a field of that type applies the type's rules:
 
@@ -1100,7 +1100,7 @@ Errors use dotted paths, such as `shipping.city` and `billing.postal_code`. A fo
 A field of a generic type, as in `struct Page<T> { item: T }`, needs a bare `#[validate]` to apply `T`'s rules.
 
 <a name="validating-lists"></a>
-## Validating Lists
+## Validating lists
 
 An order has a list of items, and a post has a list of tags. A `Vec` field of a type marked `#[laravel::form]` validates every item with that type's rules. For a list of text or numbers, put the item rules in `each(...)`:
 
@@ -1138,7 +1138,7 @@ Rules outside `each(...)` apply to the list itself, so `required` rejects an emp
 `Option<Vec<T>>` accepts a missing list, and `Vec<Option<T>>` accepts `null` items.
 
 <a name="contains-and-distinct"></a>
-### Contains and Distinct
+### Contains and distinct
 
 `contains`, `doesnt_contain`, and `distinct` compare items exactly. Text is case-sensitive, and `1` and `"1"` are different, so write `contains("1")` for a form field, where every value is text:
 
@@ -1151,7 +1151,7 @@ pub struct UpdateRoles {
 ```
 
 <a name="collection-keys"></a>
-### Collection Keys
+### Collection keys
 
 For a map of settings, `allowed_keys` rejects keys you don't expect, and `required_keys` requires some keys to exist:
 
@@ -1168,7 +1168,7 @@ pub struct UpdatePreferences {
 `{"preferences": {"theme": "dark"}}` passes. An `admin` key fails `allowed_keys`, and sending only `locale` fails `required_keys`. `required_keys` doesn't require the field itself, so add `required` for that.
 
 <a name="custom-messages-and-labels"></a>
-## Custom Messages and Labels
+## Custom messages and labels
 
 Every built-in rule has an English message with the field's name filled in, such as "The email field is required." Use `label` to give the field a friendlier name, and `messages(...)` to replace a rule's message:
 
@@ -1225,7 +1225,7 @@ Rules::new()
 ```
 
 <a name="custom-rules"></a>
-## Custom Rules
+## Custom rules
 
 When the built-in rules don't cover a check, write your own. Implement `ValidationRule` and use the rule in `#[validate(...)]`. You don't register it anywhere:
 
@@ -1271,7 +1271,7 @@ slug: String,
 Like the built-in rules, a custom rule skips a field that's missing, blank, or `null`. To check those values too, return `true` from the rule's `implicit` method.
 
 <a name="async-rules"></a>
-### Asynchronous Checks
+### Asynchronous checks
 
 Rules are async, so a rule may query the database or send an HTTP request, and return their errors with `?`. Say your application keeps a `BlockedDomain` model of email domains it doesn't accept for sign-ups. A `unique(BlockedDomain::domain)` rule would compare the whole address with the column, so this rule looks up only the part after the `@`:
 
@@ -1311,7 +1311,7 @@ pub struct Register {
 Put cheap rules first and add `bail`, so input that's already invalid never reaches the query. An error returned with `?`, such as a database outage, stops validation and reaches your exception handler, rather than showing up as a field error. When the value itself is what you look up, use the built-in [`unique` and `exists`](#database-records) rules instead.
 
 <a name="writing-rules-by-hand"></a>
-### Writing Rules by Hand
+### Writing rules by hand
 
 When `#[validate(...)]` attributes can't describe your type, derive only `Deserialize`, and implement `Validate` yourself. `declared_rules` returns the rules for each field, using dots for nested fields, such as `address.city`:
 

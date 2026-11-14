@@ -1,15 +1,15 @@
 # Strings
 
 - [Introduction](#introduction)
-- [Available Methods](#available-methods)
+- [Available methods](#available-methods)
     - [Case](#case)
     - [Plurals](#plurals)
     - [Substrings](#substrings)
     - [Replacing](#replacing)
-    - [Shortening and Wrapping](#shortening-and-wrapping)
-    - [Padding, Masking, and Cleaning](#padding-masking-and-cleaning)
+    - [Shortening and wrapping](#shortening-and-wrapping)
+    - [Padding, masking, and cleaning](#padding-masking-and-cleaning)
     - [Matching](#matching)
-- [Random Strings and Identifiers](#random-strings-and-identifiers)
+- [Random strings and identifiers](#random-strings-and-identifiers)
 
 <a name="introduction"></a>
 ## Introduction
@@ -30,7 +30,7 @@ In a file without the prelude, import the trait with `use laravel::str::Str`.
 Lengths, positions, and widths count characters, not bytes, so `"这是一段中文".take(2)` is `这是`. Methods that return part of the string, such as `after` and `take`, borrow it and return a `&str`, which can't outlive the original. The rest return a new `String`.
 
 <a name="available-methods"></a>
-## Available Methods
+## Available methods
 
 The tables below list every method the `Str` trait adds, grouped by what you'd use it for. The trait's Rustdoc describes each one in full.
 
@@ -106,7 +106,7 @@ When the string doesn't contain the search, these methods return the whole strin
 To replace every match, use the standard library's `replace`. To replace only the first, use `replacen(search, replace, 1)`.
 
 <a name="shortening-and-wrapping"></a>
-### Shortening and Wrapping
+### Shortening and wrapping
 
 When you show a long post or comment in a list, you'll want a preview that fits. `limit` cuts to a number of characters and `words` cuts to a number of words:
 
@@ -123,7 +123,7 @@ When you show a long post or comment in a list, you'll want a preview that fits.
 `limit` and `words` add the ending only when they cut the string, and the ending doesn't count toward the limit. `excerpt` returns the phrase with up to `radius` characters on each side, or `None` when the phrase isn't there.
 
 <a name="padding-masking-and-cleaning"></a>
-### Padding, Masking, and Cleaning
+### Padding, masking, and cleaning
 
 | Method | Result |
 | --- | --- |
@@ -152,7 +152,7 @@ When you show a long post or comment in a list, you'll want a preview that fits.
 For a plain substring, prefix, or suffix, use the standard library's `contains`, `starts_with`, and `ends_with`. For more complex patterns, use the [`regex`](https://docs.rs/regex) crate.
 
 <a name="random-strings-and-identifiers"></a>
-## Random Strings and Identifiers
+## Random strings and identifiers
 
 When you send an invitation link or create an API token, you need a value that nobody can guess. The `laravel::str` module's functions make random strings and unique IDs from the operating system's secure random number generator:
 
