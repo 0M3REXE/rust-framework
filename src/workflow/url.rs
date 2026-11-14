@@ -270,7 +270,7 @@ impl<S: Send + Sync, T: DeserializeOwned + Send> FromRequest<S> for Resume<T> {
         let (value, typed) = match param(VALUE) {
             Some(value) => {
                 let value: Value = serde_json::from_str(value)?;
-                let typed = decode(&value).map_err(|error| crate::abort_with(500, error))?;
+                let typed = decode(&value).map_err(|error| crate::error::fail(error))?;
                 (value, typed)
             }
             None => {

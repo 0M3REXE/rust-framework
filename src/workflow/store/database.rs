@@ -93,12 +93,9 @@ impl DatabaseStore {
             &config.attributes_table,
         ] {
             if !crate::db::identifier::is_identifier_path(table) {
-                return Err(crate::abort_with(
-                    500,
-                    format!(
-                        "the workflow table `{table}` must be letters, digits and underscores, optionally schema-qualified"
-                    ),
-                ));
+                return Err(crate::error::fail(format!(
+                    "the workflow table `{table}` must be letters, digits and underscores, optionally schema-qualified"
+                )));
             }
         }
 
@@ -302,10 +299,9 @@ impl Store for DatabaseStore {
                     }
                 }
                 if !created {
-                    return Err(crate::abort_with(
-                        500,
-                        format!("the workflow run with the unique key `{unique}` couldn't be saved"),
-                    ));
+                    return Err(crate::error::fail(format!(
+                        "the workflow run with the unique key `{unique}` couldn't be saved"
+                    )));
                 }
             }
         }
@@ -421,10 +417,9 @@ impl Store for DatabaseStore {
             }
         }
         if !numbered {
-            return Err(crate::abort_with(
-                500,
-                format!("the workflow token `{token}` got too many resumes at once to number its value"),
-            ));
+            return Err(crate::error::fail(format!(
+                "the workflow token `{token}` got too many resumes at once to number its value"
+            )));
         }
 
         let arrived = i64::try_from(self.values(token)?.use_write_connection().count().await?).unwrap_or(i64::MAX);
@@ -638,19 +633,19 @@ fn after(now: i64, lease: Duration) -> i64 {
 
 fn run_id(id: &str) -> Result<RunId> {
     id.parse()
-        .map_err(|error| crate::abort_with(500, format!("the workflow run ID `{id}` is invalid: {error}")))
+        .map_err(|error| crate::error::fail(format!("the workflow run ID `{id}` is invalid: {error}")))
 }
 
 fn time(run: impl std::fmt::Display, milliseconds: i64) -> Result<Timestamp> {
     Timestamp::from_millisecond(milliseconds)
-        .map_err(|error| crate::abort_with(500, format!("the workflow run `{run}` has an invalid time: {error}")))
+        .map_err(|error| crate::error::fail(format!("the workflow run `{run}` has an invalid time: {error}")))
 }
 
 fn run_record(
     (id, workflow, input, context, connection, queue, status, output, error, wake_at, created_at, finished_at, purge): RunRow,
 ) -> Result<RunRecord> {
     let status = Status::from_name(&status)
-        .ok_or_else(|| crate::abort_with(500, format!("the workflow run `{id}` has an invalid status `{status}`")))?;
+        .ok_or_else(|| crate::error::fail(format!("the workflow run `{id}` has an invalid status `{status}`")))?;
 
     Ok(RunRecord {
         status,
@@ -675,10 +670,9 @@ fn entry(
     (kind, name, status, tries, output, error, wake_at, started_at, finished_at): EntryRow,
 ) -> Result<Entry> {
     let invalid = |what: &str, value: &str| {
-        crate::abort_with(
-            500,
-            format!("the workflow run `{run}` has an entry with an invalid {what} `{value}`"),
-        )
+        crate::error::fail(format!(
+            "the workflow run `{run}` has an entry with an invalid {what} `{value}`"
+        ))
     };
 
     Ok(Entry {

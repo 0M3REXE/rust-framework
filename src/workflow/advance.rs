@@ -104,7 +104,7 @@ async fn advance_claimed(
     let input: Value = match serde_json::from_str(&record.input) {
         Ok(input) => input,
         Err(error) => {
-            let error = crate::abort_with(500, format!("the run's input isn't JSON: {error}"));
+            let error = crate::error::fail(format!("the run's input isn't JSON: {error}"));
             return fail(&*store, &record, Some(registration), error).await;
         }
     };
@@ -177,13 +177,10 @@ async fn advance_claimed(
                 || "before its first operation".to_owned(),
                 |passed| format!("after the {passed}"),
             );
-            let error = crate::abort_with(
-                500,
-                format!(
-                    "the workflow `{}` awaited something outside a step {after}: do I/O inside `run.step(..)`",
-                    record.workflow
-                ),
-            );
+            let error = crate::error::fail(format!(
+                "the workflow `{}` awaited something outside a step {after}: do I/O inside `run.step(..)`",
+                record.workflow
+            ));
 
             fail(&*store, &record, Some(registration), error).await
         }

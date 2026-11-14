@@ -26,7 +26,7 @@ fn store() -> Result<std::sync::Arc<dyn super::store::ErasedStore>> {
 
 fn parse(id: &str) -> Result<RunId> {
     id.parse()
-        .map_err(|_| crate::abort_with(500, format!("`{id}` isn't a workflow run ID")))
+        .map_err(|_| crate::error::fail(format!("`{id}` isn't a workflow run ID")))
 }
 
 fn time(time: Timestamp) -> String {
@@ -212,7 +212,9 @@ fn show(run: &RunRecord, entries: &[Entry], console: &mut Console) {
         entries.iter().map(|entry| {
             let took = entry
                 .finished_at
-                .map(|finished_at| format!("{:#}", finished_at.duration_since(entry.started_at)))
+                .map(|finished_at| {
+                    crate::time::ExactDuration::from(finished_at.duration_since(entry.started_at)).to_string()
+                })
                 .unwrap_or_default();
             vec![
                 Cell::new(entry.kind.as_str()),

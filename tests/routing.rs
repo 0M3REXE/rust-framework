@@ -1096,7 +1096,11 @@ async fn a_later_fallback_for_the_same_prefix_replaces_an_earlier_one() {
 
     app.get("/missing").await.assert_see("application");
     app.get("/api/missing").await.assert_see("api");
-    assert_eq!(app.routes().len(), 2);
+    assert_eq!(
+        app.routes().len(),
+        3,
+        "the two fallbacks that remain and the workflow resume route"
+    );
 }
 
 #[tokio::test]

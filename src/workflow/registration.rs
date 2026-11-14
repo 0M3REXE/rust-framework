@@ -110,10 +110,9 @@ impl __Registration {
 
     pub(super) fn find(name: &str) -> Result<&'static Self> {
         registry().get(name).copied().ok_or_else(|| {
-            crate::abort_with(
-                500,
-                format!("no workflow named `{name}` is registered: was it renamed, or removed, after the run started?"),
-            )
+            crate::error::fail(format!(
+                "no workflow named `{name}` is registered: was it renamed, or removed, after the run started?"
+            ))
         })
     }
 

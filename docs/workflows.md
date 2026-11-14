@@ -889,7 +889,6 @@ For a handler test that only cares that a run started, `workflow::fake()` record
 ```rust
 use laravel::testing::prelude::*;
 use laravel::workflow;
-use serde_json::json;
 
 #[laravel::test]
 async fn registering_starts_onboarding(app: Application) {

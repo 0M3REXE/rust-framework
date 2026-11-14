@@ -358,7 +358,12 @@ pub fn job(args: TokenStream, input: TokenStream) -> TokenStream {
 
 #[proc_macro_attribute]
 pub fn workflow(args: TokenStream, input: TokenStream) -> TokenStream {
-    attribute(args, input, workflow::expand)
+    attribute(
+        args,
+        input,
+        "`#[workflow]` goes on the impl of a workflow struct, as in `#[workflow] impl OnboardUser { .. }`",
+        workflow::expand,
+    )
 }
 
 #[proc_macro_attribute]

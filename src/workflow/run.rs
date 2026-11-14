@@ -306,14 +306,11 @@ impl Run {
     fn generate_token<T>(&self, what: &str, method: &str) -> Token<T> {
         let mut state = self.state();
         if state.active > 0 || state.suspended {
-            let error = crate::abort_with(
-                500,
-                format!(
-                    "the workflow `{}` makes {what} without a token while another operation is running: \
+            let error = crate::error::fail(format!(
+                "the workflow `{}` makes {what} without a token while another operation is running: \
                      give it a token, as in `run.{method}::<T>(\"..\")`",
-                    self.workflow
-                ),
-            );
+                self.workflow
+            ));
             state.ending.get_or_insert(Ending::Broken(error));
         }
         state.waits += 1;
@@ -353,14 +350,11 @@ impl Run {
             state.unnamed_sleeping > 0
         };
         if overlaps {
-            let error = crate::abort_with(
-                500,
-                format!(
-                    "the workflow `{}` has a sleep that overlaps another operation: name it, as in \
+            let error = crate::error::fail(format!(
+                "the workflow `{}` has a sleep that overlaps another operation: name it, as in \
                      `run.sleep(..).named(\"..\")`",
-                    self.workflow
-                ),
-            );
+                self.workflow
+            ));
             return Err(state.break_with(error));
         }
         if !state.reached.insert((kind, name.to_owned())) {
@@ -370,7 +364,7 @@ impl Run {
                 Kind::Wait => format!("the token `{name}` is waited for twice: give each wait its own token"),
                 Kind::Inbox => format!("the inbox read `{name}` is reached twice: read each token's inbox once"),
             };
-            let error = crate::abort_with(500, format!("the workflow `{}` {what}", self.workflow));
+            let error = crate::error::fail(format!("the workflow `{}` {what}", self.workflow));
             return Err(state.break_with(error));
         }
 
@@ -403,7 +397,7 @@ impl Run {
     fn end(&self, ending: Ending) -> Error {
         let error = match &ending {
             Ending::Broken(error) | Ending::Store(error) => error.clone(),
-            Ending::Cancelled => crate::abort_with(500, "the workflow run was cancelled"),
+            Ending::Cancelled => crate::error::fail("the workflow run was cancelled"),
         };
         self.state().ending.get_or_insert(ending);
 
@@ -666,10 +660,10 @@ where
     let limited = async move {
         match timeout {
             Some(limit) => tokio::time::timeout(limit, work).await.unwrap_or_else(|_| {
-                Err(crate::abort_with(
-                    500,
-                    format!("the step ran longer than its timeout of {limit:?}"),
-                ))
+                Err(crate::error::fail(format!(
+                    "the step ran longer than its timeout of {}",
+                    crate::time::ExactDuration::from(limit)
+                )))
             }),
             None => work.await,
         }
@@ -745,14 +739,11 @@ pub fn current_step() -> CurrentStep {
 
 fn decode<T: DeserializeOwned>(run: &Run, name: &str, output: &str) -> Result<T> {
     serde_json::from_str(output).map_err(|error| {
-        run.end(Ending::Broken(crate::abort_with(
-            500,
-            format!(
-                "the step `{name}` of the workflow `{}` recorded a value that doesn't decode as `{}`: {error}",
-                run.workflow,
-                std::any::type_name::<T>()
-            ),
-        )))
+        run.end(Ending::Broken(crate::error::fail(format!(
+            "the step `{name}` of the workflow `{}` recorded a value that doesn't decode as `{}`: {error}",
+            run.workflow,
+            std::any::type_name::<T>()
+        ))))
     })
 }
 
@@ -896,7 +887,7 @@ impl<'r, T: DeserializeOwned + Send + 'r> IntoFuture for Wait<'r, T> {
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
             let value = wait(&self, None).await?;
-            let value = value.ok_or_else(|| crate::abort_with(500, "the wait has no timeout, but timed out"))?;
+            let value = value.ok_or_else(|| crate::error::fail("the wait has no timeout, but timed out"))?;
 
             decode_value(self.run, &self.name, &value)
         })
@@ -1050,13 +1041,10 @@ impl<'r, T> Inbox<'r, T> {
         }
         self.reads += 1;
         if self.reads > INBOX_READS {
-            let error = crate::abort_with(
-                500,
-                format!(
-                    "the workflow `{}` reads the inbox `{}` more than {INBOX_READS} times",
-                    self.run.workflow, self.token
-                ),
-            );
+            let error = crate::error::fail(format!(
+                "the workflow `{}` reads the inbox `{}` more than {INBOX_READS} times",
+                self.run.workflow, self.token
+            ));
             self.run.state().ending.get_or_insert(Ending::Broken(error));
         }
 
@@ -1078,14 +1066,11 @@ fn read_name(token: &str, read: u32) -> String {
 
 fn decode_value<T: DeserializeOwned>(run: &Run, token: &str, value: &str) -> Result<T> {
     serde_json::from_str(value).map_err(|error| {
-        crate::abort_with(
-            500,
-            format!(
-                "the value resumed for the token `{token}` of the workflow `{}` doesn't decode as `{}`: {error}",
-                run.workflow,
-                std::any::type_name::<T>()
-            ),
-        )
+        crate::error::fail(format!(
+            "the value resumed for the token `{token}` of the workflow `{}` doesn't decode as `{}`: {error}",
+            run.workflow,
+            std::any::type_name::<T>()
+        ))
     })
 }
 

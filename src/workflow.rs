@@ -45,7 +45,8 @@
 //! ```
 //!
 //! Each advance of a run is a job on the application's queue, so runs need a queue worker. The
-//! Workflows guide describes replays, determinism rules, and testing.
+//! [workflows guide](https://github.com/laravel/rust-framework/blob/1.x/docs/workflows.md) describes
+//! replays, determinism rules, and testing.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -480,23 +481,19 @@ impl Manager {
                 let database = self
                     .services
                     .built::<crate::db::DatabaseManager>()
-                    .ok_or_else(|| crate::abort_with(500, "the database workflow store needs the database manager"))?;
+                    .ok_or_else(|| crate::error::fail("the database workflow store needs the database manager"))?;
 
                 Ok(Arc::new(store::database::DatabaseStore::new(database, store)?))
             }
             #[cfg(not(feature = "database"))]
-            StoreConfig::Database(_) => Err(crate::abort_with(
-                500,
+            StoreConfig::Database(_) => Err(crate::error::fail(
                 "the database workflow store needs a database driver feature: `database-sqlite`, \
                  `database-postgres` or `database-mysql`; set `WORKFLOW_STORE=memory` to keep runs in memory",
             )),
-            StoreConfig::Custom(store) => Err(crate::abort_with(
-                500,
-                format!(
-                    "workflow store `{name}` uses driver `{}`, which isn't registered",
-                    store.driver
-                ),
-            )),
+            StoreConfig::Custom(store) => Err(crate::error::fail(format!(
+                "workflow store `{name}` uses driver `{}`, which isn't registered",
+                store.driver
+            ))),
         }
     }
 }
