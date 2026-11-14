@@ -28,7 +28,7 @@
 //!
 //! A variable set to a value that doesn't parse keeps the field's default, and the application
 //! refuses to start, listing every invalid variable. See the
-//! [configuration guide](https://github.com/laravel/rust-framework/blob/main/docs/configuration.md).
+//! [configuration guide](https://github.com/laravel/rust-framework/blob/1.x/docs/configuration.md).
 
 use std::any::TypeId;
 

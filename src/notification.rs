@@ -54,7 +54,7 @@
 //! the message of a method that doesn't. The [notifications guide] covers notifiables, choosing
 //! channels for each notifiable, package channels, and testing with [`fake`].
 //!
-//! [notifications guide]: https://github.com/laravel/rust-framework/blob/main/docs/notifications.md
+//! [notifications guide]: https://github.com/laravel/rust-framework/blob/1.x/docs/notifications.md
 
 mod fake;
 

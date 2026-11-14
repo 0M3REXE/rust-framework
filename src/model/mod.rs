@@ -28,9 +28,9 @@
 //! # Ok(()) }
 //! ```
 //!
-//! The [models guide](https://github.com/laravel/rust-framework/blob/main/docs/models.md) covers
+//! The [models guide](https://github.com/laravel/rust-framework/blob/1.x/docs/models.md) covers
 //! declaring, querying, and writing models, and the
-//! [relationships guide](https://github.com/laravel/rust-framework/blob/main/docs/model-relationships.md)
+//! [relationships guide](https://github.com/laravel/rust-framework/blob/1.x/docs/model-relationships.md)
 //! covers relations.
 
 mod aggregate;

@@ -23,7 +23,7 @@
 //! # Ok(()) }
 //! ```
 //!
-//! The [broadcasting guide](https://github.com/laravel/rust-framework/blob/main/docs/broadcasting.md)
+//! The [broadcasting guide](https://github.com/laravel/rust-framework/blob/1.x/docs/broadcasting.md)
 //! covers configuration, authorization, and receiving broadcasts with Echo.
 //!
 //! # Delivery

@@ -26,7 +26,7 @@
 //! it first reads or writes a value, so an unreachable database never stops the application from
 //! booting.
 //!
-//! The [cache guide](https://github.com/laravel/rust-framework/blob/main/docs/cache.md) covers
+//! The [cache guide](https://github.com/laravel/rust-framework/blob/1.x/docs/cache.md) covers
 //! configuration, locks, and testing.
 
 #[cfg(feature = "database")]

@@ -4,7 +4,7 @@
 //! database configuration defines. [`query!`] binds the Rust values it captures as query parameters,
 //! [`table`] starts a [query builder](Builder), and [`transaction`] runs writes that must succeed or
 //! fail together. Each connection opens its pool on the first query, and a connection with read
-//! replicas sends reads to them. The [database guide](https://github.com/laravel/rust-framework/blob/main/docs/database.md)
+//! replicas sends reads to them. The [database guide](https://github.com/laravel/rust-framework/blob/1.x/docs/database.md)
 //! covers configuration and the common queries.
 //!
 //! ```no_run
@@ -242,7 +242,7 @@ pub use laravel_rust_macros::Newtype;
 /// Editing a migration rebuilds the crate. Adding or removing one doesn't, because Cargo can't
 /// watch a directory for a macro. Have the crate's `build.rs` print
 /// `cargo::rerun-if-changed=database/migrations`, as the
-/// [migrations guide](https://github.com/laravel/rust-framework/blob/main/docs/migrations.md#rebuilding-after-adding-a-migration)
+/// [migrations guide](https://github.com/laravel/rust-framework/blob/1.x/docs/migrations.md#rebuilding-after-adding-a-migration)
 /// shows.
 pub use laravel_rust_macros::migrations;
 /// Build a raw SQL query that binds the values it captures, returning an [`AnyQuery`] or [`Query`].

@@ -3,7 +3,7 @@
 //!
 //! An [`EventStream`] is a response that sends [`Event`]s over one long-lived connection, which
 //! the browser reads with its `EventSource` API or the `@laravel/stream` hooks. See
-//! [event streams](https://github.com/laravel/rust-framework/blob/main/docs/responses.md#event-streams)
+//! [event streams](https://github.com/laravel/rust-framework/blob/1.x/docs/responses.md#event-streams)
 //! in the responses guide.
 
 use std::convert::Infallible;

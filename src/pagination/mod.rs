@@ -17,7 +17,7 @@
 //!
 //! A paginator reads its page from the current request's `page` query parameter, or its cursor
 //! from `cursor`, and serializes with its items under `data`, beside its page numbers and links.
-//! The [pagination guide](https://github.com/laravel/rust-framework/blob/main/docs/pagination.md)
+//! The [pagination guide](https://github.com/laravel/rust-framework/blob/1.x/docs/pagination.md)
 //! covers rendering the links and paginating for Inertia.
 
 use std::borrow::Cow;

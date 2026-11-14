@@ -5,7 +5,7 @@
 //! handler, which runs the handler only when the input passes. Failed input gets a `422` for JSON
 //! requests and a redirect back with errors and old input for browser forms. [`Rule`] lists the
 //! built-in rules, [`ValidationRule`] lets you write your own, and [`Rules`] builds rules at runtime.
-//! The [validation guide](https://github.com/laravel/rust-framework/blob/main/docs/validation.md)
+//! The [validation guide](https://github.com/laravel/rust-framework/blob/1.x/docs/validation.md)
 //! walks through each step.
 //!
 //! ```no_run

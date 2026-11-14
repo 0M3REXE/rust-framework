@@ -18,7 +18,7 @@
 //! Spawn it with [`task::spawn`](crate::task::spawn), or wrap its future in
 //! [`Context::scope`].
 //!
-//! See the [context guide](https://github.com/laravel/rust-framework/blob/main/docs/context.md).
+//! See the [context guide](https://github.com/laravel/rust-framework/blob/1.x/docs/context.md).
 
 mod body;
 mod once;
