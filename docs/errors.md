@@ -174,7 +174,7 @@ laravel::abort!(StatusCode::FORBIDDEN);
 laravel::abort!(409, "The name `{}` is taken.", user.name);
 ```
 
-To turn a missing value into an HTTP error, call `or_abort`. Its `OrAbort` trait is in the [prelude](README.md#the-prelude):
+To turn a missing value into an HTTP error, call `or_abort`. Its `OrAbort` trait is in the [prelude](prelude.md):
 
 ```rust
 let user = User::find(id).await?.or_abort(404)?;

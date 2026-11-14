@@ -1,7 +1,6 @@
-- ## Prologue
-    - [Introduction](README.md)
 - ## Getting Started
     - [Installation](installation.md)
+    - [The Prelude](prelude.md)
     - [Configuration](configuration.md)
     - [Directory Structure](structure.md)
 - ## Architecture Concepts
