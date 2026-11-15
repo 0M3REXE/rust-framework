@@ -117,7 +117,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.string("unique_key").nullable().unique();
             table.boolean("purge_data").default(false);
 
+            table.index(["workflow", "id"]);
             table.index(["status", "wake_at"]);
+            table.index("finished_at");
         })
         .await?;
 
