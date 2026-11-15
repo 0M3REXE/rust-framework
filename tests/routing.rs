@@ -156,7 +156,7 @@ async fn optional_parameters_are_absent_or_typed_and_keep_the_logical_route() {
     app.get("/archive/no").await.assert_not_found();
     app.get("/archive/2026/999").await.assert_not_found();
     app.get("/archive/2026/10/extra").await.assert_not_found();
-    assert_eq!(app.routes().len(), 1);
+    assert_eq!(app.routes().len(), 2, "the archive and the workflow resume route");
 }
 
 #[derive(Deserialize)]
@@ -800,7 +800,7 @@ async fn route_listing_includes_domains_and_logical_optional_patterns() {
     let result = app.command("route:list --json").await;
     result.assert_successful();
     let routes: serde_json::Value = serde_json::from_str(result.output()).unwrap();
-    assert_eq!(routes.as_array().unwrap().len(), 1);
+    assert_eq!(routes.as_array().unwrap().len(), 2, "with the workflow resume route");
     assert_eq!(routes[0]["domain"], "{account}.example.com");
     assert_eq!(routes[0]["uri"], "/posts/{page?}");
     app.command("route:list")
@@ -1096,7 +1096,11 @@ async fn a_later_fallback_for_the_same_prefix_replaces_an_earlier_one() {
 
     app.get("/missing").await.assert_see("application");
     app.get("/api/missing").await.assert_see("api");
-    assert_eq!(app.routes().len(), 2);
+    assert_eq!(
+        app.routes().len(),
+        3,
+        "the two fallbacks that remain and the workflow resume route"
+    );
 }
 
 #[tokio::test]

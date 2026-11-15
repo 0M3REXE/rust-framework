@@ -132,6 +132,7 @@ pub use self::job::{Job, JobId, JobOptions, JobResult, JobTimedOut, ParseIdError
 pub use self::middleware::{IntoMiddleware, Middleware, MiddlewareGroup, Next};
 pub(crate) use self::payload::{Outcome, Payload, Place, Ran};
 pub use self::queueable::{MissingModels, Queueable};
+pub(crate) use self::queueable::{restore_error, store as store_queueable};
 
 /// What `#[derive(Queueable)]` expands to.
 #[doc(hidden)]

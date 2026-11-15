@@ -72,6 +72,12 @@ impl From<Duration> for Moment {
     }
 }
 
+impl From<crate::time::ExactDuration> for Moment {
+    fn from(duration: crate::time::ExactDuration) -> Self {
+        Self(Kind::After(duration.into()))
+    }
+}
+
 impl From<Timestamp> for Moment {
     fn from(time: Timestamp) -> Self {
         Self(Kind::At(time))

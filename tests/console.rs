@@ -482,6 +482,13 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         "schedule:list",
         "schedule:run",
         "schedule:work",
+        "workflow",
+        "workflow:cancel",
+        "workflow:list",
+        "workflow:prune",
+        "workflow:recover",
+        "workflow:retry",
+        "workflow:show",
     ];
     expected.retain(|name| {
         cfg!(feature = "database")
@@ -569,7 +576,7 @@ async fn routes_are_listed_and_filtered_through_the_command_client() {
     assert_eq!(result.output().lines().count(), 1);
     assert!(result.error_output().is_empty());
     let routes: Vec<serde_json::Value> = serde_json::from_str(result.output()).unwrap();
-    assert_eq!(routes.len(), 2);
+    assert_eq!(routes.len(), 3, "the app's two routes and the workflow resume route");
     let result = app.command("route:list --json --path=users --handler=users").await;
     result.assert_successful();
     let routes: Vec<serde_json::Value> = serde_json::from_str(result.output()).unwrap();
@@ -585,7 +592,7 @@ async fn routes_are_listed_and_filtered_through_the_command_client() {
     assert!(!plain.output().contains("⇂"));
     assert!(!plain.output().contains('\x1b'));
     assert!(plain.error_output().is_empty());
-    assert_eq!(plain.output().lines().count(), 3, "{}", plain.output());
+    assert_eq!(plain.output().lines().count(), 4, "{}", plain.output());
     let verbose = app.command("route:list -v --path=posts").await;
     verbose.assert_successful();
     verbose

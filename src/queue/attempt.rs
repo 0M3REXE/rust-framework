@@ -61,6 +61,7 @@ pub(crate) enum Requested {
     Release(Duration),
     Delete,
     Fail(Error),
+    Settle(Error),
 }
 
 impl Attempt {
@@ -128,6 +129,14 @@ impl Attempt {
     /// Fail the job for good, without retrying it: its `failed` hook runs with `error`.
     pub fn fail(&self, error: impl Into<Error>) {
         self.request(Requested::Fail(error.into()));
+    }
+
+    /// Fail the job for good when its work failed and the job already dealt with that, as a
+    /// workflow advance records its run's failure: the worker shows the failure and deletes the
+    /// job, without retrying it, keeping it as a failed job, running its `failed` hook, or
+    /// reporting the error again. The job's chain ends, and its batch counts it as failed.
+    pub(crate) fn fail_settled(&self, error: Error) {
+        self.request(Requested::Settle(error));
     }
 
     /// Run `jobs` next, in order, before the rest of the chain: a job, a tuple of jobs, or an

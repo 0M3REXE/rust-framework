@@ -90,7 +90,7 @@ impl Worker {
         async {
             let (outcome, context) = run.attempt().await;
             let error = match &outcome {
-                Outcome::Failed { error, .. } => Some(error.to_string()),
+                Outcome::Failed { error, .. } | Outcome::Settled(error) => Some(error.to_string()),
                 _ => None,
             };
             let outcome = run.settle(outcome, context.as_ref()).await;
@@ -113,7 +113,7 @@ impl Worker {
                 .await;
 
             Ok(Processed {
-                name: payload.job.clone(),
+                name: payload.display_name.clone().unwrap_or_else(|| payload.job.clone()),
                 outcome,
                 duration,
                 error,
@@ -130,7 +130,9 @@ impl Worker {
                 .as_ref()
                 .and_then(|stored| stored.get(name)?.as_str().map(str::to_owned))
         };
-        let name = field("job").unwrap_or_else(|| "an unreadable job".to_owned());
+        let name = field("display_name")
+            .or_else(|| field("job"))
+            .unwrap_or_else(|| "an unreadable job".to_owned());
 
         let failed = job.fail(&error).await?;
         if failed == Failed::Removed {
@@ -250,6 +252,7 @@ impl Run<'_> {
             Outcome::Succeeded => self.delete(JobOutcome::Succeeded).await?,
             Outcome::Deleted | Outcome::Skipped | Outcome::MissingModels => self.delete(JobOutcome::Deleted).await?,
             Outcome::Debounced => self.delete(JobOutcome::Debounced).await?,
+            Outcome::Settled(_) => self.delete(JobOutcome::Failed).await?,
             Outcome::Released(delay) => {
                 self.worker.finish(self.job.release(delay).await?);
                 return Ok(JobOutcome::Released);
