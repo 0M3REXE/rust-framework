@@ -589,6 +589,49 @@ async fn text_matches_treat_wildcards_in_the_text_literally() -> laravel::Result
 }
 
 #[tokio::test]
+async fn typed_columns_match_case_and_compare_with_the_clock() -> laravel::Result<()> {
+    use laravel::time::ToSpan;
+
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        app.travel_to(at("2026-11-14T23:59:59Z"));
+        create!(User {
+            ..register("Taylor", "taylor@laravel.com")
+        })
+        .await?;
+        app.travel_to(at("2026-11-15T00:30:00Z"));
+        create!(User {
+            ..register("taylor", "otwell@laravel.com")
+        })
+        .await?;
+        let names = async |condition: db::Condition| {
+            User::query()
+                .filter(condition)
+                .order_by(User::id)
+                .pluck(User::name)
+                .await
+        };
+
+        assert_eq!(names(User::name.like_case_sensitive("T%")).await?, ["Taylor"]);
+        assert_eq!(names(User::name.like("T%")).await?, ["Taylor", "taylor"]);
+        assert_eq!(names(User::created_at.is_past()).await?, ["Taylor"]);
+        assert_eq!(names(!User::created_at.is_future()).await?, ["Taylor", "taylor"]);
+        assert_eq!(names(User::created_at.is_today()).await?, ["taylor"]);
+        assert_eq!(names(User::created_at.is_before_today()).await?, ["Taylor"]);
+        assert!(names(User::created_at.is_after_today()).await?.is_empty());
+
+        app.travel(1.day());
+        assert!(names(User::created_at.is_today()).await?.is_empty());
+        assert_eq!(names(User::created_at.is_before_today()).await?, ["Taylor", "taylor"]);
+
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn update_writes_only_the_changed_columns_and_updated_at() -> laravel::Result<()> {
     let app = app();
     app.travel_to(at("2026-11-03T09:00:00Z"));

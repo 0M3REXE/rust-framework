@@ -341,7 +341,10 @@ A model query always selects every column, because the model needs them all, so 
 | `between(low, high)` | Every column | `between ... and ...` |
 | `is_null()` | `Option<T>` columns | `is null` |
 | `like(pattern)` | `String` and `Option<String>` columns | `like`, where `%` and `_` are wildcards |
+| `like_case_sensitive(pattern)` | `String` and `Option<String>` columns | `like` that tells upper and lower case apart on every database |
 | `starts_with`, `ends_with`, `contains` | `String` and `Option<String>` columns | `like`, where `%` and `_` in the text match only themselves |
+| `is_past()`, `is_future()` | `Timestamp` and `Option<Timestamp>` columns | `<` or `>` the [current time](queries.md#dates) |
+| `is_today()`, `is_before_today()`, `is_after_today()` | `Timestamp` and `Option<Timestamp>` columns | The column's date `=`, `<`, or `>` today's date in UTC |
 | `asc()`, `desc()` | Every column | An ordering |
 
 A column compares with a value of its type, a reference to one, or another column of the same type. A `String` column also takes a `&str`, and an `Option<T>` column also takes a `T`. Combine conditions with `&`, `|`, and `!`:
