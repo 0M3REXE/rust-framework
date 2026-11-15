@@ -11,6 +11,7 @@ use laravel::auth::{
 use laravel::axum::extract::FromRequestParts;
 use laravel::axum::http::request::Parts;
 use laravel::cache::{CacheManager, MemoryStore};
+use laravel::container::Inject;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::foundation::ApplicationBuilder;
 use laravel::hash::{self, Password, PasswordHash};
@@ -301,6 +302,14 @@ async fn api_logout(auth: Auth<User>) -> laravel::Result<NoContent> {
     Ok(NoContent)
 }
 
+/// Logs the route's user in without a password, as a social login does.
+async fn log_in_by_email(auth: Auth<User>, users: Inject<Users>, request: Request) -> laravel::Result<Redirect> {
+    let user = users.get(request.route("email").or_abort(404)?);
+    auth.login(&user).await?;
+
+    Ok(Redirect::to("/dashboard"))
+}
+
 async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
     auth.logout().await?;
 
@@ -468,6 +477,7 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
                         route.get("/keyed", me);
                     });
                 route.post("/logout", logout);
+                route.post("/sessions/{email}", log_in_by_email);
                 route.post("/password", update_password).middleware(Authenticate);
                 route.post("/password/default", reset_to_a_default_password);
                 route.put("/teams/{team}", rename_team);
@@ -521,7 +531,7 @@ async fn responses_assert_who_the_session_logged_in() {
     let taylor = users.get("taylor@example.com");
     let abigail = users.get("abigail@example.com");
 
-    let logged_in = log_in(&app, "secret-password", false).await;
+    let logged_in = app.post("/sessions/taylor@example.com").await;
     logged_in.assert_authenticated().assert_authenticated_as(&taylor);
     let someone_else = failure(|| {
         logged_in.assert_authenticated_as(&abigail);
@@ -536,7 +546,7 @@ async fn responses_assert_who_the_session_logged_in() {
         logged_out.assert_authenticated();
     });
 
-    log_in(&app, "wrong-password", false).await.assert_guest();
+    app.get("/login").await.assert_guest();
     // Acting as a user doesn't log them in to the session...
     app.get("/billing").acting_as(&taylor).await.assert_ok().assert_guest();
 
