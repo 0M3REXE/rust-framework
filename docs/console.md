@@ -739,7 +739,7 @@ async fn it_publishes_a_post(app: Application) -> laravel::Result<()> {
 }
 ```
 
-The command runs in the test's process, and the result captures stdout and stderr separately. `line` and tables go to stdout, so check them with `assert_output_contains`. Messages, notes, and progress go to stderr, so check them with `assert_error_output_contains`. `assert_exit_code` and `assert_failed` check the exit status.
+The command runs in the test's process, and the result captures stdout and stderr separately. `line` and tables go to stdout, so check them with `assert_output_contains`. Messages, notes, and progress go to stderr, so check them with `assert_error_output_contains`. `assert_output_missing` and `assert_error_output_missing` check that a stream doesn't contain the text, and `assert_no_output` checks that the command printed nothing. `assert_exit_code` and `assert_failed` check the exit status.
 
 The test splits the command line as a shell would, without running one. To pass exact arguments, use `command_args(["posts:publish", "42", "--force"])`.
 

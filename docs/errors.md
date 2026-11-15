@@ -440,7 +440,7 @@ In renderers, reporters, and tests, you may look inside an `Error`:
 <a name="testing-errors"></a>
 ## Testing errors
 
-In [HTTP tests](testing.md), a response keeps the error it was rendered from, so you may assert on the error itself rather than the page. Say your `/checkout` handler returns `PaymentError::Declined` for a declined card. `assert_error` checks the error's type, `assert_reported` checks that the request reported an error of a type, including with `laravel::report`, and `assert_nothing_reported` checks that it reported none:
+In [HTTP tests](testing.md), a response keeps the error it was rendered from, so you may assert on the error itself rather than the page. Say your `/checkout` handler returns `PaymentError::Declined` for a declined card. `assert_error` checks the error's type, `assert_reported` checks that the request reported an error of a type, including with `laravel::report`, `assert_not_reported` checks that it reported none of a type, and `assert_nothing_reported` checks that it reported none at all:
 
 ```rust
 use laravel::http::client;
@@ -451,7 +451,7 @@ use laravel::testing::prelude::*;
 async fn a_declined_card_is_a_payment_error(app: Application) {
     app.post("/checkout")
         .await
-        .assert_status(402)
+        .assert_payment_required()
         .assert_error::<PaymentError>()
         .assert_nothing_reported();
 }

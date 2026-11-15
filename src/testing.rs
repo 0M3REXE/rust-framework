@@ -46,6 +46,7 @@ pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
 #[cfg(feature = "database")]
 pub use self::database::{DatabaseAssertion, InteractsWithDatabase};
 pub(crate) use self::fake_stack::{FakeGuard, FakeStack};
+pub use self::json::AssertableJson;
 pub use self::queue::{RunsJobs, TestCallback, TestJob, TestJobResult};
 pub use self::request::{MakesHttpRequests, TestRequest};
 pub use self::response::TestResponse;
@@ -129,6 +130,18 @@ impl Application {
     /// Stop the application's time where it is.
     pub fn freeze_time(&self) -> &Self {
         self.travel_to(crate::clock::utc(self.clock().now()))
+    }
+
+    /// Stop the application's time at the start of the current second, so times the test
+    /// compares with a database's, which may keep whole seconds, match exactly.
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "the start of a second of the clock's own time is always a valid timestamp"
+    )]
+    pub fn freeze_second(&self) -> &Self {
+        let second = crate::clock::utc(self.clock().now()).timestamp().as_second();
+
+        self.travel_to(jiff::Timestamp::from_second(second).expect("a whole second of a valid time is valid"))
     }
 
     /// Return to the present, so the application's time is the system's time again.

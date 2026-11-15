@@ -239,7 +239,7 @@ async fn failures_name_the_function_that_registered_the_service() {
         .create();
 
     let response = app.get("/checkout").await;
-    response.assert_server_error();
+    response.assert_internal_server_error();
     let error = response.error().unwrap().to_string();
     assert!(
         error.contains(
