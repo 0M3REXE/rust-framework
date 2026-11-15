@@ -380,6 +380,10 @@ use laravel::prelude::*;
 use laravel::time::ToSpan;
 use laravel::workflow;
 
+#[derive(Debug, thiserror::Error)]
+#[error("the CRM is busy")]
+struct CrmBusy;
+
 async fn sync_contacts(&self) -> laravel::Result<()> {
     let response = client::post("https://crm.example.com/contacts/sync").await?;
 
@@ -389,7 +393,7 @@ async fn sync_contacts(&self) -> laravel::Result<()> {
             .and_then(|seconds| seconds.parse().ok())
             .unwrap_or(60);
 
-        return Err(workflow::retry_after(seconds.seconds(), laravel::abort_with(429, "the CRM is busy")));
+        return Err(workflow::retry_after(seconds.seconds(), CrmBusy));
     }
 
     Ok(())
