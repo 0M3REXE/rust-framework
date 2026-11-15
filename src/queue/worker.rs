@@ -113,7 +113,7 @@ impl Worker {
                 .await;
 
             Ok(Processed {
-                name: payload.job.clone(),
+                name: payload.display_name.clone().unwrap_or_else(|| payload.job.clone()),
                 outcome,
                 duration,
                 error,
@@ -130,7 +130,9 @@ impl Worker {
                 .as_ref()
                 .and_then(|stored| stored.get(name)?.as_str().map(str::to_owned))
         };
-        let name = field("job").unwrap_or_else(|| "an unreadable job".to_owned());
+        let name = field("display_name")
+            .or_else(|| field("job"))
+            .unwrap_or_else(|| "an unreadable job".to_owned());
 
         let failed = job.fail(&error).await?;
         if failed == Failed::Removed {

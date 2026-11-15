@@ -23,6 +23,10 @@ pub(crate) struct Payload {
     pub(crate) version: u32,
     pub(crate) id: JobId,
     pub(crate) job: String,
+    /// What `queue:work` and `queue:failed` call the job, when the job's name doesn't say, such
+    /// as the workflow a framework job advances.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) display_name: Option<String>,
     pub(crate) data: Value,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub(crate) context: Map<String, Value>,
@@ -86,6 +90,7 @@ impl Payload {
             version: VERSION,
             id: job.id,
             job: job.job,
+            display_name: None,
             data: job.data,
             context: values.logged.clone(),
             hidden_context: values.hidden().clone(),

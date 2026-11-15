@@ -1129,6 +1129,7 @@ async fn a_purged_run_keeps_its_outline_and_loses_its_data() {
 mod database {
     use laravel::Application;
     use laravel::config::database::ConnectionConfig as DatabaseConnection;
+    use laravel::config::queue::DatabaseQueue;
     use laravel::db::{self, AnyConnection};
     use laravel::testing::{MakesConsoleRequests, RunsWorkflows};
     use laravel::time::ToSpan;
@@ -1136,6 +1137,7 @@ mod database {
 
     use super::{CollectVotes, Onboard, ReadBankDetails, Subscribed, Vote, start_charge};
     use crate::queue::Records;
+    use crate::queue::database::create_table;
 
     /// The migration the Workflows guide shows.
     pub(crate) async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
@@ -1244,6 +1246,43 @@ mod database {
             .unwrap();
 
         app
+    }
+
+    #[tokio::test]
+    async fn the_worker_shows_each_advance_as_its_workflow() {
+        let directory = crate::support::TempDir::new("workflows-worker");
+        let url = format!("sqlite://{}?mode=rwc", directory.join("workflows.sqlite").display());
+        let app = Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_env("WORKFLOW_STORE", "database")
+            .with_config(move |config, _| {
+                config.database.default = "primary".into();
+                config
+                    .database
+                    .connections
+                    .insert("primary".into(), DatabaseConnection::new(url));
+                config.queue.add_connection("database", DatabaseQueue::new());
+                config.queue.default = "database".into();
+            })
+            .with_services(|services| {
+                services.instance(Records::default());
+            })
+            .create();
+        app.scope(async || {
+            let connection = db::default_connection()?;
+            migrate(&connection).await?;
+            connection.query(create_table(connection.driver())).statement().await?;
+
+            Onboard { user_id: 3 }.start().await
+        })
+        .await
+        .unwrap();
+
+        let worked = app.command("queue:work --queue=workflows --stop-when-empty").await;
+        worked
+            .assert_successful()
+            .assert_error_output_contains("workflow users.onboard");
+        assert!(!worked.error_output().contains("laravel.workflow.advance.v1"));
     }
 
     async fn the_database_store_keeps_runs(app: Application) {

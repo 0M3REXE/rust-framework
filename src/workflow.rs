@@ -256,7 +256,7 @@ pub fn resume<T: Serialize>(
             let resumed = store.resume(&token, value).await?;
             for id in &resumed {
                 if let Some(run) = store.find(*id).await? {
-                    advance::schedule(*id, &run.connection, &run.queue, None).await?;
+                    advance::schedule(*id, &run.workflow, &run.connection, &run.queue, None).await?;
                 }
             }
 

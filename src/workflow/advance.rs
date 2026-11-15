@@ -44,6 +44,7 @@ pub(crate) enum Advanced {
         wake_at: Option<Timestamp>,
         /// Whether the advance must queue the wake-up, because no earlier one is queued for it.
         schedule: bool,
+        workflow: String,
         connection: String,
         queue: String,
     },
@@ -168,6 +169,7 @@ async fn advance_claimed(
             Ok(Advanced::Waiting {
                 wake_at,
                 schedule: wake_at.is_some() && !queued,
+                workflow: record.workflow,
                 connection: record.connection,
                 queue: record.queue,
             })
@@ -321,7 +323,13 @@ impl Wake for Flag {
 /// Queue an advance of the run, at `at` or straight away. On a connection that runs jobs as
 /// they're sent, a later advance waits for the test or `workflow:recover`, since the connection
 /// can't delay it.
-pub(super) async fn schedule(id: RunId, connection: &str, queue: &str, at: Option<Timestamp>) -> Result<()> {
+pub(super) async fn schedule(
+    id: RunId,
+    workflow: &str,
+    connection: &str,
+    queue: &str,
+    at: Option<Timestamp>,
+) -> Result<()> {
     let context = Context::expect("a workflow wake-up");
     let due = at.filter(|at| *at > now());
     if due.is_some() && QueueManager::of(context.services()).runs_inline(connection)? {
@@ -330,7 +338,8 @@ pub(super) async fn schedule(id: RunId, connection: &str, queue: &str, at: Optio
 
     let mut dispatch = crate::queue::dispatch(Advance { run_id: id })
         .on_connection(connection)
-        .on_queue(queue);
+        .on_queue(queue)
+        .display_name(format!("workflow {}", crate::console::theme::type_label(workflow)));
     if let Some(at) = due {
         dispatch = dispatch.delay(at);
     }
@@ -388,9 +397,10 @@ impl Job for Advance {
             Advanced::Waiting {
                 wake_at,
                 schedule: true,
+                workflow,
                 connection,
                 queue,
-            } => schedule(self.run_id, &connection, &queue, wake_at).await,
+            } => schedule(self.run_id, &workflow, &connection, &queue, wake_at).await,
             Advanced::Held => {
                 let store = Manager::of(Context::expect("a workflow advance").services()).store()?;
                 let Some(run) = store.find(self.run_id).await? else {
@@ -398,7 +408,7 @@ impl Job for Advance {
                 };
                 let at = Timestamp::try_from(crate::clock::system_now() + HELD_RETRY).ok();
 
-                schedule(self.run_id, &run.connection, &run.queue, at).await
+                schedule(self.run_id, &run.workflow, &run.connection, &run.queue, at).await
             }
             _ => Ok(()),
         }

@@ -260,7 +260,10 @@ pub(super) const NOT_KEPT: &str = "Failed jobs aren't kept. `config.queue.failed
 fn job_name(job: &FailedJob) -> String {
     serde_json::from_str::<Value>(&job.payload)
         .ok()
-        .and_then(|payload| Some(crate::console::theme::type_label(payload.get("job")?.as_str()?).to_owned()))
+        .and_then(|payload| {
+            let name = payload.get("display_name").or_else(|| payload.get("job"))?;
+            Some(crate::console::theme::type_label(name.as_str()?).to_owned())
+        })
         .unwrap_or_default()
 }
 

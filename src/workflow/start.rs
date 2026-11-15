@@ -201,7 +201,7 @@ impl<W: Workflow, S> PendingStart<W, S> {
             if let Some(existing) = store.create(run).await? {
                 return Ok(Started::Existing(existing));
             }
-            advance::schedule(id, &connection, &queue, Some(wake_at)).await?;
+            advance::schedule(id, W::NAME, &connection, &queue, Some(wake_at)).await?;
 
             Ok(Started::New(id))
         };

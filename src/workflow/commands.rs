@@ -289,7 +289,7 @@ impl Retry {
                 failing = true;
                 continue;
             }
-            advance::schedule(id, &run.connection, &run.queue, None).await?;
+            advance::schedule(id, &run.workflow, &run.connection, &run.queue, None).await?;
             console.success(format!("Workflow run `{id}` retried."));
         }
 
@@ -394,7 +394,7 @@ impl Recover {
     async fn handle(self, console: &mut Console) -> Result<()> {
         let runs = store()?.overdue(now()).await?;
         for run in &runs {
-            advance::schedule(run.id, &run.connection, &run.queue, None).await?;
+            advance::schedule(run.id, &run.workflow, &run.connection, &run.queue, None).await?;
         }
 
         match runs.len() {
