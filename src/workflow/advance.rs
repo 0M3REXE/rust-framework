@@ -50,8 +50,8 @@ pub(crate) enum Advanced {
     },
     /// The workflow returned.
     Completed,
-    /// The run failed for good.
-    Failed,
+    /// The run failed for good, with this error.
+    Failed(Error),
     /// The run was cancelled while it advanced.
     Cancelled,
 }
@@ -84,7 +84,7 @@ pub(crate) async fn advance(id: RunId, replacements: HashMap<String, String>) ->
         .scope(advance_claimed(store, record, entries, replacements))
         .instrument(span.clone())
         .await;
-    if matches!(advanced, Err(_) | Ok(Advanced::Failed)) {
+    if matches!(advanced, Err(_) | Ok(Advanced::Failed(_))) {
         span.record("otel.status_code", "error");
     }
 
@@ -215,11 +215,11 @@ async fn fail(
     emit(RunFailed {
         run_id: record.id,
         workflow: record.workflow.clone(),
-        error,
+        error: error.clone(),
     })
     .await;
 
-    Ok(Advanced::Failed)
+    Ok(Advanced::Failed(error))
 }
 
 /// Cancel a run and dispatch [`RunCancelled`], returning whether the run was cancelled.
@@ -392,7 +392,7 @@ impl Job for Advance {
             .backoff([Duration::from_secs(1), Duration::from_secs(10), Duration::from_secs(60)])
     }
 
-    async fn handle(self, _: &Attempt) -> Result<()> {
+    async fn handle(self, attempt: &Attempt) -> Result<()> {
         match advance(self.run_id, HashMap::new()).await? {
             Advanced::Waiting {
                 wake_at,
@@ -409,6 +409,11 @@ impl Job for Advance {
                 let at = Timestamp::try_from(crate::clock::system_now() + HELD_RETRY).ok();
 
                 schedule(self.run_id, &run.workflow, &run.connection, &run.queue, at).await
+            }
+            // The run reported its failure, and `workflow:retry` retries it, so the queue mustn't...
+            Advanced::Failed(error) => {
+                attempt.fail_settled(error);
+                Ok(())
             }
             _ => Ok(()),
         }

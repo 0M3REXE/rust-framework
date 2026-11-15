@@ -1135,9 +1135,9 @@ mod database {
     use laravel::time::ToSpan;
     use laravel::workflow;
 
-    use super::{CollectVotes, Onboard, ReadBankDetails, Subscribed, Vote, start_charge};
+    use super::{BookTrip, CollectVotes, Onboard, ReadBankDetails, Subscribed, Vote, start_charge};
     use crate::queue::Records;
-    use crate::queue::database::create_table;
+    use crate::queue::database::{create_failed_table, create_table};
 
     /// The migration the Workflows guide shows.
     pub(crate) async fn migrate(connection: &AnyConnection) -> laravel::Result<()> {
@@ -1249,7 +1249,7 @@ mod database {
     }
 
     #[tokio::test]
-    async fn the_worker_shows_each_advance_as_its_workflow() {
+    async fn the_worker_shows_each_advance_as_its_workflow_and_a_failed_run_as_failed() {
         let directory = crate::support::TempDir::new("workflows-worker");
         let url = format!("sqlite://{}?mode=rwc", directory.join("workflows.sqlite").display());
         let app = Application::configure()
@@ -1272,17 +1272,40 @@ mod database {
             let connection = db::default_connection()?;
             migrate(&connection).await?;
             connection.query(create_table(connection.driver())).statement().await?;
+            connection
+                .query(create_failed_table(connection.driver()))
+                .statement()
+                .await?;
 
-            Onboard { user_id: 3 }.start().await
+            Onboard { user_id: 3 }.start().await?;
+            BookTrip { trip_id: 4 }.start().await
         })
         .await
         .unwrap();
 
-        let worked = app.command("queue:work --queue=workflows --stop-when-empty").await;
+        let worked = app
+            .command("queue:work --queue=workflows,default --stop-when-empty")
+            .await;
         worked
             .assert_successful()
-            .assert_error_output_contains("workflow users.onboard");
+            .assert_error_output_contains("workflow users.onboard  ")
+            .assert_error_output_contains("BookTrip failed  ")
+            .assert_error_output_contains("the step `book hotel` failed: no rooms");
         assert!(!worked.error_output().contains("laravel.workflow.advance.v1"));
+
+        // The run's failure belongs to the workflow, so the queue neither retries nor keeps it...
+        app.command("queue:failed")
+            .await
+            .assert_error_output_contains("No failed jobs found.");
+        let records = app.resolve::<Records>().await.all();
+        assert_eq!(records.iter().filter(|record| *record == "book hotel").count(), 1);
+        assert_eq!(
+            records.iter().filter(|record| record.starts_with("failed 4:")).count(),
+            1
+        );
+        let failed = app.command("workflow:list --status=failed --json").await;
+        let runs: serde_json::Value = serde_json::from_str(failed.output().trim()).unwrap();
+        assert_eq!(runs.as_array().unwrap().len(), 1);
     }
 
     async fn the_database_store_keeps_runs(app: Application) {

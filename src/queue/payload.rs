@@ -165,6 +165,7 @@ impl Payload {
             let outcome = match (requested, result) {
                 (Some(Requested::Fail(error)), _) => Outcome::Failed { error, retry: false },
                 (_, Err(error)) => Outcome::Failed { error, retry: true },
+                (Some(Requested::Settle(error)), Ok(())) => Outcome::Settled(error),
                 (Some(Requested::Release(delay)), Ok(())) => Outcome::Released(delay),
                 (Some(Requested::Delete), Ok(())) => Outcome::Deleted,
                 (None, Ok(())) => Outcome::Succeeded,
@@ -190,7 +191,12 @@ impl Payload {
         let ended = match outcome {
             Outcome::Succeeded | Outcome::Deleted => Some(Ended::Succeeded),
             Outcome::Skipped | Outcome::Debounced | Outcome::MissingModels => Some(Ended::Skipped),
+            Outcome::Settled(_) => Some(Ended::Failed),
             Outcome::Released(_) | Outcome::Failed { .. } => None,
+        };
+        let settled = match outcome {
+            Outcome::Settled(error) => Some(error),
+            _ => None,
         };
         if let Some(id) = self.batch {
             if ended == Some(Ended::Succeeded) {
@@ -201,7 +207,7 @@ impl Payload {
             }
             self.in_context_with(context, async {
                 let context = Context::expect("a batched job");
-                batch::settle(id, self.id, ended, None, &self.chain, changes, &context).await
+                batch::settle(id, self.id, ended, settled, &self.chain, changes, &context).await
             })
             .await?;
         }
@@ -241,6 +247,10 @@ impl Payload {
                     }
                     self.run_failed_hook(place, &error, context.as_ref()).await;
                     Err(error)
+                }
+                Outcome::Settled(_) => {
+                    tracing::Span::current().record("otel.status_code", "error");
+                    finished
                 }
                 _ => finished,
             }
@@ -361,6 +371,8 @@ pub(crate) enum Outcome {
         error: Error,
         retry: bool,
     },
+    /// The job failed for good, and already dealt with the failure, so the queue only deletes it.
+    Settled(Error),
 }
 
 pub(crate) fn unix_now() -> i64 {

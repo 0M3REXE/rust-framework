@@ -90,7 +90,7 @@ impl Worker {
         async {
             let (outcome, context) = run.attempt().await;
             let error = match &outcome {
-                Outcome::Failed { error, .. } => Some(error.to_string()),
+                Outcome::Failed { error, .. } | Outcome::Settled(error) => Some(error.to_string()),
                 _ => None,
             };
             let outcome = run.settle(outcome, context.as_ref()).await;
@@ -252,6 +252,7 @@ impl Run<'_> {
             Outcome::Succeeded => self.delete(JobOutcome::Succeeded).await?,
             Outcome::Deleted | Outcome::Skipped | Outcome::MissingModels => self.delete(JobOutcome::Deleted).await?,
             Outcome::Debounced => self.delete(JobOutcome::Debounced).await?,
+            Outcome::Settled(_) => self.delete(JobOutcome::Failed).await?,
             Outcome::Released(delay) => {
                 self.worker.finish(self.job.release(delay).await?);
                 return Ok(JobOutcome::Released);

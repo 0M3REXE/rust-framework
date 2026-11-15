@@ -205,7 +205,7 @@ impl TestJobResult {
     #[must_use]
     pub const fn error(&self) -> Option<&Error> {
         match &self.outcome {
-            Outcome::Failed { error, .. } => Some(error),
+            Outcome::Failed { error, .. } | Outcome::Settled(error) => Some(error),
             Outcome::Succeeded
             | Outcome::Released(_)
             | Outcome::Deleted
@@ -321,7 +321,7 @@ impl TestJobResult {
             Outcome::Deleted | Outcome::MissingModels => "was deleted".to_owned(),
             Outcome::Debounced => "was debounced".to_owned(),
             Outcome::Skipped => "was skipped".to_owned(),
-            Outcome::Failed { error, .. } => format!("failed: {error}"),
+            Outcome::Failed { error, .. } | Outcome::Settled(error) => format!("failed: {error}"),
         }
     }
 }
