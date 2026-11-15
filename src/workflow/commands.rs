@@ -5,8 +5,10 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::advance::{self, now};
 use super::store::{Entry, Filter, RunRecord};
+use super::store::{EntryStatus, Kind};
 use super::{Manager, RunId, Status};
 use crate::Result;
+use crate::console::theme::{Tone, type_label};
 use crate::console::{Commands, Console, clap};
 use crate::context::Context;
 
@@ -24,13 +26,32 @@ fn store() -> Result<std::sync::Arc<dyn super::store::ErasedStore>> {
     Manager::of(Context::expect("a workflow command").services()).store()
 }
 
-fn parse(id: &str) -> Result<RunId> {
-    id.parse()
-        .map_err(|_| crate::error::fail(format!("`{id}` isn't a workflow run ID")))
+fn missing(id: &str) -> String {
+    format!("no workflow run has the ID `{id}`")
 }
 
+/// A time in the application's time zone, as `queue:failed` shows it.
 fn time(time: Timestamp) -> String {
-    time.strftime("%Y-%m-%d %H:%M:%S").to_string()
+    time.to_zoned(crate::now().time_zone().clone())
+        .strftime("%Y-%m-%d %H:%M:%S")
+        .to_string()
+}
+
+/// A run's status color, as `migrate:status` colors migrations: unfinished runs amber.
+const fn tone(status: Status) -> Tone {
+    match status {
+        Status::Completed => Tone::Success,
+        Status::Failed | Status::Cancelled => Tone::Error,
+        Status::Pending | Status::Running | Status::Waiting => Tone::Warning,
+    }
+}
+
+const fn entry_tone(status: EntryStatus) -> Tone {
+    match status {
+        EntryStatus::Completed => Tone::Success,
+        EntryStatus::Failed => Tone::Error,
+        EntryStatus::Pending => Tone::Warning,
+    }
 }
 
 /// Which runs `workflow:list` and `workflow:cancel` select.
@@ -125,13 +146,14 @@ impl List {
             return Ok(());
         }
 
+        let colors = console.stdout_colors();
         console.listing(
             vec!["ID", "Workflow", "Status", "Started at"],
             runs.iter().map(|run| {
                 vec![
                     Cell::new(run.id),
-                    Cell::new(&run.workflow),
-                    Cell::new(run.status),
+                    Cell::new(type_label(&run.workflow)),
+                    Cell::new(run.status).fg(tone(run.status).table(colors)),
                     Cell::new(time(run.created_at)),
                 ]
             }),
@@ -154,12 +176,16 @@ struct Show {
 #[crate::console::command]
 impl Show {
     async fn handle(self, console: &mut Console) -> Result<u8> {
-        let id = parse(&self.id)?;
         let store = store()?;
-        let Some(run) = store.find(id).await? else {
-            console.error(format!("no workflow run has the ID `{id}`"));
+        let found = match self.id.parse() {
+            Ok(id) => store.find(id).await?,
+            Err(_) => None,
+        };
+        let Some(run) = found else {
+            console.error(missing(&self.id));
             return Ok(1);
         };
+        let id = run.id;
         let entries = store.entries(id).await?;
         if self.json {
             console.line(serde_json::to_string(&super::RunInfo::new(run, entries))?);
@@ -172,12 +198,13 @@ impl Show {
 }
 
 fn show(run: &RunRecord, entries: &[Entry], console: &mut Console) {
+    let colors = console.stdout_colors();
     console.line(format!("Run       {}", run.id));
-    console.line(format!("Workflow  {}", run.workflow));
-    console.line(format!("Status    {}", run.status));
+    console.line(format!("Workflow  {}", type_label(&run.workflow)));
+    console.line(format!("Status    {}", tone(run.status).paint(run.status, colors)));
     console.line(format!("Queue     {}:{}", run.connection, run.queue));
     if run.purge && run.status.has_ended() {
-        console.line("Input     <data deleted>");
+        console.line(format!("Input     {}", Tone::Muted.paint("<data deleted>", colors)));
     } else {
         console.line(format!("Input     {}", run.input));
     }
@@ -206,7 +233,7 @@ fn show(run: &RunRecord, entries: &[Entry], console: &mut Console) {
         return;
     }
 
-    console.line("");
+    console.new_line();
     console.listing(
         vec!["Kind", "Name", "Status", "Tries", "Took", "Error"],
         entries.iter().map(|entry| {
@@ -219,13 +246,13 @@ fn show(run: &RunRecord, entries: &[Entry], console: &mut Console) {
             vec![
                 Cell::new(entry.kind.as_str()),
                 Cell::new(&entry.name),
-                Cell::new(entry.status.as_str()),
-                Cell::new(if entry.kind == super::store::Kind::Step {
+                Cell::new(entry.status.as_str()).fg(entry_tone(entry.status).table(colors)),
+                Cell::new(if entry.kind == Kind::Step {
                     entry.tries.to_string()
                 } else {
                     String::new()
                 }),
-                Cell::new(took),
+                Cell::new(took).fg(Tone::Muted.table(colors)),
                 Cell::new(entry.error.as_deref().unwrap_or_default()),
             ]
         }),
@@ -246,16 +273,23 @@ impl Retry {
     async fn handle(self, console: &mut Console) -> Result<u8> {
         let store = store()?;
         let mut failing = false;
-        for id in &self.ids {
-            let id = parse(id)?;
+        for given in &self.ids {
+            let found = match given.parse() {
+                Ok(id) => store.find(id).await?,
+                Err(_) => None,
+            };
+            let Some(run) = found else {
+                console.error(missing(given));
+                failing = true;
+                continue;
+            };
+            let id = run.id;
             if !store.retry(id, now()).await? {
                 console.error(format!("workflow run `{id}` hasn't failed"));
                 failing = true;
                 continue;
             }
-            if let Some(run) = store.find(id).await? {
-                advance::schedule(id, &run.connection, &run.queue, None).await?;
-            }
+            advance::schedule(id, &run.connection, &run.queue, None).await?;
             console.success(format!("Workflow run `{id}` retried."));
         }
 
@@ -283,10 +317,12 @@ struct Cancel {
 impl Cancel {
     async fn handle(self, console: &mut Console) -> Result<u8> {
         let context = Context::expect("a workflow command");
+        let mut failing = false;
         let ids = if self.ids.is_empty() {
             if self.select.is_empty() {
-                console
-                    .error("give the IDs of the runs to cancel, or select them with --status, --name or --attribute");
+                console.error(
+                    "give the IDs of the runs to cancel, or select them with `--status`, `--name` or `--attribute`",
+                );
                 return Ok(1);
             }
             if self.select.status.is_some_and(Status::has_ended) {
@@ -318,16 +354,29 @@ impl Cancel {
                 console.error("give either the IDs of the runs to cancel or filters, not both");
                 return Ok(1);
             }
-            self.ids.iter().map(|id| parse(id)).collect::<Result<_>>()?
+            let mut ids = Vec::new();
+            for given in &self.ids {
+                match given.parse() {
+                    Ok(id) => ids.push(id),
+                    Err(_) => {
+                        console.error(missing(given));
+                        failing = true;
+                    }
+                }
+            }
+            ids
         };
 
-        let mut failing = false;
         for id in ids {
             if advance::cancel(&context, id, self.reason.clone()).await? {
                 console.success(format!("Workflow run `{id}` cancelled."));
+                continue;
+            }
+            failing = true;
+            if store()?.find(id).await?.is_some() {
+                console.error(format!("workflow run `{id}` has already ended"));
             } else {
-                console.error(format!("workflow run `{id}` has already ended, or doesn't exist"));
-                failing = true;
+                console.error(missing(&id.to_string()));
             }
         }
 

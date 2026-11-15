@@ -789,10 +789,16 @@ async fn commands_list_show_retry_and_prune_runs() {
         .assert_output_contains("book hotel")
         .assert_output_contains("no rooms");
 
-    app.resolve::<Records>().await.push("rooms available");
-    app.command(&format!("workflow:retry {id}"))
+    app.command("workflow:show nope")
         .await
-        .assert_successful()
+        .assert_exit_code(1)
+        .assert_error_output_contains("no workflow run has the ID `nope`");
+
+    app.resolve::<Records>().await.push("rooms available");
+    app.command(&format!("workflow:retry nope {id}"))
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("no workflow run has the ID `nope`")
         .assert_error_output_contains(&format!("Workflow run `{id}` retried."));
     let info = app.scope(async || workflow::find(id).await).await.unwrap().unwrap();
     assert_eq!(info.status(), workflow::Status::Completed);
@@ -1070,6 +1076,10 @@ async fn commands_filter_by_attribute_print_json_and_cancel_in_bulk_with_a_reaso
     app.command(&format!("workflow:show {acme}"))
         .await
         .assert_output_contains("Reason    refunded");
+    app.command(&format!("workflow:cancel {acme}"))
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains(&format!("workflow run `{acme}` has already ended"));
 
     let info = app.scope(async || workflow::find(other).await).await.unwrap().unwrap();
     assert_eq!(
