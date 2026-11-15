@@ -1903,11 +1903,11 @@ async fn a_route_finds_a_model_by_the_field_its_parameter_names() -> laravel::Re
         .assert_see("Abigail: Abigail's");
 
     let unknown = app.get("/missing/taylor").await;
-    unknown.assert_server_error();
+    unknown.assert_internal_server_error();
     let message = unknown.error().unwrap().to_string();
     assert!(message.contains("`User` has no `handle` field"), "{message}");
     let unroutable = app.get("/joined/2026").await;
-    unroutable.assert_server_error();
+    unroutable.assert_internal_server_error();
     let message = unroutable.error().unwrap().to_string();
     assert!(
         message.contains("a route can't name `User`'s `created_at` field"),
@@ -2025,7 +2025,7 @@ async fn a_nested_model_binds_through_the_parents_relationships() -> laravel::Re
         .assert_see("Abigail: Abigail's post");
 
     let ambiguous = app.get("/teams/1/tasks/1").await;
-    ambiguous.assert_server_error();
+    ambiguous.assert_internal_server_error();
     let message = ambiguous.error().unwrap().to_string();
     assert!(
         message

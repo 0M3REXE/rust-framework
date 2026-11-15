@@ -9,6 +9,8 @@ use laravel::container::{Inject, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::testing::MakesConsoleRequests;
 
+use crate::support::failure;
+
 struct Mailer {
     from: String,
 }
@@ -1120,7 +1122,41 @@ async fn handlers_can_return_unit_or_a_status_without_console_arguments() {
         })
         .create();
     app.command("status").await.assert_exit_code(9);
-    app.command("empty").await.assert_successful();
+    app.command("empty").await.assert_successful().assert_no_output();
+}
+
+#[tokio::test]
+async fn output_assertions_check_each_stream_for_what_it_lacks() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<Outcome>();
+        })
+        .create();
+    let result = app.command("outcome 0").await;
+
+    result
+        .assert_output_missing("stderr")
+        .assert_error_output_missing("stdout");
+    let printed = failure(|| {
+        result.assert_output_missing("stdout");
+    });
+    let warned = failure(|| {
+        result.assert_error_output_missing("stderr");
+    });
+    let some_output = failure(|| {
+        result.assert_no_output();
+    });
+
+    assert!(
+        printed.starts_with(r#"expected stdout not to contain "stdout""#),
+        "{printed}"
+    );
+    assert!(
+        warned.starts_with(r#"expected stderr not to contain "stderr""#),
+        "{warned}"
+    );
+    assert!(some_output.starts_with("expected no output"), "{some_output}");
 }
 
 #[derive(clap::Parser)]

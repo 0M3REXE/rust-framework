@@ -285,4 +285,4 @@ async fn placing_an_order_uses_the_coupon(app: Application) {
 }
 ```
 
-[Testing](testing.md#cookies-and-sessions) shows how to carry a session from one request to the next.
+`assert_session_present` checks only that a key has a value. [Testing](testing.md#cookies-and-sessions) shows how to check a value with your own code, and how to carry a session from one request to the next.

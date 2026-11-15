@@ -1353,3 +1353,14 @@ async fn a_post_needs_a_title(app: Application) {
 ```
 
 `assert_invalid_messages` checks that each field has an error containing the text. `assert_valid(&[])` checks that there were no errors at all. For a page with [several forms](#pages-with-several-forms), check a named form's errors with `assert_invalid_in("login", &["email"])`.
+
+A browser form that fails validation goes back to the page it came from. Send the request `from` that page, then check the redirect, the errors, and the flashed input, as [Redirecting back](testing.md#redirecting-back) shows:
+
+```rust
+app.post("/posts")
+    .from("/posts/create")
+    .form([("title", ""), ("body", "Hello, world.")])
+    .await
+    .assert_redirect_back_with_errors(&["title"])
+    .assert_session_has_input("body", "Hello, world.");
+```

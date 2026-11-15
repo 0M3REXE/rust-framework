@@ -479,6 +479,51 @@ async fn file_rules_check_the_upload_under_the_fields_name() {
 }
 
 #[tokio::test]
+async fn fake_files_have_the_size_asked_for_and_no_detected_type() {
+    let response = app()
+        .post("/avatar")
+        .attach("avatar", Attachment::fake("report.pdf", 1))
+        .await;
+
+    response
+        .assert_ok()
+        .assert_json_path("avatar.size", 1024)
+        .assert_json_path("avatar.client_content_type", "application/pdf")
+        .assert_json_path("avatar.content_type", Value::Null);
+    let app = app();
+    app.post("/profile")
+        .form([("name", "Taylor")])
+        .attach("avatar", Attachment::fake("me.png", 1))
+        .await
+        .assert_invalid_messages(&[("avatar", "The avatar field must be an image.")]);
+}
+
+#[tokio::test]
+async fn fake_images_are_pngs_of_the_size_asked_for() {
+    let app = app();
+
+    app.post("/profile")
+        .form([("name", "Taylor")])
+        .attach("avatar", Attachment::fake_image("me.png", 3, 2))
+        .await
+        .assert_ok()
+        .assert_see("Taylor: me.png");
+    let response = app
+        .post("/temporary")
+        .attach("avatar", Attachment::fake_image("wide.png", 300, 1))
+        .await;
+    response.assert_ok();
+    // A row of 300 pixels in an uncompressed PNG makes the file larger than 300 bytes...
+    response.assert_json_path_where("length", |length: usize| length > 300);
+}
+
+#[test]
+#[should_panic(expected = "a fake image is a PNG, so its name ends in `.png`, not `me.jpg`")]
+fn fake_images_need_a_png_name() {
+    let _ = Attachment::fake_image("me.jpg", 1, 1);
+}
+
+#[tokio::test]
 async fn file_rules_check_every_file_of_a_list_and_skip_a_missing_optional_file() {
     let app = app();
 

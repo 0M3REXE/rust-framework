@@ -258,18 +258,18 @@ async fn tuples_that_dont_fit_the_route_are_server_errors() {
     app.get("/required/2026")
         .header("accept", "application/json")
         .await
-        .assert_server_error()
+        .assert_internal_server_error()
         .assert_json(failure("expected 2 parameters, got 1"));
     app.get("/short/2026").await.assert_ok().assert_json(json!([2026]));
     app.get("/short/2026/10")
         .header("accept", "application/json")
         .await
-        .assert_server_error()
+        .assert_internal_server_error()
         .assert_json(failure("expected 1 parameters, got 2"));
     app.get("/month")
         .header("accept", "application/json")
         .await
-        .assert_server_error()
+        .assert_internal_server_error()
         .assert_json(failure("expected 1 parameters, got 0"));
 }
 
@@ -1187,18 +1187,18 @@ async fn params_that_dont_fit_the_route_are_server_errors() {
     app.get("/members/1")
         .header("accept", "application/json")
         .await
-        .assert_server_error()
+        .assert_internal_server_error()
         .assert_json(json!({
             "message": "the route's parameters don't fit the handler's `Params`: missing field `member`"
         }));
     app.get("/members/1")
         .header("host", "acme.example.com")
         .await
-        .assert_server_error();
+        .assert_internal_server_error();
     app.get("/strict/1")
         .header("host", "acme.example.com")
         .await
-        .assert_server_error();
+        .assert_internal_server_error();
 }
 
 #[tokio::test]

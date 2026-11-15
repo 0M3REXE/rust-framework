@@ -570,7 +570,7 @@ async fn users_can_log_in(app: Application) -> laravel::Result<()> {
         .form([("email", "taylor@laravel.com"), ("password", "password")])
         .await;
 
-    response.assert_redirect_to("/dashboard");
+    response.assert_redirect_to("/dashboard").assert_authenticated();
 
     app.get("/dashboard").with_cookies_from(&response).await.assert_ok();
 
@@ -578,4 +578,4 @@ async fn users_can_log_in(app: Application) -> laravel::Result<()> {
 }
 ```
 
-`with_cookies_from` sends the response's cookies, and with them the session, on the next request.
+`assert_authenticated` checks that the session logged a user in, `assert_authenticated_as(&user)` checks which one, and `assert_guest` checks that it logged no one in, such as after a wrong password. `with_cookies_from` sends the response's cookies, and with them the session, on the next request.

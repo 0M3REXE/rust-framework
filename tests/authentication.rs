@@ -25,6 +25,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use self::login_page::show_login;
+use crate::support::failure;
 
 #[derive(Clone, Debug, Authenticatable, MustVerifyEmail)]
 struct User {
@@ -511,6 +512,43 @@ async fn log_in(app: &Application, password: &str, remember: bool) -> TestRespon
     app.post("/login")
         .form(json!({ "email": "taylor@example.com", "password": password, "remember": remember }))
         .await
+}
+
+#[tokio::test]
+async fn responses_assert_who_the_session_logged_in() {
+    let (app, users) = with_taylor().await;
+    users.add("abigail@example.com", None);
+    let taylor = users.get("taylor@example.com");
+    let abigail = users.get("abigail@example.com");
+
+    let logged_in = log_in(&app, "secret-password", false).await;
+    logged_in.assert_authenticated().assert_authenticated_as(&taylor);
+    let someone_else = failure(|| {
+        logged_in.assert_authenticated_as(&abigail);
+    });
+    let not_a_guest = failure(|| {
+        logged_in.assert_guest();
+    });
+
+    let logged_out = app.post("/logout").with_cookies_from(&logged_in).await;
+    logged_out.assert_guest();
+    let no_one = failure(|| {
+        logged_out.assert_authenticated();
+    });
+
+    log_in(&app, "wrong-password", false).await.assert_guest();
+    // Acting as a user doesn't log them in to the session...
+    app.get("/billing").acting_as(&taylor).await.assert_ok().assert_guest();
+
+    assert!(
+        someone_else.contains("expected the user with ID 2 to be logged in, but the user with ID 1 is"),
+        "{someone_else}"
+    );
+    assert!(not_a_guest.contains("but the user with ID 1 is"), "{not_a_guest}");
+    assert!(
+        no_one.contains("expected a user to be logged in, but the session has none"),
+        "{no_one}"
+    );
 }
 
 #[tokio::test]
@@ -1080,7 +1118,7 @@ async fn session_methods_fail_for_users_from_a_request_guard() {
     app.post("/api/logout")
         .header("authorization", "Bearer taylor@example.com")
         .await
-        .assert_server_error()
+        .assert_internal_server_error()
         .assert_see("needs a session guard");
 }
 
@@ -1346,7 +1384,7 @@ async fn reset_emails_need_a_reset_page() {
         .header("accept", "application/json")
         .form(json!({ "email": "nobody@example.com" }))
         .await
-        .assert_server_error()
+        .assert_internal_server_error()
         .assert_json_path(
             "message",
             "reset links need a page to open: mark the reset page's handler `#[laravel::auth::page(reset_password)]`",

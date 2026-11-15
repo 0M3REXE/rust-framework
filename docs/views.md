@@ -315,4 +315,4 @@ async fn the_users_page_lists_users(app: Application) -> laravel::Result<()> {
 }
 ```
 
-`assert_view_has` takes a dot-notation key, such as `users.0.name`, and checks the view's own data, not data [shared](#sharing-data-with-all-views) with every view. `assert_view_missing` checks that the view's own data has no such key. To check the HTML the view rendered, use `assert_see`.
+`assert_view_has` takes a dot-notation key, such as `users.0.name`, and checks the view's own data, not data [shared](#sharing-data-with-all-views) with every view. `assert_view_missing` checks that the view's own data has no such key, and `assert_view_present` checks that it has one, whatever its value. To check a value with your own code, use `assert_view_where`, as in `.assert_view_where("users", |users: Vec<User>| users.len() == 2)`. To check the HTML the view rendered, use `assert_see`.
