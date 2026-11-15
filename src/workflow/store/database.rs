@@ -597,8 +597,8 @@ impl Store for DatabaseStore {
         loop {
             let ids: Vec<String> = self
                 .runs()?
-                .filter(!col("finished_at").is_null() & col("finished_at").lt(before))
-                .order_by("id")
+                .filter(col("finished_at").lt(before))
+                .order_by("finished_at")
                 .limit(CHUNK as u64)
                 .use_write_connection()
                 .pluck("id")

@@ -118,6 +118,8 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
             table.boolean("purge_data").default(false);
 
             table.index(["status", "wake_at"]);
+            table.index(["workflow", "id"]);
+            table.index("finished_at");
         })
         .await?;
 

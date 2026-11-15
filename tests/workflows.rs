@@ -1170,6 +1170,8 @@ mod database {
                 table.boolean("purge_data").default(false);
 
                 table.index(["status", "wake_at"]);
+                table.index(["workflow", "id"]);
+                table.index("finished_at");
             })
             .await?;
         connection
