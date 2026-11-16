@@ -381,7 +381,7 @@ pub use laravel_rust_macros::join_row;
 /// | `#[key]` | The key field, instead of `id` |
 /// | `#[column("..")]` | The field's column, instead of the field's name |
 /// | `#[default]` | The database supplies the column's value when an insert leaves it out |
-/// | `#[columns]` | A [`db::Columns`](crate::db::Columns) field, a column per field of its struct, named after the field, as `total_amount` for `total`. Takes `prefix = ".."` |
+/// | `#[embed]` | A [`db::Embed`](crate::db::Embed) field, a column per field of its struct, named after the field, as `total_amount` for `total`. Takes `prefix = ".."` |
 /// | `#[belongs_to]` | A [`BelongsTo`] field. Takes `foreign_key` and `owner_key` |
 /// | `#[has_one]`, `#[has_many]` | A [`HasOne`] or [`HasMany`] field. Takes `foreign_key` and `local_key`. `#[has_one]` also takes one of `latest_of_many`, `oldest_of_many`, and `of_many` |
 /// | `#[belongs_to_many]` | A [`BelongsToMany`] field. Takes `table`, `parent_column`, and `related_column` |

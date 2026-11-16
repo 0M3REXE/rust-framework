@@ -286,14 +286,14 @@ A fill struct field of type `Email` then rejects `"taylor"` with "The email fiel
 <a name="values-over-several-columns"></a>
 ### Values over several columns
 
-Some values need more than one column. A price is an amount and a currency, and storing them apart lets the database sum the amounts and index the currency. Derive `db::Columns` on a struct whose fields are those columns, and mark the model field that holds it `#[columns]`:
+Some values need more than one column. A price is an amount and a currency, and storing them apart lets the database sum the amounts and index the currency. Derive `db::Embed` on a struct whose fields are those columns, and mark the model field that holds it `#[embed]`:
 
 ```rust
 // src/models/order.rs
 use laravel::db;
 use laravel::model::model;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Columns)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Embed)]
 pub struct Money {
     pub amount: i64,
     pub currency: String,
@@ -302,14 +302,14 @@ pub struct Money {
 #[model]
 pub struct Order {
     pub id: i64,
-    #[columns]
+    #[embed]
     pub total: Money,
-    #[columns(prefix = "refunded_")]
+    #[embed(prefix = "refunded")]
     pub refunded: Money,
 }
 ```
 
-The columns take the field's name as a prefix, so `total` reads and writes `total_amount` and `total_currency`, and `refunded` reads and writes `refunded_amount` and `refunded_currency`. Pass `#[columns(prefix = "")]` to use the struct's field names as they are. The struct needs the same derives as a [column type of your own](#column-types-of-your-own), and each of its fields is a type a column may hold.
+The columns take the field's name as a prefix, so `total` reads and writes `total_amount` and `total_currency`, and `refunded` reads and writes `refunded_amount` and `refunded_currency`. Pass `#[embed(prefix = "")]` to use the struct's field names as they are. The struct needs the same derives as a [column type of your own](#column-types-of-your-own), and each of its fields is a type a column may hold.
 
 One value sets every column, in `create!`, `update!`, a [fill struct](#fill-structs), and a query update. In `create!`, put a struct literal in parentheses, because a struct literal there creates a related model:
 

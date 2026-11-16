@@ -135,7 +135,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
     let mut columns = Vec::new();
     let mut embeds = Vec::new();
     let mut relations = Vec::new();
-    // The model's columns in field order, as each column field's or `#[columns]` field's index...
+    // The model's columns in field order, as each column field's or `#[embed]` field's index...
     let mut order = Vec::new();
     for field in &mut fields.named {
         check_name(field)?;
@@ -221,7 +221,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         let own = columns.len();
         let counts = embeds
             .iter()
-            .map(|Embed { ty, .. }| quote!(<#ty as ::laravel::db::Columns>::__NAMES.len()));
+            .map(|Embed { ty, .. }| quote!(<#ty as ::laravel::db::Embed>::__NAMES.len()));
         quote!(&::laravel::model::__concat_fields::<Self, { #own #(+ #counts)* }>(&[#(#parts),*]))
     };
     let created_at = stamp(&columns, "created_at");
@@ -236,7 +236,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
         .chain(embeds.iter().map(|embed| {
             let Embed { ident, ty, .. } = embed;
             let names = embed.names();
-            quote_spanned!(ty.span()=> #ident: <#ty as ::laravel::db::Columns>::__decode(__laravel_row, Self::#names)?)
+            quote_spanned!(ty.span()=> #ident: <#ty as ::laravel::db::Embed>::__decode(__laravel_row, Self::#names)?)
         }))
         .chain(relations.iter().map(|relation| relation.unloaded(name)))
         .chain([quote!(__connection: ::core::default::Default::default())]);
@@ -417,7 +417,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             const #names: &'static [&'static str] = ::laravel::__column_names!(#prefix, #ty);
             #[doc = #doc]
             #[expect(non_upper_case_globals, reason = "a column's constant is named after its field")]
-            #vis const #ident: <#ty as ::laravel::db::Columns>::Of<Self> =
+            #vis const #ident: <#ty as ::laravel::db::Embed>::Of<Self> =
                 <#ty>::__columns::<Self, #embedded>(#table, Self::#names);
         };
         let access = quote_spanned! {ty.span()=>
@@ -1433,27 +1433,27 @@ fn key<'a>(columns: &'a [Column], name: &Ident) -> syn::Result<&'a Column> {
     }
 }
 
-/// A field marked `#[columns]`, which holds a `db::Columns` struct, a column per field.
+/// A field marked `#[embed]`, which holds a `db::Embed` struct, a column per field.
 pub(crate) struct Embed {
     ident: Ident,
     ty: TokenStream,
-    /// What each column's name starts with: the field's name and an underscore, unless
-    /// `#[columns(prefix = "..")]` gives another.
+    /// What each column's name starts with: the field's name, or the one
+    /// `#[embed(prefix = "..")]` gives, and an underscore. An empty prefix adds none.
     prefix: LitStr,
-    /// The field's position among the model's `#[columns]` fields.
+    /// The field's position among the model's `#[embed]` fields.
     index: usize,
 }
 
-/// A column of the model, in field order: a column field or a `#[columns]` field, by its index.
+/// A column of the model, in field order: a column field or a `#[embed]` field, by its index.
 enum Part {
     Column(usize),
     Embed(usize),
 }
 
 impl Embed {
-    /// Read and remove the field's `#[columns]` attribute, or `None` when it has none.
+    /// Read and remove the field's `#[embed]` attribute, or `None` when it has none.
     fn of(field: &mut Field, index: usize) -> syn::Result<Option<Self>> {
-        let Some(position) = field.attrs.iter().position(|attr| attr.path().is_ident("columns")) else {
+        let Some(position) = field.attrs.iter().position(|attr| attr.path().is_ident("embed")) else {
             return Ok(None);
         };
         let attr = field.attrs.remove(position);
@@ -1462,13 +1462,18 @@ impl Embed {
         if !matches!(attr.meta, Meta::Path(_)) {
             attr.parse_nested_meta(|meta| {
                 if !meta.path.is_ident("prefix") {
-                    return Err(meta.error("`#[columns]` takes `prefix = \"..\"`"));
+                    return Err(meta.error("`#[embed]` takes `prefix = \"..\"`"));
                 }
                 prefix = Some(meta.value()?.parse::<LitStr>()?);
                 Ok(())
             })?;
         }
-        let prefix = prefix.unwrap_or_else(|| LitStr::new(&format!("{}_", ident.unraw()), ident.span()));
+        // A prefix is joined to each column name with an underscore, unless it's empty...
+        let prefix = match prefix {
+            Some(prefix) if prefix.value().is_empty() => prefix,
+            Some(prefix) => LitStr::new(&format!("{}_", prefix.value()), prefix.span()),
+            None => LitStr::new(&format!("{}_", ident.unraw()), ident.span()),
+        };
 
         Ok(Some(Self {
             ty: field.ty.to_token_stream(),

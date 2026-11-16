@@ -1,5 +1,5 @@
-//! `#[derive(db::Columns)]`: a struct whose fields are columns of a model's table, which a model
-//! field marked `#[columns]` holds.
+//! `#[derive(db::Embed)]`: a struct whose fields are columns of a model's table, which a model
+//! field marked `#[embed]` holds.
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
@@ -13,7 +13,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     if !input.generics.params.is_empty() || input.generics.where_clause.is_some() {
         return Err(syn::Error::new_spanned(
             &input.generics,
-            "`db::Columns` requires a struct without generic parameters",
+            "`db::Embed` requires a struct without generic parameters",
         ));
     }
     let Data::Struct(DataStruct {
@@ -23,13 +23,13 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     else {
         return Err(syn::Error::new_spanned(
             &input.ident,
-            "`db::Columns` requires a struct with named fields, one per column",
+            "`db::Embed` requires a struct with named fields, one per column",
         ));
     };
     if fields.named.is_empty() {
         return Err(syn::Error::new_spanned(
             &input.ident,
-            "`db::Columns` requires at least one field, one per column",
+            "`db::Embed` requires at least one field, one per column",
         ));
     }
 
@@ -120,7 +120,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
-        impl ::laravel::db::Columns for #name {
+        impl ::laravel::db::Embed for #name {
             type Of<M: 'static> = #columns<M>;
 
             const __NAMES: &'static [&'static str] = &[#(#names),*];

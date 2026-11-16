@@ -96,7 +96,7 @@ impl<M: Model> CreateBuilder<M> {
     }
 
     /// Insert `value` into `column`: one column, or each column of a
-    /// [`db::Columns`](crate::db::Columns) field.
+    /// [`db::Embed`](crate::db::Embed) field.
     pub fn set<C: ColumnsOf<M>, V: FillValue<C::Value>>(mut self, column: C, value: V) -> Self {
         self.values.__set(column, value);
         self

@@ -1,5 +1,5 @@
 //! Model columns of application types: `db::Newtype` structs, `db::Enum` enums, `db::Json`
-//! structs, and `db::Columns` structs over several columns, through creates, factories, filters,
+//! structs, and `db::Embed` structs over several columns, through creates, factories, filters,
 //! updates, validation, and serialization.
 
 use std::fmt;
@@ -115,7 +115,7 @@ pub struct Order {
 }
 
 /// A value object over two columns, such as `total_amount` and `total_currency`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Columns)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Embed)]
 pub struct Money {
     pub amount: i64,
     pub currency: String,
@@ -133,9 +133,9 @@ fn usd(amount: i64) -> Money {
 pub struct Invoice {
     pub id: i64,
     pub number: String,
-    #[columns]
+    #[embed]
     pub total: Money,
-    #[columns(prefix = "paid_")]
+    #[embed(prefix = "paid")]
     pub paid: Money,
 }
 

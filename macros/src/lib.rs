@@ -6,7 +6,7 @@
 //! - `laravel::config::Section` and `#[laravel::config::section]`
 //! - `#[laravel::console::command]`
 //! - `#[laravel::container::singleton]` and `laravel::container::Service`
-//! - `laravel::db::{query!, raw!, migrations!, seeder, FromRow, Json, Enum, Newtype, Columns}`
+//! - `laravel::db::{query!, raw!, migrations!, seeder, FromRow, Json, Enum, Newtype, Embed}`
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
 //! - `#[laravel::feature::flag]`
 //! - `laravel::mail::Mailable`
@@ -25,10 +25,10 @@
 mod auth_page;
 mod authenticatable;
 mod binding;
-mod columns;
 mod command;
 mod debug_handler;
 mod embed;
+mod embeddable;
 mod event;
 mod factory;
 mod feature;
@@ -217,9 +217,9 @@ pub fn newtype(input: TokenStream) -> TokenStream {
     expand(input, binding::expand_newtype)
 }
 
-#[proc_macro_derive(Columns)]
-pub fn columns(input: TokenStream) -> TokenStream {
-    expand(input, columns::expand)
+#[proc_macro_derive(Embed)]
+pub fn embeddable(input: TokenStream) -> TokenStream {
+    expand(input, embeddable::expand)
 }
 
 #[proc_macro]

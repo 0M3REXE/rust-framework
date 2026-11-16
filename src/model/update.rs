@@ -78,7 +78,7 @@ impl<'a, M: Model> UpdateBuilder<'a, M> {
     }
 
     /// Set `column` to `value`: one column, or each column of a
-    /// [`db::Columns`](crate::db::Columns) field.
+    /// [`db::Embed`](crate::db::Embed) field.
     pub fn set<C: ColumnsOf<M>, V: FillValue<C::Value>>(mut self, column: C, value: V) -> Self {
         self.values.__set(column, value);
         self
@@ -290,7 +290,7 @@ impl<M: Model> MassUpdateBuilder<M> {
     }
 
     /// Set `column` to `value`: one column, or each column of a
-    /// [`db::Columns`](crate::db::Columns) field.
+    /// [`db::Embed`](crate::db::Embed) field.
     pub fn set<C: ColumnsOf<M>, V: FillValue<C::Value>>(mut self, column: C, value: V) -> Self {
         self.values.__set(column, value);
         self
