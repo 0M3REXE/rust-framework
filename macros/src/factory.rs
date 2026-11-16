@@ -89,16 +89,6 @@ pub(crate) fn expand(model: Path, item: ItemStruct) -> syn::Result<TokenStream> 
                 Self(self.0.recycle(models))
             }
 
-            /// Run `callback` with each row's columns before the row is created, once its values
-            /// resolve and its parents exist. It returns the draft to insert.
-            #vis fn before_creating<F, Fut>(self, callback: F) -> Self
-            where
-                F: ::core::ops::Fn(#laravel::Draft<#model>) -> Fut + ::core::marker::Send + ::core::marker::Sync + 'static,
-                Fut: ::core::future::Future<Output = ::laravel::Result<#laravel::Draft<#model>>> + ::core::marker::Send + 'static,
-            {
-                Self(self.0.before_creating(callback))
-            }
-
             /// Run `callback` with each model the factory creates.
             #vis fn after_creating<F, Fut>(self, callback: F) -> Self
             where

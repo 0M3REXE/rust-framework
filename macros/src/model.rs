@@ -101,7 +101,6 @@ const GENERATED: &[&str] = &[
     "delete_quietly",
     "fill",
     "quietly",
-    "before_creating",
     "factory",
 ];
 
@@ -1088,18 +1087,6 @@ fn builders(
                 C: #model::IntoChildren<#name, Q>,
             {
                 Self(self.0.has(relation, children))
-            }
-
-            /// Run `callback` with the row's columns before the `creating` hook and the insert,
-            /// once its values resolve and its parents exist, as a factory's `before_creating`
-            /// does. It reads columns with `Draft::get`, sets more with `Draft::set`, and returns
-            /// the draft.
-            #vis fn before_creating<__F, __Fut>(self, callback: __F) -> Self
-            where
-                __F: ::core::ops::FnOnce(#model::Draft<#name>) -> __Fut + ::core::marker::Send + 'static,
-                __Fut: ::core::future::Future<Output = #result<#model::Draft<#name>>> + ::core::marker::Send + 'static,
-            {
-                Self(self.0.before_creating(callback))
             }
 
             /// Use `models` for each parent of their type that the create's factories would

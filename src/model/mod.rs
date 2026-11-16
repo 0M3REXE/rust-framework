@@ -450,8 +450,8 @@ pub use laravel_rust_macros::join_row;
 /// `all`, `find`, `find_or_fail`, `find_many`, `first_where`, `create`, `destroy`,
 /// `first_or_create`, `update_or_create`, `upsert`, `update`, `increment`, `decrement`, `delete`,
 /// `delete_quietly`, `fresh`, `refresh`, `is`, `is_not`, `without_relations`, `replicate`, and
-/// `load`. A field can't take one of those names, or `fill`, `quietly`, or `before_creating`, which
-/// the builders below have. Give it
+/// `load`. A field can't take one of those names, or `fill` or `quietly`, which the builders below
+/// have. Give it
 /// another name, and keep the column's name with `#[column("..")]`.
 ///
 /// `create` returns a create builder, such as `PersonCreate`, and `update` returns an update

@@ -36,8 +36,6 @@ pub struct CreateBuilder<M: Model> {
     /// The related models that the create writes through each relation, by the relation method's
     /// type, as an `Arc<Mutex<Vec<N>>>`.
     collected: Vec<(TypeId, Box<dyn Any + Send>)>,
-    /// What runs with the row's resolved columns before the `creating` hook and the insert.
-    before: Vec<Before<M>>,
     /// What runs with the new model once it holds its related models.
     created: Vec<After<M>>,
     /// The connection to insert on: the model's, or that of the query the create goes through.
@@ -49,8 +47,6 @@ pub struct CreateBuilder<M: Model> {
 }
 
 type After<M> = Box<dyn FnOnce(&M) -> BoxFuture<'static, Result<()>> + Send>;
-
-type Before<M> = Box<dyn FnOnce(Draft<M>) -> BoxFuture<'static, Result<Draft<M>>> + Send>;
 
 type Hold<M> = Box<dyn FnOnce(&mut M) -> Result<()> + Send>;
 
@@ -91,7 +87,6 @@ impl<M: Model> CreateBuilder<M> {
             after: Vec::new(),
             holds: Vec::new(),
             collected: Vec::new(),
-            before: Vec::new(),
             created: Vec::new(),
             on: on::<M>(),
             quietly: false,
@@ -303,18 +298,6 @@ impl<M: Model> CreateBuilder<M> {
         self
     }
 
-    /// Run `callback` with the row's columns once its values resolve, and its parents exist, so it
-    /// may read them with [`Draft::get`] and set more with [`Draft::set`]. It runs before the
-    /// model's `creating` hook and the insert, and returns the draft to insert.
-    pub fn before_creating<F, Fut>(mut self, callback: F) -> Self
-    where
-        F: FnOnce(Draft<M>) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<Draft<M>>> + Send + 'static,
-    {
-        self.before.push(Box::new(move |draft| Box::pin(callback(draft))));
-        self
-    }
-
     /// Run `created` with the new model once it holds the related models that the create wrote.
     pub(super) fn created(
         mut self,
@@ -389,7 +372,7 @@ impl<M: Model> CreateBuilder<M> {
         }
         self.reject_related(writer, fix)?;
         let left_out = self.values.left_out.clone();
-        let draft = draft(self.attributes, self.values, self.creates, self.before, self.location).await?;
+        let draft = draft(self.attributes, self.values, self.creates, self.location).await?;
         row(&draft, &left_out, self.location)
     }
 
@@ -402,7 +385,6 @@ impl<M: Model> CreateBuilder<M> {
             after,
             holds,
             collected: _,
-            before,
             created: callbacks,
             on,
             quietly,
@@ -411,7 +393,7 @@ impl<M: Model> CreateBuilder<M> {
         } = self;
         let created = async move {
             let left_out = std::mem::take(&mut values.left_out);
-            let mut draft = draft(attributes, values, creates, before, location).await?;
+            let mut draft = draft(attributes, values, creates, location).await?;
             M::creating(&mut draft).await?;
             let mut model = insert(draft, &left_out, on, location).await?;
             for after in after {
@@ -434,13 +416,11 @@ impl<M: Model> CreateBuilder<M> {
     }
 }
 
-/// The columns to insert: `attributes`, replaced by `values`, replaced by `creates`, then changed
-/// by each of `before`.
+/// The columns to insert: `attributes`, replaced by `values`, replaced by `creates`.
 async fn draft<M: Model>(
     attributes: Entries<M>,
     mut values: Assignments<M>,
     creates: Creates<M>,
-    before: Vec<Before<M>>,
     location: &'static Location<'static>,
 ) -> Result<Draft<M>> {
     let creates = creates.columns(location)?;
@@ -453,9 +433,6 @@ async fn draft<M: Model>(
         value.put(&mut draft);
     }
     draft.merge(creates);
-    for before in before {
-        draft = before(draft).await?;
-    }
 
     Ok(draft)
 }
@@ -486,7 +463,6 @@ impl<M: Model> std::fmt::Debug for CreateBuilder<M> {
             .field("creates", &self.creates)
             .field("after", &self.after.len())
             .field("holds", &self.holds.len())
-            .field("before", &self.before.len())
             .field("created", &self.created.len())
             .field("quietly", &self.quietly)
             .finish()

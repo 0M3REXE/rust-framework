@@ -15,7 +15,6 @@ use tokio::sync::OnceCell;
 use super::create::{CreateBuilder, CreateMany, IntoParent, Parent};
 use super::faker::{Faker, UniqueValues};
 use super::join_row::{JoinItem, JoinRow, JoinValues};
-use super::lifecycle::Draft;
 use super::many_to_many::runs;
 use super::morph::{Morph, MorphField, MorphParent, MorphQuery, Variant};
 use super::query::table_of;
@@ -143,47 +142,6 @@ impl<M: Model> Factory<M> {
     {
         self.callbacks.push(Arc::new(move |model| Box::pin(callback(model))));
         self
-    }
-
-    /// Run `callback` with each row's columns before the row is created, once the definition's,
-    /// the states', and the overrides' values resolve and the row's parents exist, so a column may
-    /// depend on others, such as a post's `user_type` from its user. The closure reads columns
-    /// with [`Draft::get`], sets more with [`Draft::set`], and returns the draft. It runs before
-    /// the model's `creating` hook, and for each row of an `insert`.
-    ///
-    /// ```no_run
-    /// # use laravel::model::{BelongsTo, Faker, IntoCreate, create, factory, model};
-    /// # #[model] pub struct User { pub id: i64, pub kind: String }
-    /// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub user_kind: String, pub title: String, #[belongs_to] pub user: BelongsTo<User> }
-    /// # #[factory(User)] pub struct UserFactory;
-    /// # impl UserFactory { fn definition(_: &mut Faker) -> impl IntoCreate<User> { create!(User { kind: "member" }) } }
-    /// # #[factory(Post)] pub struct PostFactory;
-    /// impl PostFactory {
-    ///     fn definition(fake: &mut Faker) -> impl IntoCreate<Post> {
-    ///         create!(Post { user: User::factory(), title: fake.sentence(), .. })
-    ///     }
-    ///
-    ///     pub fn by_their_kind(self) -> Self {
-    ///         self.before_creating(|mut post| async move {
-    ///             let user_id = *post.get(Post::user_id).expect("the definition sets the user");
-    ///             let user = User::find_or_fail(user_id).await?;
-    ///             post.set(Post::user_kind, user.kind);
-    ///
-    ///             Ok(post)
-    ///         })
-    ///     }
-    /// }
-    /// ```
-    pub fn before_creating<F, Fut>(self, callback: F) -> Self
-    where
-        F: Fn(Draft<M>) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<Draft<M>>> + Send + 'static,
-    {
-        let callback = Arc::new(callback);
-        self.step(move |create, _, _, _| {
-            let callback = Arc::clone(&callback);
-            create.before_creating(move |draft| callback(draft))
-        })
     }
 
     /// `count` rows, created together.
@@ -330,16 +288,6 @@ impl<M: Model> Many<M> {
     /// Use `models` for the parents of their type, as [`Factory::recycle`] does.
     pub fn recycle<N: Model>(self, models: impl IntoModels<N>) -> Self {
         self.map(|factory| factory.recycle(models))
-    }
-
-    /// Run `callback` with each row's columns before the row is created, as
-    /// [`Factory::before_creating`] does.
-    pub fn before_creating<F, Fut>(self, callback: F) -> Self
-    where
-        F: Fn(Draft<M>) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<Draft<M>>> + Send + 'static,
-    {
-        self.map(|factory| factory.before_creating(callback))
     }
 
     /// Run `callback` with each model, as [`Factory::after_creating`] does.

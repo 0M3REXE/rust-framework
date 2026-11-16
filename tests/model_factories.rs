@@ -1,9 +1,7 @@
 use laravel::config::database::ConnectionConfig;
 use laravel::db;
 use laravel::hash::PasswordHash;
-use laravel::model::{
-    BelongsTo, BelongsToMany, Draft, Faker, HasMany, HasOne, IntoCreate, ModelList, create, factory, model,
-};
+use laravel::model::{BelongsTo, BelongsToMany, Faker, HasMany, HasOne, IntoCreate, ModelList, create, factory, model};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use serde_json::json;
@@ -536,62 +534,6 @@ async fn after_creating_runs_with_the_loaded_model_and_can_roll_back() -> larave
                 "the callback's error rolls back the user and its posts"
             );
             assert_eq!(count("posts").await?, 2);
-
-            Ok(())
-        })
-        .await
-}
-
-/// A state whose title reads the row's user, which exists by the time the closure runs.
-async fn titled_by_author(mut post: Draft<Post>) -> laravel::Result<Draft<Post>> {
-    let user_id = *post.get(Post::user_id).expect("the definition sets the user");
-    let user = User::find_or_fail(user_id).await?;
-    post.set(Post::title, format!("By {}", user.name));
-
-    Ok(post)
-}
-
-#[tokio::test]
-async fn before_creating_reads_the_rows_resolved_columns() -> laravel::Result<()> {
-    app()
-        .scope(async || {
-            migrate().await?;
-
-            let post = Post::factory()
-                .for_(Post::user, User::factory().named("Taylor"))
-                .before_creating(titled_by_author)
-                .create()
-                .await?;
-            assert_eq!(post.title, "By Taylor", "the parent from `for_` exists");
-
-            let post = create!(Post::factory() { title: "Override" })
-                .before_creating(titled_by_author)
-                .await?;
-            assert!(
-                post.title.starts_with("By "),
-                "the closure runs after overrides: {}",
-                post.title
-            );
-
-            let abigail = User::factory().named("Abigail").create().await?;
-            Post::factory()
-                .count(2)
-                .for_(Post::user, &abigail)
-                .before_creating(titled_by_author)
-                .insert()
-                .await?;
-            let titles = Post::query()
-                .filter(Post::user_id.eq(abigail.id))
-                .pluck(Post::title)
-                .await?;
-            assert_eq!(titles, ["By Abigail", "By Abigail"]);
-
-            let failed = Post::factory()
-                .before_creating(|_| async { Err(laravel::Error::new(422, std::io::Error::other("no"))) })
-                .create()
-                .await;
-            assert!(failed.is_err());
-            assert_eq!(count("posts").await?, 4, "the closure's error stops the insert");
 
             Ok(())
         })
