@@ -140,7 +140,7 @@ fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
                 route.get("/posts/abc", || async {
                     Err::<(), _>(laravel::Error::from(laravel::model::ModelNotFound {
                         model: "Post",
-                        key: "abc".to_owned(),
+                        key: Some("abc".to_owned()),
                     }))
                 });
                 #[cfg(feature = "database")]

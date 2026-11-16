@@ -5,6 +5,7 @@
     - [Where factories live](#where-factories-live)
     - [Parents in a definition](#parents-in-a-definition)
     - [Factory states](#factory-states)
+    - [Columns that depend on other columns](#columns-that-depend-on-other-columns)
 - [Creating models with factories](#creating-models-with-factories)
     - [Overriding columns](#overriding-columns)
     - [Sequences](#sequences)
@@ -161,6 +162,28 @@ A test that needs a one-off change may call `state` inline:
 ```rust
 let post = Post::factory().state(|post, _| post.title("Draft")).create().await?;
 ```
+
+<a name="columns-that-depend-on-other-columns"></a>
+### Columns that depend on other columns
+
+Sometimes a column's default depends on another column of the same row, such as a post's `team_id`, which should be its author's team. A state can't read the row, because its values aren't ready yet: the author may be a factory that hasn't created its user. `before_creating` runs once the row's values are ready and its parents exist, just before the insert. The closure gets the row as a `Draft`, reads columns with `get`, sets more with `set`, and returns it:
+
+```rust
+// src/models/post.rs
+impl PostFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Post> {
+        create!(Post { title: fake.sentence(), user: User::factory(), .. }).before_creating(|mut post| async move {
+            let user_id = *post.get(Post::user_id).expect("the definition sets the user");
+            let user = User::find_or_fail(user_id).await?;
+            post.set(Post::team_id, user.team_id);
+
+            Ok(post)
+        })
+    }
+}
+```
+
+The bare `..` tells `create!` that something else sets the remaining columns, here `team_id`. The closure runs after the states and the overrides, so `create!(Post::factory() { user: &taylor })` puts the post on Taylor's team. A factory and a state may call `before_creating` too, as `self.before_creating(..)`, and `insert` runs it for each row.
 
 <a name="creating-models-with-factories"></a>
 ## Creating models with factories
@@ -377,7 +400,7 @@ let posts = Post::factory().count(50).recycle(&users).create().await?;
 Comment::factory().count(10_000).recycle(&users).recycle(&posts).insert().await?;
 ```
 
-`insert` sets timestamps, and runs no hooks, no events, and no `after_creating` callbacks. It can't create related models, so give it parents that exist: recycle them, pass a model to `for_`, or set the foreign key in a state. Otherwise it fails before it writes.
+`insert` sets timestamps and runs [`before_creating`](#columns-that-depend-on-other-columns) closures, but runs no hooks, no events, and no `after_creating` callbacks. It can't create related models, so give it parents that exist: recycle them, pass a model to `for_`, or set the foreign key in a state. Otherwise it fails before it writes.
 
 <a name="fake-data"></a>
 ## Fake data

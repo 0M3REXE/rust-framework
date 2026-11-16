@@ -437,7 +437,7 @@ async fn the_error_page_shows_a_missing_models_status() {
                     route.get("/posts/abc", || async {
                         Err::<(), _>(laravel::Error::from(laravel::model::ModelNotFound {
                             model: "Post",
-                            key: "abc".to_owned(),
+                            key: Some("abc".to_owned()),
                         }))
                     });
                 });
