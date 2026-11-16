@@ -15,7 +15,7 @@ use crate::auth::RememberToken;
 use crate::db::{Builder, Condition, IntoCondition, IntoExpr, Values};
 use crate::hash::{Password, PasswordHash};
 use crate::numeric::Decimal;
-use crate::time::{Timestamp, Zoned};
+use crate::time::{Timestamp, ZonedDateTime};
 use crate::validation::Sometimes;
 use futures_util::future::BoxFuture;
 
@@ -66,7 +66,7 @@ impl<M: FillTarget, T: FillRef<M> + Sync> Fill<M> for &T {
 /// takes a `T` or a reference to one, or:
 ///
 /// - a `&str` or a `Cow<str>` for a `String` column, and a `&[u8]` for a `Vec<u8>` column;
-/// - a `Zoned`, such as `laravel::now()`, or a `&Zoned` for a `Timestamp` column;
+/// - a `ZonedDateTime`, such as `laravel::now()`, or a `&ZonedDateTime` for a `Timestamp` column;
 /// - a `String`, `&str`, `&String`, [`Password`], or `&Password` for a [`PasswordHash`] column,
 ///   which stores its hash;
 /// - a `String`, `&str`, or `&String` for a [`RememberToken`] column;
@@ -74,13 +74,13 @@ impl<M: FillTarget, T: FillRef<M> + Sync> Fill<M> for &T {
 ///   which stores its ciphertext, and a `&str` for an `Encrypted<String>` column.
 ///
 /// An `Option<T>` column takes each of these, or an `Option` of a reference to a `T`, a `&str`, a
-/// `&[u8]`, or a `Zoned`, such as `profile.nickname.as_deref()` or `verified.then(laravel::now)`.
+/// `&[u8]`, or a `ZonedDateTime`, such as `profile.nickname.as_deref()` or `verified.then(laravel::now)`.
 /// So a bare `None` needs its type, as in `None::<Timestamp>`, except in `create!` and `update!`,
 /// which give it the column's type.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't fill a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type or a reference to it, `&str` or `Cow<str>` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` or `&Zoned` for `Timestamp`, a `String` or `Password` for `PasswordHash`, a `String` for `RememberToken`, or the plain value for `Encrypted<T>`; an `Option` column also takes these, or an `Option` of a reference, `&str`, `&[u8]`, or `Zoned`"
+    note = "a column takes its own type or a reference to it, `&str` or `Cow<str>` for `String`, `&[u8]` for `Vec<u8>`, `ZonedDateTime` or `&ZonedDateTime` for `Timestamp`, a `String` or `Password` for `PasswordHash`, a `String` for `RememberToken`, or the plain value for `Encrypted<T>`; an `Option` column also takes these, or an `Option` of a reference, `&str`, `&[u8]`, or `ZonedDateTime`"
 )]
 pub trait FillValue<T>: Send {
     /// The column's value.
@@ -211,31 +211,31 @@ macro_rules! token_values {
 
 token_values!(String, &str, &String);
 
-impl FillValue<Timestamp> for Zoned {
+impl FillValue<Timestamp> for ZonedDateTime {
     fn fill(self) -> impl Future<Output = Result<Timestamp>> + Send + 'static {
         FillValue::<Timestamp>::fill(self.timestamp())
     }
 }
 
-impl FillValue<Option<Timestamp>> for Zoned {
+impl FillValue<Option<Timestamp>> for ZonedDateTime {
     fn fill(self) -> impl Future<Output = Result<Option<Timestamp>>> + Send + 'static {
         FillValue::<Option<Timestamp>>::fill(self.timestamp())
     }
 }
 
-impl FillValue<Timestamp> for &Zoned {
+impl FillValue<Timestamp> for &ZonedDateTime {
     fn fill(self) -> impl Future<Output = Result<Timestamp>> + Send + 'static {
         FillValue::<Timestamp>::fill(self.timestamp())
     }
 }
 
-impl FillValue<Option<Timestamp>> for &Zoned {
+impl FillValue<Option<Timestamp>> for &ZonedDateTime {
     fn fill(self) -> impl Future<Output = Result<Option<Timestamp>>> + Send + 'static {
         FillValue::<Option<Timestamp>>::fill(self.timestamp())
     }
 }
 
-impl FillValue<Option<Timestamp>> for Option<Zoned> {
+impl FillValue<Option<Timestamp>> for Option<ZonedDateTime> {
     fn fill(self) -> impl Future<Output = Result<Option<Timestamp>>> + Send + 'static {
         FillValue::<Option<Timestamp>>::fill(self.map(|zoned| zoned.timestamp()))
     }
@@ -247,7 +247,7 @@ impl FillValue<Option<Timestamp>> for Option<Zoned> {
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't update a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type or a reference to it, `&str` or `Cow<str>` for `String`, `&[u8]` for `Vec<u8>`, `Zoned` or `&Zoned` for `Timestamp`, a `String` or `Password` for `PasswordHash`, a `String` for `RememberToken`, or the plain value for `Encrypted<T>`; an `Option` column also takes these, or an `Option` of a reference, `&str`, `&[u8]`, or `Zoned`; `+=` and `-=` take a number, or a `db::Newtype` that implements `Add` and `Sub`"
+    note = "a column takes its own type or a reference to it, `&str` or `Cow<str>` for `String`, `&[u8]` for `Vec<u8>`, `ZonedDateTime` or `&ZonedDateTime` for `Timestamp`, a `String` or `Password` for `PasswordHash`, a `String` for `RememberToken`, or the plain value for `Encrypted<T>`; an `Option` column also takes these, or an `Option` of a reference, `&str`, `&[u8]`, or `ZonedDateTime`; `+=` and `-=` take a number, or a `db::Newtype` that implements `Add` and `Sub`"
 )]
 pub trait UpdateValue<T>: Send {
     #[doc(hidden)]

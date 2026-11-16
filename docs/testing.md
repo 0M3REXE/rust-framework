@@ -852,12 +852,12 @@ async fn invitations_expire_after_a_day(app: Application) {
 
 `travel` takes a span in any unit, such as `25.hours()` or `1.month()`. After it travels, the application's time stands still until you call `travel_back`. You may also call these methods:
 
-- `travel_to(time)` travels to a time, such as a `Zoned` or a `Timestamp`.
+- `travel_to(time)` travels to a time, such as a `ZonedDateTime` or a `Timestamp`.
 - `freeze_time()` stops time where it is.
 - `freeze_second()` stops time at the start of the current second, so a time your test compares with one the database stored to the second matches exactly.
 - `travel_back()` returns to the present.
 
-Each test's application has its own clock, so tests running at the same time don't move each other's clocks. In your own code, read the time with [`laravel::now()`](time.md#the-current-time), not `Zoned::now()` or `SystemTime::now()`, so tests can move it.
+Each test's application has its own clock, so tests running at the same time don't move each other's clocks. In your own code, read the time with [`laravel::now()`](time.md#the-current-time), not `ZonedDateTime::now()` or `SystemTime::now()`, so tests can move it.
 
 <a name="testing-without-requests"></a>
 ## Testing without requests

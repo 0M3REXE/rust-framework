@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use jiff::{Timestamp, ZonedArithmetic};
+use jiff::{Timestamp, ZonedDateTimeArithmetic};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tracing::Instrument;
@@ -187,7 +187,7 @@ impl Run {
     ///
     /// Sleeps are numbered in the order the run reaches them. A sleep that overlaps another
     /// operation, as inside `task::try_join!`, needs a name: `run.sleep(1.hours()).named("cooling off")`.
-    pub fn sleep(&self, span: impl Into<ZonedArithmetic>) -> Sleep<'_> {
+    pub fn sleep(&self, span: impl Into<ZonedDateTimeArithmetic>) -> Sleep<'_> {
         Sleep {
             run: self,
             until: Until::After(crate::clock::exact_duration(span)),
@@ -195,7 +195,7 @@ impl Run {
         }
     }
 
-    /// Suspends the run until a time, as a [`Timestamp`] or a [`Zoned`](crate::time::Zoned).
+    /// Suspends the run until a time, as a [`Timestamp`] or a [`ZonedDateTime`](crate::time::ZonedDateTime).
     pub fn sleep_until(&self, time: impl Into<Timestamp>) -> Sleep<'_> {
         Sleep {
             run: self,
@@ -511,13 +511,13 @@ impl<W> Step<'_, W> {
 
     /// Wait this long before each retry, in order: the last repeats once the list runs out.
     /// Defaults to 10 seconds, then a minute.
-    pub fn backoff(mut self, delays: impl IntoIterator<Item = impl Into<ZonedArithmetic>>) -> Self {
+    pub fn backoff(mut self, delays: impl IntoIterator<Item = impl Into<ZonedDateTimeArithmetic>>) -> Self {
         self.backoff = delays.into_iter().map(crate::clock::exact_duration).collect();
         self
     }
 
     /// Let one try run at most this long. A try that runs longer fails.
-    pub fn timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
+    pub fn timeout(mut self, timeout: impl Into<ZonedDateTimeArithmetic>) -> Self {
         self.timeout = Some(crate::clock::exact_duration(timeout));
         self
     }
@@ -872,7 +872,7 @@ impl<'r, T> Wait<'r, T> {
 
     /// Stop waiting after `span`, such as `11.days()`. The wait then returns `Some(value)` when a
     /// resume comes first, and `None` when the time passes first.
-    pub fn timeout(self, span: impl Into<ZonedArithmetic>) -> TimedWait<'r, T> {
+    pub fn timeout(self, span: impl Into<ZonedDateTimeArithmetic>) -> TimedWait<'r, T> {
         TimedWait {
             wait: self,
             timeout: crate::clock::exact_duration(span),

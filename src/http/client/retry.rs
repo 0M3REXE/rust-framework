@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use http::StatusCode;
-use jiff::{Timestamp, ZonedArithmetic};
+use jiff::{Timestamp, ZonedDateTimeArithmetic};
 
 use super::{Error, Response};
 use crate::clock::{exact_duration, system_now};
@@ -25,7 +25,7 @@ pub struct Backoff {
 
 impl Backoff {
     /// Wait `base` after the first attempt, then double the wait after each one.
-    pub fn exponential(base: impl Into<ZonedArithmetic>) -> Self {
+    pub fn exponential(base: impl Into<ZonedDateTimeArithmetic>) -> Self {
         Self {
             base: exact_duration(base),
             exponential: true,
@@ -43,7 +43,7 @@ impl Backoff {
 }
 
 /// The same wait after every attempt.
-impl<T: Into<ZonedArithmetic>> From<T> for Backoff {
+impl<T: Into<ZonedDateTimeArithmetic>> From<T> for Backoff {
     fn from(base: T) -> Self {
         Self {
             base: exact_duration(base),

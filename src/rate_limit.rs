@@ -29,7 +29,7 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use http::{HeaderMap, HeaderValue};
-use jiff::ZonedArithmetic;
+use jiff::ZonedDateTimeArithmetic;
 use sha2::{Digest, Sha256};
 
 use crate::Result;
@@ -105,7 +105,7 @@ impl Limit {
     /// Panics when `max` is zero, or the span is shorter than a millisecond.
     #[must_use]
     #[track_caller]
-    pub fn per(max: u32, span: impl Into<ZonedArithmetic>) -> Self {
+    pub fn per(max: u32, span: impl Into<ZonedDateTimeArithmetic>) -> Self {
         let millis = crate::clock::exact_duration(span).as_millis();
 
         Self::new(max, u64::try_from(millis).unwrap_or(u64::MAX))

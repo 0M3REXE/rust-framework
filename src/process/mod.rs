@@ -68,7 +68,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use jiff::ZonedArithmetic;
+use jiff::ZonedDateTimeArithmetic;
 use tokio::sync::mpsc;
 
 use crate::Result;
@@ -208,7 +208,7 @@ impl Process {
     ///
     /// let process = Process::new(["bash", "import.sh"]).timeout(5.minutes());
     /// ```
-    pub fn timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
+    pub fn timeout(mut self, timeout: impl Into<ZonedDateTimeArithmetic>) -> Self {
         self.invocation.timeout = limit(timeout);
         self
     }
@@ -226,7 +226,7 @@ impl Process {
     ///
     /// Takes a span such as `30.seconds()` or a `std::time::Duration`. There's no idle timeout by
     /// default, and a zero or negative one means none.
-    pub fn idle_timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
+    pub fn idle_timeout(mut self, timeout: impl Into<ZonedDateTimeArithmetic>) -> Self {
         self.invocation.idle_timeout = limit(timeout);
         self
     }
@@ -640,7 +640,7 @@ fn failed_to_start(invocation: &Invocation, error: std::io::Error) -> crate::Err
     anyhow::Error::new(error).context(message).into()
 }
 
-fn limit(limit: impl Into<ZonedArithmetic>) -> Option<Duration> {
+fn limit(limit: impl Into<ZonedDateTimeArithmetic>) -> Option<Duration> {
     Some(crate::clock::exact_duration(limit)).filter(|limit| !limit.is_zero())
 }
 

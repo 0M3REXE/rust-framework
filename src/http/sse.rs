@@ -13,7 +13,7 @@ use crate::http::{IntoResponse, Response};
 use axum::response::sse::{self, KeepAlive, Sse};
 use futures_util::stream::{BoxStream, Stream, StreamExt};
 use http::HeaderValue;
-use jiff::ZonedArithmetic;
+use jiff::ZonedDateTimeArithmetic;
 
 use super::response_headers::PendingHeaders;
 use crate::context::Context;
@@ -95,7 +95,7 @@ impl EventStream {
 
     /// Send a comment this often on a quiet stream, such as `30.seconds()`, so proxies don't
     /// close the connection. The default is every 15 seconds.
-    pub fn keep_alive(mut self, every: impl Into<ZonedArithmetic>) -> Self {
+    pub fn keep_alive(mut self, every: impl Into<ZonedDateTimeArithmetic>) -> Self {
         self.keep_alive = crate::clock::exact_duration(every);
         self
     }

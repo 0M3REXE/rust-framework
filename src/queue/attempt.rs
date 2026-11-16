@@ -1,7 +1,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use jiff::ZonedArithmetic;
+use jiff::ZonedDateTimeArithmetic;
 
 use super::JobId;
 use super::batch::{BatchChanges, BatchId, IntoBatchJobs};
@@ -117,7 +117,7 @@ impl Attempt {
 
     /// Put the job back on its queue, to run again after `delay`. The next run is another attempt,
     /// so it counts toward the job's tries. The `sync` connection doesn't run jobs again.
-    pub fn release(&self, delay: impl Into<ZonedArithmetic>) {
+    pub fn release(&self, delay: impl Into<ZonedDateTimeArithmetic>) {
         self.request(Requested::Release(crate::clock::exact_duration(delay)));
     }
 

@@ -178,7 +178,7 @@ pub mod __queueable {
 /// | `delete_when_missing_models` | Delete the job, rather than fail it, when a model's row is gone |
 ///
 /// Durations are spans such as `30.seconds()`, or any other value that converts into
-/// `jiff::ZonedArithmetic`. The attribute imports [`ToSpan`](crate::time::ToSpan) for them.
+/// `jiff::ZonedDateTimeArithmetic`. The attribute imports [`ToSpan`](crate::time::ToSpan) for them.
 ///
 /// ```no_run
 /// use laravel::container::Inject;

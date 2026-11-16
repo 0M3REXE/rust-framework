@@ -18,7 +18,7 @@ use super::{Column, Model, ModelNotFound};
 use crate::Result;
 use crate::db::{AnyRow, Builder, Expr, FromRow, IntoExpr, Selection, Values, col};
 use crate::pagination::{Paginate, Paginator, SimplePaginator};
-use crate::time::{Timestamp, Zoned};
+use crate::time::{Timestamp, ZonedDateTime};
 use crate::validation::Sometimes;
 
 /// The columns of a join table that a `#[belongs_to_many]` relation reads with its related
@@ -421,12 +421,12 @@ macro_rules! __model_joined {
 }
 
 /// A value for a join row's column of type `T`, which [`joined!`](crate::model::joined) takes: a
-/// `T`, a reference to one, `&str` for `String`, `Zoned` for `Timestamp`, and for an `Option`
+/// `T`, a reference to one, `&str` for `String`, `ZonedDateTime` for `Timestamp`, and for an `Option`
 /// column, any of these or `None`.
 #[diagnostic::on_unimplemented(
     message = "a `{Self}` can't fill a `{T}` column",
     label = "expected a value of the column's type",
-    note = "a column takes its own type or a reference to it, `&str` for `String`, or `Zoned` for `Timestamp`; an `Option` column also takes these"
+    note = "a column takes its own type or a reference to it, `&str` for `String`, or `ZonedDateTime` for `Timestamp`; an `Option` column also takes these"
 )]
 pub trait IntoJoinValue<T> {
     #[doc(hidden)]
@@ -469,25 +469,25 @@ impl IntoJoinValue<Option<String>> for &str {
     }
 }
 
-impl IntoJoinValue<Timestamp> for Zoned {
+impl IntoJoinValue<Timestamp> for ZonedDateTime {
     fn __value(self) -> Expr {
         self.timestamp().into_expr()
     }
 }
 
-impl IntoJoinValue<Timestamp> for &Zoned {
+impl IntoJoinValue<Timestamp> for &ZonedDateTime {
     fn __value(self) -> Expr {
         self.timestamp().into_expr()
     }
 }
 
-impl IntoJoinValue<Option<Timestamp>> for Zoned {
+impl IntoJoinValue<Option<Timestamp>> for ZonedDateTime {
     fn __value(self) -> Expr {
         self.timestamp().into_expr()
     }
 }
 
-impl IntoJoinValue<Option<Timestamp>> for &Zoned {
+impl IntoJoinValue<Option<Timestamp>> for &ZonedDateTime {
     fn __value(self) -> Expr {
         self.timestamp().into_expr()
     }

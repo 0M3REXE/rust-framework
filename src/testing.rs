@@ -104,7 +104,7 @@ impl Application {
     ///
     /// Panics when the time it arrives at is before 1970 or after 2554.
     #[track_caller]
-    pub fn travel(&self, amount: impl Into<jiff::ZonedArithmetic>) -> &Self {
+    pub fn travel(&self, amount: impl Into<jiff::ZonedDateTimeArithmetic>) -> &Self {
         let Ok(time) = crate::clock::utc(self.clock().now()).checked_add(amount) else {
             panic!("tests can only travel to times between 1970 and 2554");
         };
@@ -113,8 +113,8 @@ impl Application {
     }
 
     /// Move the application's time to the given time, and stop it there. The time is a
-    /// [`Zoned`](crate::time::Zoned), such as one from [`laravel::now`](crate::now), or a
-    /// [`Timestamp`](crate::time::Timestamp). The clock keeps a `Zoned`'s instant but not its
+    /// [`ZonedDateTime`](crate::time::ZonedDateTime), such as one from [`laravel::now`](crate::now), or a
+    /// [`Timestamp`](crate::time::Timestamp). The clock keeps a `ZonedDateTime`'s instant but not its
     /// time zone, so `laravel::now()` stays in UTC.
     ///
     /// # Panics

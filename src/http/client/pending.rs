@@ -10,7 +10,7 @@ use base64::Engine;
 use bytes::Bytes;
 use http::header::{self, HeaderName, HeaderValue};
 use http::{HeaderMap, Method};
-use jiff::ZonedArithmetic;
+use jiff::ZonedDateTimeArithmetic;
 use serde::Serialize;
 use serde_json::Value;
 use url::Url;
@@ -441,7 +441,7 @@ impl PendingRequest {
     /// laravel::http::client::get("https://example.com").timeout(3.seconds()).await?;
     /// # Ok(()) }
     /// ```
-    pub fn timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
+    pub fn timeout(mut self, timeout: impl Into<ZonedDateTimeArithmetic>) -> Self {
         self.timeout = Some(exact_duration(timeout));
         self
     }
@@ -463,7 +463,7 @@ impl PendingRequest {
     ///     .await?;
     /// # Ok(()) }
     /// ```
-    pub fn total_timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
+    pub fn total_timeout(mut self, timeout: impl Into<ZonedDateTimeArithmetic>) -> Self {
         self.total_timeout = exact_duration(timeout);
         self
     }

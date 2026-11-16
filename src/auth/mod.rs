@@ -907,7 +907,7 @@ pub mod __private {
     /// The email verification field types `#[derive(MustVerifyEmail)]` accepts.
     #[diagnostic::on_unimplemented(
         message = "`{Self}` can't be a `MustVerifyEmail` verification field",
-        label = "expected an `Option` of `Timestamp`, `civil::DateTime`, or `Zoned`, or a `bool`"
+        label = "expected an `Option` of `Timestamp`, `civil::DateTime`, or `ZonedDateTime`, or a `bool`"
     )]
     pub trait EmailVerifiedField {
         fn verified(&self) -> bool;
@@ -946,7 +946,7 @@ pub mod __private {
         }
     }
 
-    impl EmailVerifiedField for Option<crate::time::Zoned> {
+    impl EmailVerifiedField for Option<crate::time::ZonedDateTime> {
         fn verified(&self) -> bool {
             self.is_some()
         }

@@ -7,7 +7,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::Method;
 use http::header::{self, HeaderValue};
-use jiff::ZonedArithmetic;
+use jiff::ZonedDateTimeArithmetic;
 use tracing::Instrument;
 
 use super::body::Outgoing;
@@ -170,14 +170,14 @@ impl Client {
     /// Wait this long for each response, including its body, unless a request sets its own
     /// [`timeout`](PendingRequest::timeout), such as `10.seconds()`. Zero means no limit.
     #[must_use]
-    pub fn timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
+    pub fn timeout(mut self, timeout: impl Into<ZonedDateTimeArithmetic>) -> Self {
         self.timeout = exact_duration(timeout);
         self
     }
 
     /// Wait this long to connect to a server. Zero means no limit.
     #[must_use]
-    pub fn connect_timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
+    pub fn connect_timeout(mut self, timeout: impl Into<ZonedDateTimeArithmetic>) -> Self {
         self.connect_timeout = exact_duration(timeout);
         self.transport = Arc::new(OnceLock::new());
         self

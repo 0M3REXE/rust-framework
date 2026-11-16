@@ -467,7 +467,7 @@ The steps run concurrently inside one worker. To spread work over workers, dispa
 <a name="sleeping"></a>
 ## Sleeping
 
-`run.sleep(3.days())` suspends the run for a span, and `run.sleep_until(time)` until a `Timestamp` or `Zoned`. Sleeps are numbered in the order the run reaches them, so a sleep needs no name in sequential code, though `workflow:show` lists an unnamed one as `sleep 1`. You may name any sleep, as in `run.sleep(3.days()).named("trial grace period")`. A sleep that overlaps another operation, as inside `task::try_join!`, must be named, and a run with an unnamed one fails with an error that says so:
+`run.sleep(3.days())` suspends the run for a span, and `run.sleep_until(time)` until a `Timestamp` or `ZonedDateTime`. Sleeps are numbered in the order the run reaches them, so a sleep needs no name in sequential code, though `workflow:show` lists an unnamed one as `sleep 1`. You may name any sleep, as in `run.sleep(3.days()).named("trial grace period")`. A sleep that overlaps another operation, as inside `task::try_join!`, must be named, and a run with an unnamed one fails with an error that says so:
 
 ```rust
 task::try_join!(

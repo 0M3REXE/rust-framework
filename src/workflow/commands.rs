@@ -32,7 +32,7 @@ fn missing(id: &str) -> String {
 
 /// A time in the application's time zone, as `queue:failed` shows it.
 fn time(time: Timestamp) -> String {
-    time.to_zoned(crate::now().time_zone().clone())
+    time.to_zoned_datetime(crate::now().time_zone().clone())
         .strftime("%Y-%m-%d %H:%M:%S")
         .to_string()
 }

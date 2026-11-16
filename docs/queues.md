@@ -420,7 +420,7 @@ ProcessPodcast { podcast_id: podcast.id }
     .await?;
 ```
 
-`delay` also takes a `Timestamp` or `Zoned` to wait until. The `sync` connection runs jobs straight away, whatever their delay.
+`delay` also takes a `Timestamp` or `ZonedDateTime` to wait until. The `sync` connection runs jobs straight away, whatever their delay.
 
 To send every dispatch of a job to one queue, give the job a [`queue` option](#job-options) instead: `#[job(queue = "podcasts")]`. A dispatch's `on_queue` overrides it.
 
