@@ -93,6 +93,63 @@ pub use self::query::{Query, ResultSet};
 pub use self::seeders::{__Seeder, __seed, Seeders};
 pub use self::transaction::Transaction;
 pub use crate::__db_values as values;
+pub use crate::model::embed::Embed;
+/// Derive [`Embed`] for a struct whose fields are columns of a model's table, such as a `Money`
+/// stored in `amount` and `currency`, so a model field marked `#[embed]` holds it.
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db;
+/// use laravel::model::{create, model, update};
+///
+/// #[derive(Clone, Debug, PartialEq, serde::Serialize, db::Embed)]
+/// pub struct Money {
+///     pub amount: i64,
+///     pub currency: String,
+/// }
+///
+/// #[model]
+/// pub struct Order {
+///     pub id: i64,
+///     #[embed]
+///     pub total: Money,
+/// }
+///
+/// let price = Money { amount: 1500, currency: "USD".into() };
+/// let mut order = create!(Order { total: price.clone() }).await?;
+///
+/// let large = Order::query().filter(Order::total.amount.gt(1000)).get().await?;
+/// let same = Order::query().filter(Order::total.eq(&price)).get().await?;
+///
+/// update!(order { total: Money { amount: 2000, ..price } }).await?;
+/// # Ok(()) }
+/// ```
+///
+/// The field's columns are its name, an underscore, and each of the struct's field names, such as
+/// `total_amount` and `total_currency`. `#[embed(prefix = "price")]` gives another prefix, which
+/// the underscore follows, and `#[embed(prefix = "")]` none, so the columns are `amount` and `currency`. The derive also
+/// adds a struct of typed columns, such as `MoneyColumns<M>`, which is the type of `Order::total`.
+/// Its fields are the [`model::Column`](crate::model::Column)s, and its `eq` compares every column.
+///
+/// A setter of the field, in [`create!`](crate::model::create), [`update!`](crate::model::update),
+/// and a [`Fill`](crate::model::Fill) struct, writes every column, and an update writes the
+/// columns that changed. In `create!`, a struct literal creates a related model, so put one in
+/// parentheses, as `total: (Money { .. })`. Each field of the struct is a column type that binds and
+/// decodes, such as a `String`, a number, an `Option`, or a [`Newtype`](macro@Newtype). A struct
+/// with generic parameters or no fields is a compile error.
+///
+/// `create!` checks that a `#[embed]` field has a value, as it does for a required column:
+///
+/// ```compile_fail,E0080
+/// # use laravel::db;
+/// # use laravel::model::{create, model};
+/// # #[derive(Clone, Debug, serde::Serialize, db::Embed)] pub struct Money { pub amount: i64, pub currency: String }
+/// # #[model] pub struct Order { pub id: i64, pub number: String, #[embed] pub total: Money }
+/// # async fn example() -> laravel::Result<()> {
+/// create!(Order { number: "A-1" }).await?;
+/// # Ok(()) }
+/// ```
+pub use laravel_rust_macros::Embed;
 /// Derive binding and decoding for a fieldless enum, stored as text.
 ///
 /// The enum must implement Serde's `Serialize` and `Deserialize`. Each variant's text is its Serde

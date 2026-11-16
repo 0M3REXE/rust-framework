@@ -574,6 +574,22 @@ impl<N: Model, J: JoinRow> JoinedQuery<N, J> {
         }
     }
 
+    /// The first related model with its join row.
+    ///
+    /// # Errors
+    /// Fails with [`ModelNotFound`], a 404, when the parent is linked to no model the query
+    /// matches. Also fails when the connection can't be resolved, or on query or mapping errors.
+    #[track_caller]
+    pub fn first_or_fail(&self) -> impl Future<Output = Result<Joined<N, J>>> + Send + use<N, J> {
+        let location = self.query.call_site();
+        let first = self.first();
+        async move {
+            first
+                .await?
+                .ok_or_else(|| crate::Error::from(ModelNotFound::first::<N>()).at(location))
+        }
+    }
+
     /// The related model whose key is `key`, with its join row, or `None` when the parent isn't
     /// linked to it.
     ///

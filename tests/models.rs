@@ -513,6 +513,66 @@ async fn find_uses_the_key_and_find_or_fail_is_a_404() -> laravel::Result<()> {
         );
         assert!(missing.is::<ModelNotFound>());
 
+        let query = User::query().order_by(User::id.desc());
+        assert_eq!(query.first_or_fail().await?, abigail);
+        let missing = query.filter(User::votes.gt(0)).first_or_fail().await.unwrap_err();
+        assert_eq!(missing.status(), 404);
+        assert_eq!(missing.to_string(), "No query results for model `User`.");
+        assert!(missing.is::<ModelNotFound>());
+
+        Ok(())
+    })
+    .await
+}
+
+#[model(table = "users")]
+#[derive(PartialEq, Deserialize)]
+pub struct Signup {
+    pub id: i64,
+    pub name: String,
+}
+
+#[tokio::test]
+async fn is_compares_keys_and_connections() -> laravel::Result<()> {
+    let app = app();
+
+    app.scope(async || {
+        create_tables().await?;
+        for name in ["Taylor", "Abigail"] {
+            create!(User {
+                ..register(name, &format!("{name}@laravel.com"))
+            })
+            .await?;
+        }
+        let taylor = Signup::find_or_fail(1).await?;
+        let abigail = Signup::find_or_fail(2).await?;
+
+        let mut renamed = Signup::find_or_fail(1).await?;
+        update!(renamed { name: "Otwell" }).await?;
+        assert!(renamed.is(&taylor), "the same row, with other values");
+        assert_ne!(renamed, taylor);
+        assert!(taylor.is_not(&abigail));
+
+        let named = Signup::query().connection("app").find_or_fail(1).await?;
+        assert!(named.is(&taylor), "the default connection by its name");
+        let cached: Signup = serde_json::from_value(serde_json::to_value(&taylor)?)?;
+        assert!(cached.is(&named), "a deserialized model is on the default connection");
+
+        db::connection("directory")?
+            .schema()
+            .create("users", |table| {
+                table.id();
+                table.string("name");
+            })
+            .await?;
+        db::table("users")
+            .connection("directory")
+            .insert(db::values! { name: "Taylor" })
+            .await?;
+        let archived = Signup::query().connection("directory").find_or_fail(1).await?;
+        assert!(archived.is_not(&taylor), "the same key in another database");
+        assert!(archived.is_not(&cached));
+
         Ok(())
     })
     .await

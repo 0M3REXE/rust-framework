@@ -12,7 +12,7 @@ use super::query::{__query, key_is, on};
 use super::relation::{Relation, RelationQuery};
 use super::update::UpdateBuilder;
 use super::write::{Assignments, Columns, FillValue};
-use super::{Column, Field, Fill, ForeignKey, KeySource, Model, ModelKey, Timestamps};
+use super::{Column, ColumnsOf, Field, Fill, ForeignKey, KeySource, Model, ModelKey, Timestamps};
 use crate::Result;
 use crate::db::{AnyConnection, Builder, IntoExpr, On, Values};
 use futures_util::future::BoxFuture;
@@ -95,12 +95,9 @@ impl<M: Model> CreateBuilder<M> {
         }
     }
 
-    /// Insert `value` into `column`.
-    pub fn set<T, V>(mut self, column: Column<M, T>, value: V) -> Self
-    where
-        T: IntoExpr + Clone + Send + Sync + 'static,
-        V: FillValue<T>,
-    {
+    /// Insert `value` into `column`: one column, or each column of a
+    /// [`db::Embed`](crate::db::Embed) field.
+    pub fn set<C: ColumnsOf<M>, V: FillValue<C::Value>>(mut self, column: C, value: V) -> Self {
         self.values.__set(column, value);
         self
     }
