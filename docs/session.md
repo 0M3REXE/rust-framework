@@ -264,7 +264,7 @@ Application::configure()
     })
 ```
 
-The factory receives the [container](container.md), so it may resolve services, such as a client you registered as a singleton. A package registers its driver the same way, in its [service provider's](providers.md) `register` method.
+The factory receives the [container](container.md), so it may resolve services, such as a client you registered as a singleton. A package registers its driver the same way, in its [service provider's](packages.md#service-providers) `register` method.
 
 <a name="testing"></a>
 ## Testing

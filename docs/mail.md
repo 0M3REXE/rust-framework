@@ -648,7 +648,7 @@ impl Transport for PostmarkTransport {
 
 The transport receives an email that Laravel has already rendered and checked. Return the provider's errors from `send`, and a queue worker retries a queued email. A `4xx` response from `ensure_successful`, other than `408`, `409`, or `429`, fails the email without a retry, because sending it again would fail the same way.
 
-Register the transport as a driver from a [service provider](providers.md). The provider reads the token into a config section, and the driver's factory builds the transport on the mailer's first send:
+Register the transport as a driver from a [service provider](packages.md#service-providers). The provider reads the token into a config section, and the driver's factory builds the transport on the mailer's first send:
 
 ```rust
 use laravel::config::{Config, Env};

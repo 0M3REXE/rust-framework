@@ -7,7 +7,7 @@
 //! for tests. [`ServiceProvider`] lets a package register services and routes of its own.
 //!
 //! See [Request lifecycle](https://github.com/laravel/rust-framework/blob/1.x/docs/lifecycle.md)
-//! and [Service providers](https://github.com/laravel/rust-framework/blob/1.x/docs/providers.md).
+//! and [Package development](https://github.com/laravel/rust-framework/blob/1.x/docs/packages.md).
 
 mod boot;
 mod commands;

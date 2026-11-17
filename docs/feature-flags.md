@@ -584,7 +584,7 @@ Application::configure()
     })
 ```
 
-A package registers its store the same way, in a [service provider](providers.md)'s `register` method.
+A package registers its store the same way, in a [service provider](packages.md#service-providers)'s `register` method.
 
 <a name="testing"></a>
 ## Testing

@@ -7,7 +7,6 @@
 - ## Architecture Concepts
     - [Request Lifecycle](lifecycle.md)
     - [Service Container](container.md)
-    - [Service Providers](providers.md)
     - [The Context](context.md)
 - ## The Basics
     - [Routing](routing.md)

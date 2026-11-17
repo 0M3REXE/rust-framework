@@ -302,7 +302,7 @@ use laravel::http::middleware::{ConvertEmptyStringsToNull, PreventRequestForgery
 })
 ```
 
-Your `with_middleware` closure runs after every [service provider](providers.md) adds its middleware, so it may also remove a package's middleware.
+Your `with_middleware` closure runs after every [service provider](packages.md#service-providers) adds its middleware, so it may also remove a package's middleware.
 
 <a name="trusting-proxies"></a>
 ### Trusting proxies

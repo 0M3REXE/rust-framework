@@ -36,7 +36,7 @@ Your tests build the same application through `app::testing::create` in `src/tes
 
 Whether your application is serving requests or running a test, Laravel puts it together in this order:
 
-1. **Configuration.** Laravel reads your environment variables and `.env` file. [Service providers](providers.md) set their defaults, then your [configuration files](configuration.md#config-files) run, so your values override a package's.
+1. **Configuration.** Laravel reads your environment variables and `.env` file. [Service providers](packages.md#service-providers) set their defaults, then your [configuration files](configuration.md#config-files) run, so your values override a package's.
 2. **Providers register.** Each package's provider registers its services and adds its routes, middleware, commands, and other definitions.
 3. **Your application registers.** Laravel finds your [`#[singleton]` and `#[bind]` services](container.md#service-functions), listeners, and commands. Then your `with_services`, `with_routing`, `with_middleware`, and other callbacks in `src/app.rs` run, after every provider.
 4. **Laravel checks the result.** A mistake such as an invalid environment variable, two routes that conflict, or a task scheduled for a command that doesn't exist stops the application.
@@ -86,4 +86,4 @@ If a middleware fails or panics instead, the kernel turns that into an error res
 
 Packages take part in each step above through a service provider, which adds their services, routes, middleware, and commands, and can check its setup when the application boots. Your application doesn't need a provider of its own, because `src/app.rs` has the same hooks, such as `with_services` and `booted`, and they always run after every package's provider. Put your application's own startup code there.
 
-If you write a Laravel Rust package that you want to publish and share with the community, you'll use a service provider to set its configuration defaults, add its routes, middleware, and commands, and do anything else your application would do in `src/app.rs`. The [service providers guide](providers.md) shows you how, and lists each hook with its `src/app.rs` counterpart.
+If you write a Laravel Rust package that you want to publish and share with the community, you'll use a service provider to set its configuration defaults, add its routes, middleware, and commands, and do anything else your application would do in `src/app.rs`. The [package development guide](packages.md#service-providers) shows you how, and lists each builder with its `src/app.rs` counterpart.

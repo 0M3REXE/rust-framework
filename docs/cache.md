@@ -552,7 +552,7 @@ Application::configure()
     })
 ```
 
-A package registers its driver the same way, in its [service provider's](providers.md) `register` method. Then [define a store](#defining-your-own-stores) that uses the driver, and select it:
+A package registers its driver the same way, in its [service provider's](packages.md#service-providers) `register` method. Then [define a store](#defining-your-own-stores) that uses the driver, and select it:
 
 ```rust
 cache.add_store("memcached", StoreConfig::custom("memcached"));

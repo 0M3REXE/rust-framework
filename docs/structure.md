@@ -77,7 +77,7 @@ Most of your code lives in `src`, with a module for each kind of code, such as `
 <a name="configuring-your-application"></a>
 ### Configuring your application
 
-`src/app.rs` configures your application. Its `configure` function registers your migrations, your packages' [service providers](providers.md), your [authentication](authentication.md) guard, your route files, and your [middleware](middleware.md). You'll come back to it whenever you register something new.
+`src/app.rs` configures your application. Its `configure` function registers your migrations, your packages' [service providers](packages.md#service-providers), your [authentication](authentication.md) guard, your route files, and your [middleware](middleware.md). You'll come back to it whenever you register something new.
 
 `src/main.rs` runs that configuration. With no arguments, it serves your application, and with a command name, such as `cargo run -- migrate`, it runs that [console command](console.md).
 

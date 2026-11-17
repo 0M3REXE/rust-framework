@@ -239,7 +239,7 @@ LOG_LEVEL=info,laravel::cache=debug,sqlx::query=debug
 
 Your channels write to your server, but you may also want your errors in an error tracker, where your team gets notified. Any service that receives `tracing` events can receive your logs through its `tracing` layer. Add the layer alongside your channels with `with_logging` in `src/app.rs`, as the [Sentry](#sentry) example below does. A layer receives every message at every level, so filter it with `with_filter` from the `tracing_subscriber` crate.
 
-A [service provider](providers.md) may add a layer too, through `app.logging()` in its `register` method. [Packages](packages.md#logging) shows how. To export traces instead of log messages, see [Tracing](tracing.md).
+A [service provider](packages.md#service-providers) may add a layer too, through `app.logging()` in its `register` method. [Packages](packages.md#logging) shows how. To export traces instead of log messages, see [Tracing](tracing.md).
 
 <a name="sentry"></a>
 ### Sentry
