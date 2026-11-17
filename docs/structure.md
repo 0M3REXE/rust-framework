@@ -125,7 +125,7 @@ As your application grows, you'll write code your application has no module for 
 | `src/mail/` | Your [mailables](mail.md#writing-mailables). |
 | `src/notifications.rs` | Your [notifications](notifications.md#writing-notifications). |
 | `src/policies/` | Your [authorization policies](authorization.md#writing-policies). |
-| `src/services/` | Your [service functions](container.md#service-functions) and the services they build. |
+| `src/services/` | Your [services](container.md), registered with [`#[singleton]` or `#[bind]`](container.md#service-functions). |
 | `src/features.rs` | Your [feature flags](feature-flags.md#defining-features). |
 
 Declare each new module in `src/lib.rs`, and declare its files in the module's `mod.rs`. This `jobs` module holds a `SendWelcomeEmail` job in `src/jobs/send_welcome_email.rs`:
@@ -144,4 +144,4 @@ pub use send_welcome_email::SendWelcomeEmail;
 
 Declare a module `pub` when your tests need its items, such as a job your test checks was dispatched. Your application keeps `console` private, because tests run commands by name.
 
-Laravel finds your commands, schedule, listeners, jobs, service functions, feature flags, and config sections by their attributes, so you don't register them in `src/app.rs`. Rust compiles only the modules you declare, though. If you forget a `mod` line, Rust skips the file without a warning, and nothing in it runs.
+Laravel finds your commands, schedule, listeners, jobs, services, feature flags, and config sections by their attributes, so you don't register them in `src/app.rs`. Rust compiles only the modules you declare, though. If you forget a `mod` line, Rust skips the file without a warning, and nothing in it runs.

@@ -499,16 +499,17 @@ pub trait UserProvider: Send + Sync + 'static {
 /// #     fn auth_password(&self) -> Option<&PasswordHash> { None }
 /// #     fn remember_token(&self) -> Option<&str> { None }
 /// # }
-/// # #[derive(laravel::container::Service)] pub struct Users;
+/// # #[laravel::container::singleton] pub struct Users;
 /// # impl Users { pub async fn find_by_api_key(&self, _: &str) -> laravel::Result<Option<User>> { Ok(None) } }
 /// # }
 /// # use app::{User, Users};
 /// use laravel::auth::RequestGuard;
-/// use laravel::container::{Inject, Service};
+/// use laravel::container::{Inject, singleton};
 /// use laravel::http::Request;
 ///
-/// #[derive(Service)]
+/// #[singleton]
 /// pub struct ApiKeys {
+///     #[inject]
 ///     users: Inject<Users>,
 /// }
 ///

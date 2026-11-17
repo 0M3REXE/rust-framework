@@ -70,7 +70,7 @@ The `config` method sets the defaults of the provider's config sections, usually
 
 The `register` method declares the package's [services](container.md) and adds its routes, middleware, views, and everything else the package brings. The configuration is final by the time `register` runs, so you may read `app.config()` to decide what to register, as the webhook route above does.
 
-`app.discover(env!("CARGO_CRATE_NAME"))` registers the package's [service functions](container.md#service-functions), derived services, `#[listener]` functions, commands, and scheduled tasks, the same way Laravel discovers your application's. You may also register services one at a time with [`instance` and `singleton`](container.md#registering-services-in-app).
+`app.discover(env!("CARGO_CRATE_NAME"))` registers the package's [`#[singleton]` and `#[bind]` services](container.md#service-functions), `#[listener]` functions, commands, and scheduled tasks, the same way Laravel discovers your application's. You may also register services one at a time with [`instance` and `singleton`](container.md#registering-services-in-app).
 
 The `Registrar` can't resolve services, because Laravel hasn't built any yet. It builds each service the first time something uses it. When one of your services needs another, resolve the other one in the service's factory.
 

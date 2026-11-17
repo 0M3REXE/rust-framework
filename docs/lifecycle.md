@@ -38,7 +38,7 @@ Whether your application is serving requests or running a test, Laravel puts it 
 
 1. **Configuration.** Laravel reads your environment variables and `.env` file. [Service providers](providers.md) set their defaults, then your [configuration files](configuration.md#config-files) run, so your values override a package's.
 2. **Providers register.** Each package's provider registers its services and adds its routes, middleware, commands, and other definitions.
-3. **Your application registers.** Laravel finds your [service functions](container.md#service-functions), listeners, and commands. Then your `with_services`, `with_routing`, `with_middleware`, and other callbacks in `src/app.rs` run, after every provider.
+3. **Your application registers.** Laravel finds your [`#[singleton]` and `#[bind]` services](container.md#service-functions), listeners, and commands. Then your `with_services`, `with_routing`, `with_middleware`, and other callbacks in `src/app.rs` run, after every provider.
 4. **Laravel checks the result.** A mistake such as an invalid environment variable, two routes that conflict, or a task scheduled for a command that doesn't exist stops the application.
 
 <a name="booting"></a>

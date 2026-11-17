@@ -19,7 +19,7 @@ pub(super) type Sections = TypeMap;
 /// A config section as a handler argument: one of the application's own, or one of the
 /// framework's, such as [`App`](super::app::App).
 ///
-/// `Section<T>` dereferences to `T`. Service factories, `#[derive(Service)]` fields, jobs,
+/// `Section<T>` dereferences to `T`. Service factories, `#[inject]` fields, jobs,
 /// listeners, and scheduled callbacks take it the same way.
 ///
 /// ```

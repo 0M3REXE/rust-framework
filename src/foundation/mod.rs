@@ -435,9 +435,9 @@ impl ApplicationBuilder {
 
     /// Register the application's services, as a provider's `register`
     /// does. The callback runs after every service provider has registered its own, and
-    /// after the `app` crate's [`#[singleton]`](crate::container::singleton)
-    /// functions and [`#[derive(Service)]`](crate::container::Service) types are
-    /// discovered, so registering a type again replaces either. Register drivers here too,
+    /// after the `app` crate's [`#[singleton]`](crate::container::singleton) and
+    /// [`#[bind]`](crate::container::bind) services are discovered, so registering a type again
+    /// replaces them. Register drivers here too,
     /// such as [cache drivers](crate::cache::Drivers) with `app.cache().extend(..)`.
     ///
     /// ```

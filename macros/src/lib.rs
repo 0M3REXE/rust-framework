@@ -5,7 +5,7 @@
 //! - `laravel::embed!`, `#[laravel::form]`, `#[laravel::once]` and `#[laravel::test]`
 //! - `laravel::config::Section` and `#[laravel::config::section]`
 //! - `#[laravel::console::command]`
-//! - `#[laravel::container::singleton]` and `laravel::container::Service`
+//! - `#[laravel::container::singleton]` and `#[laravel::container::bind]`
 //! - `laravel::db::{query!, raw!, migrations!, seeder, FromRow, Json, Enum, Newtype, Embed}`
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
 //! - `#[laravel::feature::flag]`
@@ -422,14 +422,19 @@ pub fn singleton(args: TokenStream, input: TokenStream) -> TokenStream {
     attribute(
         args,
         input,
-        "`#[singleton]` goes on an async function that returns the service",
-        service::expand_singleton,
+        "`#[singleton]` goes on an async function that returns the service, or on a struct",
+        |args, item| service::expand(args, item, service::Lifetime::Singleton),
     )
 }
 
-#[proc_macro_derive(Service, attributes(service))]
-pub fn service(input: TokenStream) -> TokenStream {
-    expand(input, service::expand_derive)
+#[proc_macro_attribute]
+pub fn bind(args: TokenStream, input: TokenStream) -> TokenStream {
+    attribute(
+        args,
+        input,
+        "`#[bind]` goes on an async function that returns the service, or on a struct",
+        |args, item| service::expand(args, item, service::Lifetime::Transient),
+    )
 }
 
 #[proc_macro_attribute]

@@ -7,7 +7,7 @@
     - [Depending on other services](#depending-on-other-services)
     - [Trait contracts](#trait-contracts)
     - [Replacing a service](#replacing-a-service)
-    - [Service functions](#service-functions)
+    - [Registering services with attributes](#service-functions)
     - [Services built from their fields](#services-built-from-their-fields)
 - [Using services](#using-services)
     - [In handlers](#in-handlers)
@@ -123,7 +123,7 @@ app.bind(async |_app| {
 });
 ```
 
-For a [trait contract](#trait-contracts), use `bind_as`. A [derived service](#services-built-from-their-fields) becomes transient with `#[service(transient)]`. Service functions always register singletons.
+For a [trait contract](#trait-contracts), use `bind_as`. To register a fresh-each-time service next to its code instead of in `src/app.rs`, use the [`#[bind]` attribute](#service-functions).
 
 <a name="depending-on-other-services"></a>
 ### Depending on other services
@@ -225,9 +225,9 @@ Application::configure().with_services(|app| {
 ```
 
 <a name="service-functions"></a>
-### Service functions
+### Registering services with attributes
 
-As your application adds services, `src/app.rs` grows a factory for each one. A service function lets you keep the factory next to the service instead. Mark an async function with `#[singleton]`, and it becomes the factory for the service it returns. The function takes what the service needs as arguments, the same way a handler does: configuration sections as `Section<T>`, and other services as `Inject<T>`.
+As your application adds services, `src/app.rs` grows a factory for each one. The `#[singleton]` and `#[bind]` attributes let you register a service next to its code instead. Mark an async function with `#[singleton]`, and it becomes the factory for the service it returns. The function takes what the service needs as arguments, the same way a handler does: configuration sections as `Section<T>`, and other services as `Inject<T>`.
 
 This function registers the same `Stripe` service, from `src/services/stripe.rs`:
 
@@ -241,35 +241,45 @@ async fn stripe(config: Section<StripeConfig>) -> laravel::Result<Stripe> {
 }
 ```
 
-Laravel finds every service function in your application, so you don't register it in `src/app.rs`. It may live in any module, as long as the module is declared, such as with `pub mod services;` in `src/lib.rs`. Rust only compiles declared modules, so Laravel never sees a function in a file you haven't declared.
+To [build a fresh service each time](#building-a-fresh-service-each-time) something asks for it, use `#[bind]` instead:
 
-To register the service under a [trait contract](#trait-contracts) too, name it with `as`, as in `#[singleton(as = dyn Billing)]`. Give each type one service function. If two register the same type, the application doesn't start.
+```rust
+// src/services/reports.rs
+use laravel::container::bind;
+
+#[bind]
+async fn tenant_reports() -> laravel::Result<TenantReports> {
+    Ok(TenantReports::new(laravel::context::get("tenant")))
+}
+```
+
+Laravel finds these services on its own, so you don't register them in `src/app.rs`. They may live in any module, as long as the module is declared, such as with `pub mod services;` in `src/lib.rs`. Rust only compiles declared modules, so Laravel never sees a service in a file you haven't declared.
+
+To register the service under a [trait contract](#trait-contracts) too, name it with `as`, as in `#[singleton(as = dyn Billing)]`. Give each type one attribute. If two register the same type, the application doesn't start.
 
 <a name="services-built-from-their-fields"></a>
 ### Services built from their fields
 
-When a service only holds other services and configuration, you may skip the function. Derive `Service`, and the container builds the struct from its fields. It resolves each `Arc<T>` field as a service and reads each `Section<T>` field from your configuration:
+When a service only holds other services, configuration, and state of its own, you may put the attribute on the struct and skip the function. Mark each field the container should fill with `#[inject]`. Every other field starts from its type's `Default`:
 
 ```rust
 // src/services/checkout.rs
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-use laravel::container::Service;
+use laravel::container::singleton;
 
 use crate::services::stripe::Stripe;
 
-#[derive(Service)]
+#[singleton]
 pub struct Checkout {
+    #[inject]
     stripe: Arc<Stripe>,
-    #[service(default)]
     orders: AtomicU64,
 }
 ```
 
-A field marked `#[service(default)]` starts from its type's `Default`, which suits state the service [changes as it's used](#changing-a-services-state), such as this order count. Laravel finds derived services the same way it finds service functions, and they take the same `as` option, as `#[service(as = dyn Billing)]`.
-
-Derived services are singletons by default. To [build a fresh one each time](#building-a-fresh-service-each-time) something asks for it, add `#[service(transient)]` to the struct.
+An `#[inject]` field may hold another service, as `Arc<T>` or `Inject<T>`, or a configuration section, as `Section<T>`. A field without `#[inject]`, such as this order count, suits state the service [changes as it's used](#changing-a-services-state). `#[bind]` and the `as` option work on structs the same way.
 
 <a name="using-services"></a>
 ## Using services
@@ -343,13 +353,11 @@ When a service needs state that changes, give it fields you can change through a
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use laravel::container::Service;
+use laravel::container::singleton;
 
-#[derive(Service)]
+#[singleton]
 pub struct Visits {
-    #[service(default)]
     count: AtomicU64,
-    #[service(default)]
     pub recent: Mutex<Vec<String>>,
 }
 

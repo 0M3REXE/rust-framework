@@ -566,8 +566,8 @@ impl Registrar {
         })
     }
 
-    /// Discovers and registers a crate's [`#[singleton]`](macro@super::singleton) functions and [`#[derive(Service)]`](derive@super::Service)
-    /// types, its [`#[listener]`](crate::event::listener) functions, its
+    /// Discovers and registers a crate's [`#[singleton]`](macro@super::singleton) and
+    /// [`#[bind]`](macro@super::bind) services, its [`#[listener]`](crate::event::listener) functions, its
     /// [command functions](macro@crate::console::command), and its
     /// [`#[schedule::tasks]`](macro@crate::schedule::tasks) functions. It leaves out the crate's
     /// [`#[seeder]`](macro@crate::db::seeder) functions, which only the application discovers, with

@@ -418,13 +418,13 @@ Say your `users` table has a nullable `suspended_at` column. This provider, in `
 
 ```rust
 use laravel::auth::UserProvider;
-use laravel::container::Service;
+use laravel::container::singleton;
 use laravel::hash::PasswordHash;
 use laravel::model::update;
 
 use crate::models::User;
 
-#[derive(Service)]
+#[singleton]
 pub struct Users;
 
 impl UserProvider for Users {
@@ -479,13 +479,13 @@ Store a hash of each token, not the token itself, so a leaked database doesn't l
 
 ```rust
 use laravel::auth::RequestGuard;
-use laravel::container::Service;
+use laravel::container::singleton;
 use laravel::prelude::*;
 use sha2::{Digest, Sha256};
 
 use crate::models::User;
 
-#[derive(Service)]
+#[singleton]
 pub struct ApiTokens;
 
 impl RequestGuard for ApiTokens {
