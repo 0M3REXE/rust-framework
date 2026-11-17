@@ -2,7 +2,7 @@
 
 A full-stack Rust web framework, inspired by PHP Laravel. This crate is the framework, `laravel/framework`'s counterpart; new applications start from the [`laravel-rust-skeleton`](../rust) skeleton.
 
-Laravel for Rust is built on [Axum](https://docs.rs/axum). Handlers are Axum handlers, so any Axum extractor or Tower layer works, but applications program against Laravel's own API: its router, requests, middleware, errors and test client.
+Laravel for Rust is built on [Axum](https://docs.rs/axum) and [Tokio](https://tokio.rs), which give it a solid, fully asynchronous foundation. On that foundation, Laravel adds a variety of full-stack features for building ambitious applications, from routing, sessions, and validation to queues, mail, notifications, and broadcasting.
 
 ```rust
 use laravel::prelude::*;

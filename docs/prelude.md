@@ -1,39 +1,85 @@
 # The Prelude
 
 - [Introduction](#introduction)
-- [What the prelude imports](#what-the-prelude-imports)
+- [What the prelude includes](#what-the-prelude-includes)
 - [Importing everything else](#importing-everything-else)
 - [The testing prelude](#the-testing-prelude)
-- [What examples assume](#what-examples-assume)
+- [Copying examples into your application](#what-examples-assume)
 
 <a name="introduction"></a>
 ## Introduction
 
-Most examples in these docs assume Laravel's prelude:
+Most files in your application use the same handful of Laravel types: requests, responses, redirects, the router, and views. Instead of importing each one, you may import Laravel's prelude at the top of the file:
 
 ```rust
 use laravel::prelude::*;
+
+pub async fn store(request: Request) -> laravel::Result<Redirect> {
+    let name = request.string("name").or_abort(422)?;
+
+    // ...
+
+    Ok(Redirect::back())
+}
 ```
 
-<a name="what-the-prelude-imports"></a>
-## What the prelude imports
+Most examples in these docs assume this import.
 
-The prelude imports two kinds of item:
+<a name="what-the-prelude-includes"></a>
+## What the prelude includes
 
-- Extension traits, whose methods work only while the trait is in scope: `OrAbort` for `or_abort`, [`Authorizable`](authorization.md#checking-abilities) for `can` and `authorize`, [`HasFeatures`](feature-flags.md#checking-features) for `features`, [`Str`](strings.md) for string helpers, [`Dates`](time.md) and `ToSpan` for dates and spans, and `IntoResponse` for responses.
-- The types and helpers most handlers and route files use: `Application`, `Request`, `Response`, `Redirect`, `Json`, `StatusCode`, `Router`, `Params`, `Inject`, `Session`, and the [`view` function and `data!` macro](views.md).
+The prelude includes the types most handlers and route files use:
+
+- `Request`, `Response`, `Redirect`, `Json`, and `StatusCode`
+- `Router` and `Params` for your routes
+- `Session`, `Inject`, and `Application`
+- The `view` function and `data!` macro for [views](views.md)
+
+It also adds methods to types you already use, such as `or_abort` on options, `can` and `authorize` for [authorization](authorization.md#checking-abilities), `features` for [feature flags](feature-flags.md#checking-features), [string helpers](strings.md) such as `snake`, [date helpers](time.md) such as `is_past`, and spans such as `5.minutes()`. These methods come from traits, so they only work in files that import the prelude. If the compiler says a method such as `or_abort` doesn't exist, check the file's imports.
 
 <a name="importing-everything-else"></a>
 ## Importing everything else
 
-Import everything else from its module, such as `laravel::foundation::ServiceProvider` or `laravel::view::View`. Each section's first example shows these imports, and the shorter examples after it assume them. The prelude leaves out `Result` and `Error` because they would shadow the standard library's types, so write `laravel::Result` and `laravel::Error`.
+Import everything else from its own module, such as `laravel::foundation::ServiceProvider` or `laravel::view::View`. The first example in each section of these docs shows its imports, and the examples after it assume them.
+
+The prelude leaves out Laravel's `Result` and `Error` types so they don't replace Rust's own. Write them as `laravel::Result` and `laravel::Error`, as the handler above does.
 
 <a name="the-testing-prelude"></a>
 ## The testing prelude
 
-Tests use `laravel::testing::prelude` instead. It adds the test clients' traits to the prelude, as [Testing](testing.md) describes.
+In your tests, import the testing prelude instead. It includes everything in the prelude, plus what your tests need to exercise your application:
+
+- `get`, `post`, and the other request methods, to send requests to your application
+- `command`, to run your console commands
+- `assert_database_has` and the other database assertions
+- The `json!` macro, for JSON request bodies and assertions
+
+With that one import, a test can send a request and check what your application stored:
+
+```rust
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn messages_can_be_posted(app: Application) {
+    app.post("/messages")
+        .json(json!({ "body": "Hello!" }))
+        .await
+        .assert_redirect();
+
+    app.assert_database_has("messages", json!({ "body": "Hello!" })).await;
+}
+```
+
+The [testing guide](testing.md) covers writing tests.
 
 <a name="what-examples-assume"></a>
-## What examples assume
+## Copying examples into your application
 
-Examples also assume your own application's models, such as `User` and `Post`, as [Models](models.md) describes, and import `serde::{Deserialize, Serialize}`, `serde_json::json`, and `tokio` items such as `tokio::fs` where needed. The skeleton depends on all three crates.
+To keep examples short, these docs leave out a few common imports. When you copy an example into your application and the compiler can't find `Deserialize`, `Serialize`, or `json!`, add the import it needs:
+
+```rust
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+```
+
+Examples also use models such as `User` and `Post`. These stand for your application's own [models](models.md), which you import from `app::models`.
