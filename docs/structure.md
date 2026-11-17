@@ -54,10 +54,9 @@ A new application starts with these files, leaving out lockfiles and tool settin
 │   ├── testing.rs
 │   ├── config/
 │   │   ├── mod.rs
-│   │   ├── cache.rs
+│   │   ├── cors.rs
 │   │   ├── database.rs
-│   │   ├── services.rs
-│   │   └── ...
+│   │   └── services.rs
 │   ├── console/
 │   │   ├── mod.rs
 │   │   └── inspire.rs
@@ -170,7 +169,7 @@ The `src/models` directory holds your [models](models.md), one struct per databa
 <a name="config-files"></a>
 ### Config files
 
-The `src/config` directory holds your [config files](configuration.md#config-files), such as `database.rs` for your database connections and `cache.rs` for your cache stores. Most of them start from your `.env` values and add what environment variables can't express, such as a named database connection. `services.rs` holds [config sections](configuration.md#your-own-config-sections) for third-party credentials, such as your Sentry DSN, and it's where you add sections for your own services.
+The `src/config` directory holds your [configuration files](configuration.md#config-files). Most settings come from your `.env` file, so a new application only has three: `database.rs` for your database connections, `cors.rs` for [cross-origin requests](routing.md#cors), and `services.rs` for [your own sections](configuration.md#your-own-config-sections), such as your Sentry DSN. When you need to change something environment variables can't express, such as adding a cache store, you add a file here.
 
 <a name="console-commands-and-the-schedule"></a>
 ### Console commands and the schedule

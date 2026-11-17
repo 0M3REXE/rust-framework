@@ -106,7 +106,7 @@ impl ServiceProvider for MailPreviewServiceProvider {
 <a name="config-files"></a>
 ## Configuration files
 
-Environment variables cover most settings, but some need code, such as an extra cache store or a second database connection. For those, write a configuration file in `src/config/`. Your application already includes configuration files for the cache, the database, mail, and more, so you may edit those too.
+Environment variables cover most settings, but some need code, such as an extra cache store or a second database connection. For those, write a configuration file in `src/config/`. Your application already includes configuration files for the database and CORS, so you may edit those too.
 
 A configuration file is a function marked `#[config::section]` that receives the environment and returns one of the framework's sections. For example, this configuration file stores sessions in files instead of cookies, unless `SESSION_DRIVER` says otherwise:
 

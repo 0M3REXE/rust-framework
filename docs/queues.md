@@ -8,6 +8,7 @@
     - [Redis](#redis)
     - [Amazon SQS](#amazon-sqs)
     - [Laravel Cloud](#laravel-cloud)
+    - [Defining your own connections](#defining-your-own-connections)
 - [Creating jobs](#creating-jobs)
     - [Models in jobs](#models-in-jobs)
     - [Job names](#job-names)
@@ -76,7 +77,7 @@ cargo run -- queue:work --queue=high,default
 <a name="configuration"></a>
 ## Configuration
 
-The skeleton defines its queue connections in `src/config/queue.rs`. `QUEUE_CONNECTION` chooses the default connection, which is `database` unless you set it, so jobs go into a `jobs` table on your default database connection. These variables change the defaults:
+`QUEUE_CONNECTION` chooses the default connection, which is `database` unless you set it, so jobs go into a `jobs` table on your default database connection. These variables change the defaults:
 
 | Variable | Sets | Default |
 | --- | --- | --- |
@@ -86,30 +87,6 @@ The skeleton defines its queue connections in `src/config/queue.rs`. `QUEUE_CONN
 | `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | Where [failed jobs](#failed-jobs) are kept | The default database connection and `failed_jobs` |
 
 The [Amazon SQS](#amazon-sqs) and [Laravel Cloud](#laravel-cloud) connections have variables of their own.
-
-You may add connections of your own in the same file, and several connections may use the same driver with different settings. This `reports` connection keeps its jobs in a `report_jobs` table on the `reporting` database connection:
-
-```rust
-// src/config/queue.rs
-use laravel::config::queue::{ConnectionConfig, DatabaseFailedJobs, DatabaseQueue, Queue, RedisQueue, SqsQueue};
-use laravel::config::{self, Env};
-
-#[config::section]
-fn queue(env: &Env) -> Queue {
-    let mut queue = Queue::from_env(env);
-
-    queue.add_connection("database", DatabaseQueue::from_env(env));
-    queue.add_connection("redis", RedisQueue::from_env(env));
-    queue.add_connection("sqs", SqsQueue::from_env(env));
-    queue.add_connection("sync", ConnectionConfig::Sync);
-    queue.add_connection("discard", ConnectionConfig::Discard);
-    queue.failed = DatabaseFailedJobs::from_env(env).into();
-
-    queue.add_connection("reports", DatabaseQueue::new().connection("reporting").table("report_jobs").queue("reports"));
-
-    queue
-}
-```
 
 <a name="drivers"></a>
 ### Drivers
@@ -131,16 +108,15 @@ The `sync` connection is handy in local development when you don't want to run a
 <a name="the-failed-jobs-table"></a>
 ### The jobs table
 
-The `database` driver keeps jobs in a `jobs` table, and moves the jobs that [fail for good](#failed-jobs) to a `failed_jobs` table, so you can retry them later. The skeleton's `create_jobs_table` migration creates both tables, so run your migrations before you dispatch jobs:
+The `database` driver keeps jobs in a `jobs` table, and moves the jobs that [fail for good](#failed-jobs) to a `failed_jobs` table, so you can retry them later. Your application's `create_jobs_table` migration creates both tables, so run your migrations before you dispatch jobs:
 
 ```shell
 cargo run -- migrate
 ```
 
-If you change `DB_QUEUE_TABLE` or `DB_QUEUE_FAILED_TABLE`, change the table names in that migration too. Failed jobs go to the `failed_jobs` table whichever driver keeps your queued jobs, except on Laravel Cloud. If you'd rather not keep failed jobs at all, set `queue.failed` in `src/config/queue.rs`:
+If you change `DB_QUEUE_TABLE` or `DB_QUEUE_FAILED_TABLE`, change the table names in that migration too. Failed jobs go to the `failed_jobs` table whichever driver keeps your queued jobs, except on Laravel Cloud. If you'd rather not keep failed jobs at all, set `queue.failed` in [your queue configuration](#defining-your-own-connections):
 
 ```rust
-// src/config/queue.rs
 use laravel::config::queue::FailedJobs;
 
 queue.failed = FailedJobs::Discard;
@@ -160,10 +136,9 @@ Keep your jobs in a different Redis database from your [cache](cache.md), becaus
 <a name="blocking"></a>
 #### Blocking
 
-By default, a worker that finds no job waits for `--sleep` seconds before it checks again. With `block_for`, the worker instead waits on Redis for up to that long, and takes a job the moment it's pushed:
+By default, a worker that finds no job waits for `--sleep` seconds before it checks again. With `block_for`, the worker instead waits on Redis for up to that long, and takes a job the moment it's pushed. Set it in [your queue configuration](#defining-your-own-connections):
 
 ```rust
-// src/config/queue.rs
 use laravel::config::queue::RedisQueue;
 
 queue.add_connection("redis", RedisQueue::from_env(env).block_for(5.seconds()));
@@ -240,6 +215,34 @@ An SQS message holds at most 1 MiB, and dispatching a larger job fails. To dispa
 On [Laravel Cloud](https://cloud.laravel.com), an application with managed queues gets a `cloud` connection with no configuration. Enable the `sqs` feature, and set `QUEUE_CONNECTION=cloud` to use it for every job.
 
 Managed queues are SQS queues, so they work as the [`sqs` driver](#amazon-sqs) describes, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). Laravel Cloud's queue settings may turn on overflow, and so may `CLOUD_QUEUE_OVERFLOW_ENABLED` and `CLOUD_QUEUE_OVERFLOW_STORE`. The Laravel Cloud dashboard shows each job's progress, and keeps the jobs that fail for good instead of your `failed_jobs` table, so you retry and delete those jobs from the dashboard.
+
+<a name="defining-your-own-connections"></a>
+### Defining your own connections
+
+Most applications only need the connections above. When you need another one, such as a `reports` connection that keeps its jobs in a `report_jobs` table on the `reporting` database connection, create a `src/config/queue.rs` [configuration file](configuration.md#config-files). Start from `Queue::from_env`, which already includes the connections above, and add yours. Several connections may use the same driver with different settings:
+
+```rust
+// src/config/queue.rs
+use laravel::config::queue::{DatabaseQueue, Queue};
+use laravel::config::{self, Env};
+
+#[config::section]
+fn queue(env: &Env) -> Queue {
+    let mut queue = Queue::from_env(env);
+
+    queue.add_connection("reports", DatabaseQueue::new().connection("reporting").table("report_jobs").queue("reports"));
+
+    queue
+}
+```
+
+Then add the file to `src/config/mod.rs`:
+
+```rust
+mod queue;
+```
+
+You may then dispatch jobs to the connection by name, as [Connections, queues, and delays](#connections-queues-and-delays) shows.
 
 <a name="creating-jobs"></a>
 ## Creating jobs
@@ -858,7 +861,7 @@ pub async fn start(Params(import_id): Params<i64>) -> laravel::Result<Redirect> 
 <a name="the-batches-tables"></a>
 ### The batches tables
 
-Batches keep their progress in two database tables, which the skeleton doesn't create. Create them in a [migration](migrations.md) before you dispatch a batch:
+Batches keep their progress in two database tables, which your application doesn't create yet. Create them in a [migration](migrations.md) before you dispatch a batch:
 
 ```rust
 // database/migrations/2026_01_01_000000_create_job_batches_tables.rs
@@ -1076,7 +1079,7 @@ The worker keeps running until you stop it. After each run of a job, it prints t
   the payment service timed out
 ```
 
-The worker runs the code it was compiled with, so restart it after you change your code. In development, the skeleton's `npm run dev` runs a worker alongside the server, and restarts both when your code changes.
+The worker runs the code it was compiled with, so restart it after you change your code. In development, `npm run dev` runs a worker alongside the server, and restarts both when your code changes.
 
 <a name="worker-options"></a>
 ### Worker options
@@ -1250,7 +1253,7 @@ impl ServiceProvider for BeanstalkdServiceProvider {
 }
 ```
 
-Then point a connection at it in `src/config/queue.rs`, with settings of the driver's own type if it needs any:
+Then point a [connection of your own](#defining-your-own-connections) at it, with settings of the driver's own type if it needs any:
 
 ```rust
 use laravel::config::queue::ConnectionConfig;
