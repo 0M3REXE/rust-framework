@@ -192,7 +192,7 @@ INFO command{command=reports:generate}: app::reports: Generating the monthly rep
 <a name="adding-context"></a>
 ### Adding context
 
-Sometimes every message a request writes should say who it was for, such as the tenant in a multi-tenant application. Laravel attaches the values you add with [`laravel::context::add`](context.md#adding-values) to every message written afterward in the request, including any failure it reports. In the `text` format, the values follow the message's own fields. In the `json` format, they're the line's `context` object:
+Sometimes every message a request writes should say who it was for, such as the tenant in a multi-tenant application. Laravel attaches the values you add with [`laravel::context::add`](context.md#adding-to-the-context) to every message written afterward in the request, including any failure it reports. In the `text` format, the values follow the message's own fields. In the `json` format, they're the line's `context` object:
 
 ```text
 INFO request{id=4bf92f… method=POST path=/posts/42/publish route=/posts/{post}/publish}: app::http::handlers::posts: Post published post.id=42 user.id=7 tenant="acme"

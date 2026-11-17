@@ -103,7 +103,7 @@ Handlers then take `Inject<Pricing>`, the same as for a service built by a facto
 <a name="building-a-fresh-service-each-time"></a>
 ### Building a fresh service each time
 
-`singleton` builds one service and shares it with every request, which suits a payment client or anything else that works the same for every request. When a service needs something from the current request, such as the tenant or the logged-in user, register it with `bind` instead. Its factory runs every time something asks for the service, inside the request that asks, so it may read that request's [context values](context.md#context-values). This `TenantReports` service is built for the tenant the current request belongs to:
+`singleton` builds one service and shares it with every request, which suits a payment client or anything else that works the same for every request. When a service needs something from the current request, such as the tenant or the logged-in user, register it with `bind` instead. Its factory runs every time something asks for the service, inside the request that asks, so it may read that request's [context values](context.md#adding-to-the-context). This `TenantReports` service is built for the tenant the current request belongs to:
 
 ```rust
 // src/app.rs
@@ -349,7 +349,7 @@ pub async fn charge_monthly_fee() -> laravel::Result<()> {
 }
 ```
 
-`laravel::resolve` works anywhere your application runs: in requests, commands, jobs, boot hooks, and [`Application::scope`](context.md#working-outside-a-request).
+`laravel::resolve` works anywhere your application runs: in requests, commands, jobs, boot hooks, and tests.
 
 <a name="when-the-application-boots"></a>
 ### When the application boots

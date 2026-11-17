@@ -877,8 +877,6 @@ async fn the_cart_starts_empty(app: Application) {
 }
 ```
 
-[The context](context.md#working-outside-a-request) describes the helpers that work outside a request.
-
 <a name="testing-console-commands"></a>
 ## Testing console commands
 
