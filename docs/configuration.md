@@ -4,9 +4,9 @@
 - [Environment configuration](#environment-configuration)
     - [Determining the current environment](#determining-the-current-environment)
 - [Accessing configuration values](#accessing-configuration-values)
-- [Config files](#config-files)
+- [Configuration files](#config-files)
     - [Reading environment variables](#reading-environment-variables)
-- [Your own config sections](#your-own-config-sections)
+- [Your own configuration sections](#your-own-config-sections)
 - [The built-in sections](#the-built-in-sections)
 - [Debug mode](#debug-mode)
 - [The base path](#the-base-path)
@@ -17,7 +17,7 @@
 
 Your application needs settings that differ between your machine and your servers, such as your database credentials, your mail server, and the keys for the services you call. Laravel reads most of these settings from environment variables, so you rarely need to write any configuration code.
 
-When a setting needs more than a variable, such as a second database connection, you update one of the config files in `src/config/`, or add one of your own. Every setting is a typed field, so a misspelled setting is a compile error instead of a silent mistake.
+When a setting needs more than a variable, such as a second database connection, you update one of the configuration files in `src/config/`, or add one of your own. Every setting is a typed field, so a misspelled setting is a compile error instead of a silent mistake.
 
 <a name="environment-configuration"></a>
 ## Environment configuration
@@ -104,11 +104,11 @@ impl ServiceProvider for MailPreviewServiceProvider {
 ```
 
 <a name="config-files"></a>
-## Config files
+## Configuration files
 
-Environment variables cover most settings, but some need code, such as an extra cache store or a second database connection. For those, write a config file in `src/config/`. Your application already includes config files for the cache, the database, mail, and more, so you may edit those too.
+Environment variables cover most settings, but some need code, such as an extra cache store or a second database connection. For those, write a configuration file in `src/config/`. Your application already includes configuration files for the cache, the database, mail, and more, so you may edit those too.
 
-A config file is a function marked `#[config::section]` that receives the environment and returns one of the framework's sections. For example, this config file stores sessions in files instead of cookies, unless `SESSION_DRIVER` says otherwise:
+A configuration file is a function marked `#[config::section]` that receives the environment and returns one of the framework's sections. For example, this configuration file stores sessions in files instead of cookies, unless `SESSION_DRIVER` says otherwise:
 
 ```rust
 // src/config/session.rs
@@ -124,7 +124,7 @@ fn session(env: &Env) -> Session {
 }
 ```
 
-The `..Session::from_env(env)` line fills in every other setting from the environment. Laravel finds your config files on its own, but like any Rust file, a new one needs a `mod` line in `src/config/mod.rs`:
+The `..Session::from_env(env)` line fills in every other setting from the environment. Laravel finds your configuration files on its own, but like any Rust file, a new one needs a `mod` line in `src/config/mod.rs`:
 
 ```rust
 // src/config/mod.rs
@@ -149,7 +149,7 @@ pub fn configure() -> ApplicationBuilder {
 <a name="reading-environment-variables"></a>
 ### Reading environment variables
 
-A config file reads variables through its `Env` argument. The `get` method converts a variable into the type you ask for, such as a number, a `bool`, or a `Driver`. It returns `None` when the variable isn't set, so you may follow it with a default:
+A configuration file reads variables through its `Env` argument. The `get` method converts a variable into the type you ask for, such as a number, a `bool`, or a `Driver`. It returns `None` when the variable isn't set, so you may follow it with a default:
 
 ```rust
 let lifetime: u64 = env.get("SESSION_LIFETIME").unwrap_or(120);
@@ -172,11 +172,11 @@ the environment is invalid:
 ```
 
 <a name="your-own-config-sections"></a>
-## Your own config sections
+## Your own configuration sections
 
 When your application calls a third-party service such as Stripe, it needs the service's key, and perhaps settings of its own, such as how long to wait for a response. Give those settings a section of your own: a struct that derives `Section`, with each field naming the environment variable it reads.
 
-Your application keeps these sections in `src/config/services.rs`, which already has sections for Resend and AWS. To add Stripe, add a section next to them:
+Your application keeps these sections in `src/config/services.rs`, which starts with a section for Sentry. To add Stripe, add a section next to it:
 
 ```rust
 // src/config/services.rs
