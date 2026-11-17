@@ -85,11 +85,9 @@ Applications built on the skeleton render most pages with [Inertia](inertia.md) 
 A JSON API usually answers a new resource with `201 Created` and a deletion with `204 No Content`. `Created` sends its value as JSON with a `201`, and `NoContent` sends an empty `204`. In this `posts` module, `NewPost` is the post's [fill struct](models.md#fill-structs), `store` creates the post for the logged-in user, and `destroy` takes the post that the route names:
 
 ```rust
-use laravel::auth::Authenticated;
 use laravel::http::{Created, NoContent};
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 use crate::models::{Post, User};
 
@@ -231,10 +229,8 @@ You don't need to redirect back when a form's input is invalid. [Validation](val
 To redirect to one of your application's routes, name the route by [its handler](routing.md#routes-are-identified-by-their-handlers). `Redirect::route` takes parameters the same way as [`url::route`](urls.md#route-parameters), so you may pass a model for its ID. This handler stores a post from the [`NewPost`](#created-and-no-content) form, then redirects to the page that shows it:
 
 ```rust
-use laravel::auth::Authenticated;
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 use crate::models::{Post, User};
 

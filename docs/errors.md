@@ -186,7 +186,6 @@ let user = User::find(id).await?.or_abort(404)?;
 `abort_if` returns an error when a condition is true, and `abort_unless` returns one when it's false. Say your `Post` has a `user_id` field. This handler lets only a post's author edit it:
 
 ```rust
-use laravel::auth::Authenticated;
 use laravel::prelude::*;
 use laravel::view::View;
 

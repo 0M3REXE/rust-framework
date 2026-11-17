@@ -214,7 +214,6 @@ pub async fn show(Params(name): Params<String>) -> laravel::Result<Bytes> {
 To send a file to the user, return `download` from a handler. The browser saves the file under the last segment of its path, and `name` gives it another name. To show the file in the browser instead, such as a PDF or an image, return `response`. Both respond with a `404` when the file is missing:
 
 ```rust
-use laravel::auth::Authenticated;
 use laravel::prelude::*;
 use laravel::storage::{self, FileResponse};
 
@@ -339,7 +338,6 @@ Most files that your users send you, such as avatars and documents, arrive as up
 ```rust
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 #[laravel::form]
 #[validate(authenticated)]

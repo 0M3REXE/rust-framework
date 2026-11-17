@@ -197,7 +197,6 @@ Once you've written a policy, check it in the handler before you act. Your user 
 In a handler, take the user as an `Authenticated<User>`, and the post as a `Post`, which [finds the post](models.md#route-model-binding) that the route's `{post}` parameter names:
 
 ```rust
-use laravel::auth::Authenticated;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 
@@ -282,7 +281,6 @@ A [form type](validation.md#authorizing-the-request) may name the policy method 
 
 ```rust
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 use crate::models::Post;
 use crate::policies::post::PostPolicy;
@@ -345,7 +343,6 @@ Every method of a policy takes the same type first. To check abilities for both 
 Your pages often need to know what the user may do, so they can hide an **Edit** button from someone who can't edit. Check the abilities on the server, and send the results to the page. With [Inertia](inertia.md), pass them as props:
 
 ```rust
-use laravel::auth::Authenticated;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 

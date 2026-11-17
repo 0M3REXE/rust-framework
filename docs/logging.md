@@ -128,7 +128,6 @@ Each message carries the [context](#request-context) of the request or command t
 When a message is about a particular post or user, pass their IDs as fields instead of formatting them into the message. This handler logs each post that a user publishes:
 
 ```rust
-use laravel::auth::Authenticated;
 use laravel::model::update;
 use laravel::prelude::*;
 

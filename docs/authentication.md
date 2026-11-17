@@ -143,7 +143,6 @@ In that handler, take `Auth<User>` as an argument and call `attempt` with the em
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 #[laravel::form]
 #[validate(anyone)]
@@ -187,7 +186,6 @@ use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 #[laravel::form]
 #[validate(anyone)]
@@ -221,7 +219,7 @@ Say your `users` table has a nullable `suspended_at` column. This handler, for t
 ```rust
 use laravel::auth::Auth;
 use laravel::prelude::*;
-use laravel::validation::{Valid, invalid};
+use laravel::validation::invalid;
 
 pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Result<Redirect> {
     let Some(user) = auth.validate(&form.email, &form.password).await? else {
@@ -361,7 +359,6 @@ A user who stayed logged in on a shared computer may want to log out there from 
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 #[laravel::form]
 #[validate(authenticated)]
@@ -389,7 +386,6 @@ To change the logged-in user's password, call `update_password`. It hashes the p
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 #[laravel::form]
 #[validate(authenticated)]
@@ -520,7 +516,6 @@ route.middleware(Authenticate::via::<ApiTokens>()).group(|route| {
 If the guard returns `None`, the request gets what `Authenticate` gives a guest: a `401` for a request that expects JSON, or else a redirect to the login page. Otherwise, `Authenticated<User>`, `Auth<User>`, and `request.user()` return the guard's user in your handlers:
 
 ```rust
-use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
 pub async fn me(Authenticated(user): Authenticated<User>) -> Json<User> {

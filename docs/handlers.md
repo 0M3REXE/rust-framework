@@ -25,7 +25,6 @@ A handler asks for what it needs through its arguments and returns a [response](
 use laravel::inertia::{self, Response, props};
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 use crate::models::User;
 
@@ -117,10 +116,8 @@ A handler may take any number of arguments. Each one is an extractor, which Lara
 `Valid<T>`, `Request`, and `Json<T>` read the request body, so a handler may take only one of them, and it must be the last argument. This handler takes the logged-in user first and the validated form last:
 
 ```rust
-use laravel::auth::Authenticated;
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 use crate::models::User;
 

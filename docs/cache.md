@@ -407,7 +407,6 @@ Sometimes you take a lock in one process and release it in another. For example,
 ```rust
 use laravel::cache;
 use laravel::prelude::*;
-use laravel::routing::Params;
 
 pub async fn process(Params(podcast_id): Params<i64>) -> laravel::Result<Redirect> {
     let lock = cache::lock("processing", 2.minutes())?;

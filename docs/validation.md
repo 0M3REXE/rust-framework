@@ -68,7 +68,6 @@ In the handler file, describe the form's input as a struct, and mark it `#[larav
 ```rust
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 use crate::models::Post;
 
@@ -251,7 +250,7 @@ Most forms need more than rules. An update form should check that the user may c
 
 ```rust
 use laravel::prelude::*;
-use laravel::validation::{Rule, Rules, Valid, ValidatesRequest};
+use laravel::validation::{Rule, Rules, ValidatesRequest};
 
 #[laravel::form]
 pub struct UpdateTeam {
@@ -473,7 +472,7 @@ Some checks need more than the rules can express, such as comparing a date with 
 ```rust
 use laravel::prelude::*;
 use laravel::time::{self, civil::Date};
-use laravel::validation::{Valid, invalid};
+use laravel::validation::invalid;
 
 #[laravel::form]
 #[validate(authenticated)]
@@ -865,7 +864,6 @@ A page that edits another record has the same problem. On `PUT /teams/{team}`, t
 ```rust
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 use crate::models::Team;
 
@@ -909,7 +907,6 @@ On a route that uses [route model binding](models.md#route-model-binding), such 
 
 ```rust
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 use crate::models::{Label, Project};
 
@@ -989,7 +986,6 @@ Declare an [uploaded file](requests.md#files) as an `UploadedFile` field, with t
 ```rust
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 #[laravel::form]
 #[validate(authenticated)]

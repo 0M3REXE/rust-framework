@@ -38,7 +38,6 @@ You may hash a password by calling `make`. It returns a [`PasswordHash`](#storin
 use laravel::hash::{self, Password};
 use laravel::model::create;
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 #[laravel::form]
 #[validate(anyone)]

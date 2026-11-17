@@ -379,7 +379,6 @@ Some failures say when to come back, such as an API's rate limit with a `Retry-A
 ```rust
 use laravel::http::client;
 use laravel::prelude::*;
-use laravel::time::ToSpan;
 use laravel::workflow;
 
 #[derive(Debug, thiserror::Error)]

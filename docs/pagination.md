@@ -147,7 +147,6 @@ To keep only the parameters you read, pass them to `appends`. It takes key-value
 ```rust
 use laravel::inertia::{self, Response, props};
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 #[laravel::form]
 #[derive(Serialize)]

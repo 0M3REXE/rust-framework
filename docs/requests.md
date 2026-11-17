@@ -36,7 +36,6 @@ Describe the input you expect as a type, and take a `Valid<T>` argument in your 
 
 ```rust
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 #[laravel::form]
 #[validate(anyone)]

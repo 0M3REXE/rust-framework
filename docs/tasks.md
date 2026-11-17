@@ -176,7 +176,6 @@ Database queries and HTTP requests are already async, so they don't need `spawn_
 Some state lives in each server's memory, such as view counts you buffer so that you don't write to the database on every request. A tick runs a callback at an interval inside each server process, which lets you flush that state on a schedule. Define ticks with `with_ticks` in `src/app.rs`:
 
 ```rust
-use laravel::container::Inject;
 use laravel::prelude::*;
 
 async fn flush_view_counts(counts: Inject<ViewCounts>) -> laravel::Result<()> {

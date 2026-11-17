@@ -264,7 +264,6 @@ A condition is a value, so you may name it, pass it to a function, and build it 
 ```rust
 use laravel::db::{self, Condition, col};
 use laravel::prelude::*;
-use laravel::validation::Valid;
 
 #[laravel::form]
 #[validate(anyone)]
