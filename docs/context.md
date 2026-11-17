@@ -116,7 +116,7 @@ pub async fn find_user(id: i64) -> laravel::Result<Option<User>> {
 }
 ```
 
-Arguments must be owned values that implement `Hash`, such as an `i64` ID or a `String`. Pass `user.id` rather than a whole `User`, and `slug.to_owned()` rather than a `&str`.
+Arguments must be owned values that implement `Hash`, such as an `i64` ID or a `String`. For example, pass `user.id` rather than a whole `User`, and `slug.to_owned()` rather than a `&str`.
 
 <a name="once-closures"></a>
 ### Once closures
