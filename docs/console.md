@@ -56,7 +56,7 @@ cargo run
 cargo run -- serve --host=0.0.0.0 --port=8080
 ```
 
-The host and port come from the `SERVER_HOST` and `SERVER_PORT` [environment variables](configuration.md#the-built-in-sections), and the options override them. In a container, listen on every interface with `SERVER_HOST=0.0.0.0`. On Laravel Cloud, the server listens on Cloud's `PORT` unless you set `SERVER_HOST` or `SERVER_PORT`.
+The host and port come from the `SERVER_HOST` and `SERVER_PORT` [environment variables](configuration.md#environment-configuration), and the options override them. In a container, listen on every interface with `SERVER_HOST=0.0.0.0`. On Laravel Cloud, the server listens on Cloud's `PORT` unless you set `SERVER_HOST` or `SERVER_PORT`.
 
 <a name="stopping-gracefully"></a>
 ### Stopping gracefully

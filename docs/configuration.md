@@ -3,11 +3,10 @@
 - [Introduction](#introduction)
 - [Environment configuration](#environment-configuration)
     - [Determining the current environment](#determining-the-current-environment)
-- [Accessing configuration values](#accessing-configuration-values)
 - [Configuration files](#config-files)
     - [Reading environment variables](#reading-environment-variables)
+    - [Accessing configuration values](#accessing-configuration-values)
 - [Your own configuration sections](#your-own-config-sections)
-- [The built-in sections](#the-built-in-sections)
 - [Debug mode](#debug-mode)
 - [The base path](#the-base-path)
 - [Configuration in tests](#configuration-in-tests)
@@ -67,8 +66,67 @@ if matches!(environment, Environment::Local | Environment::Staging) {
 }
 ```
 
+<a name="config-files"></a>
+## Configuration files
+
+Environment variables cover most settings, but some need code, such as an extra cache store or a second database connection. For those, write a configuration file in `src/config/`. Your application already includes configuration files for the database and CORS, so you may edit those too.
+
+A configuration file is a function marked `#[config::section]` that receives the environment and returns one of the framework's sections. For example, your application's `src/config/database.rs` defines its database connection. To add a second connection for a reporting database, add it before `apply_env`:
+
+```rust
+// src/config/database.rs
+use laravel::config::database::{ConnectionConfig, Database};
+use laravel::config::{self, Env};
+
+#[config::section]
+fn database(env: &Env) -> Database {
+    let mut database = Database::from_env(env);
+
+    database
+        .add_connection("postgres", ConnectionConfig::new("postgres://postgres@127.0.0.1/laravel"))
+        .add_connection("reporting", ConnectionConfig::new("postgres://reports@10.0.0.5/reporting"))
+        .apply_env(env);
+
+    database
+}
+```
+
+`Database::from_env` fills in every other setting from the environment, and `apply_env` lets `DATABASE_URL` override the default connection. The [database guide](database.md#configuration) covers connections in detail.
+
+When you create a new configuration file, such as `src/config/cache.rs`, add a `mod` line for it to `src/config/mod.rs`:
+
+```rust
+// src/config/mod.rs
+mod cache;
+```
+
+<a name="reading-environment-variables"></a>
+### Reading environment variables
+
+A configuration file reads variables through its `Env` argument. The `get` method converts a variable into the type you ask for, such as a number, a `bool`, or a `Driver`. It returns `None` when the variable isn't set, so you may follow it with a default:
+
+```rust
+let lifetime: u64 = env.get("SESSION_LIFETIME").unwrap_or(120);
+let domain: Option<String> = env.get("SESSION_DOMAIN");
+```
+
+<a name="required-variables"></a>
+Read a variable your application can't run without, such as an API key, with `require` instead:
+
+```rust
+let stripe_key: String = env.require("STRIPE_KEY");
+```
+
+When a required variable is missing, or a variable has a value that doesn't make sense, such as `APP_DEBUG=maybe`, your application refuses to start and lists every problem:
+
+```text
+the environment is invalid:
+  - `APP_DEBUG` is set to `maybe`, which is invalid: provided string was not `true` or `false`
+  - `STRIPE_KEY` is required, but isn't set
+```
+
 <a name="accessing-configuration-values"></a>
-## Accessing configuration values
+### Accessing configuration values
 
 You may read your configuration anywhere in your application, such as in a handler, middleware, or a console command, by calling `laravel::config()`. Each part of the framework has its own section, such as `app`, `session`, or `mail`, and each setting is a field on it:
 
@@ -103,80 +161,12 @@ impl ServiceProvider for MailPreviewServiceProvider {
 }
 ```
 
-<a name="config-files"></a>
-## Configuration files
-
-Environment variables cover most settings, but some need code, such as an extra cache store or a second database connection. For those, write a configuration file in `src/config/`. Your application already includes configuration files for the database and CORS, so you may edit those too.
-
-A configuration file is a function marked `#[config::section]` that receives the environment and returns one of the framework's sections. For example, this configuration file stores sessions in files instead of cookies, unless `SESSION_DRIVER` says otherwise:
-
-```rust
-// src/config/session.rs
-use laravel::config::session::{Driver, Session};
-use laravel::config::{self, Env};
-
-#[config::section]
-fn session(env: &Env) -> Session {
-    Session {
-        driver: env.get("SESSION_DRIVER").unwrap_or(Driver::File),
-        ..Session::from_env(env)
-    }
-}
-```
-
-The `..Session::from_env(env)` line fills in every other setting from the environment. Laravel finds your configuration files on its own, but like any Rust file, a new one needs a `mod` line in `src/config/mod.rs`:
-
-```rust
-// src/config/mod.rs
-mod session;
-```
-
-For a small change, you may call `with_config` in `src/app.rs` instead:
-
-```rust
-// src/app.rs
-use laravel::Application;
-use laravel::foundation::ApplicationBuilder;
-use laravel::time::ToSpan;
-
-pub fn configure() -> ApplicationBuilder {
-    Application::configure().with_config(|config, _env| {
-        config.session.lifetime = 5.minutes().into();
-    })
-}
-```
-
-<a name="reading-environment-variables"></a>
-### Reading environment variables
-
-A configuration file reads variables through its `Env` argument. The `get` method converts a variable into the type you ask for, such as a number, a `bool`, or a `Driver`. It returns `None` when the variable isn't set, so you may follow it with a default:
-
-```rust
-let lifetime: u64 = env.get("SESSION_LIFETIME").unwrap_or(120);
-let domain: Option<String> = env.get("SESSION_DOMAIN");
-```
-
-<a name="required-variables"></a>
-Read a variable your application can't run without, such as an API key, with `require` instead:
-
-```rust
-let stripe_key: String = env.require("STRIPE_KEY");
-```
-
-When a required variable is missing, or a variable has a value that doesn't make sense, such as `APP_DEBUG=maybe`, your application refuses to start and lists every problem:
-
-```text
-the environment is invalid:
-  - `APP_DEBUG` is set to `maybe`, which is invalid: provided string was not `true` or `false`
-  - `STRIPE_KEY` is required, but isn't set
-```
-
 <a name="your-own-config-sections"></a>
 ## Your own configuration sections
 
 When your application calls a third-party service such as Stripe, it needs the service's key, and perhaps settings of its own, such as how long to wait for a response. Give those settings a section of your own: a struct that derives `Section`, with each field naming the environment variable it reads.
 
-Your application keeps these sections in `src/config/services.rs`, which starts with a section for Sentry. To add Stripe, add a section next to it:
+Your application's `src/config/services.rs` starts with a section for Sentry, as an example of how to define one. It's a convenient home for the credentials of the services your application calls, but you don't have to use it. To add Stripe, add a section next to Sentry's:
 
 ```rust
 // src/config/services.rs
@@ -201,16 +191,16 @@ pub struct Stripe {
 
 You don't need to register the section. Laravel reads it from the environment when your application starts, and since `STRIPE_KEY` is [required](#required-variables), your application won't start without it.
 
+The `timeout` field shows how a section reads a length of time. Environment variables hold plain text, so `seconds` says that `STRIPE_TIMEOUT=30` means 30 seconds. Without the variable, the timeout is 10 seconds, from `default = 10`. Either way, the field holds an [`ExactDuration`](time.md#lengths-of-time) that you may pass straight to the [HTTP client](http-client.md), as the handler below does.
+
 Each field's `#[env(..)]` takes the variable's name, followed by any of these options:
 
-| Option | Reads |
-| --- | --- |
-| `required` | A variable the application can't start without |
-| `default = ..` | The field's default, such as `8000` or `"us-east-1"` |
-| `seconds`, `minutes` | A whole number, as an [`ExactDuration`](time.md#lengths-of-time) |
-| `separator = ","` | A list of strings, such as `admin,editor` |
-
-The derive also writes the section's `Default`, so don't derive or implement `Default` yourself.
+| Option | Means | Example |
+| --- | --- | --- |
+| `required` | The application won't start without the variable | `#[env("STRIPE_KEY", required)]` |
+| `default = ..` | The value to use when the variable isn't set | `#[env("STRIPE_REGION", default = "us")]` gives `"us"` |
+| `seconds`, `minutes` | The variable is a whole number of seconds or minutes | `#[env("STRIPE_TIMEOUT", seconds)]` reads `STRIPE_TIMEOUT=30` as 30 seconds |
+| `separator = ","` | The variable is a list, split on the separator, for a `Vec<String>` field | `#[env("ADMIN_ROLES", separator = ",")]` reads `ADMIN_ROLES=admin,editor` as `["admin", "editor"]` |
 
 To use your section in a handler, accept it as a `Section` argument:
 
@@ -224,6 +214,7 @@ use crate::config::services::Stripe;
 pub async fn store(stripe: Section<Stripe>) -> laravel::Result<Redirect> {
     client::post("https://api.stripe.com/v1/payment_intents")
         .token(&stripe.key)
+        .timeout(stripe.timeout)
         .form([("amount", "2000"), ("currency", "usd")])
         .await?;
 
@@ -236,23 +227,6 @@ Elsewhere, such as in a job or a console command, read it from the configuration
 ```rust
 let key = &laravel::config().section::<Stripe>().key;
 ```
-
-<a name="the-built-in-sections"></a>
-## The built-in sections
-
-Each part of the framework reads its own environment variables. These are the ones most applications set:
-
-| Variable | Setting | Default |
-| --- | --- | --- |
-| `APP_NAME` | Your application's name | `Laravel` |
-| `APP_ENV` | The [current environment](#determining-the-current-environment) | `production` |
-| `APP_DEBUG` | [Debug mode](#debug-mode) | `false` |
-| `APP_URL` | The URL your application is served from | `http://localhost` |
-| `APP_KEY` | The [encryption key](encryption.md#configuration) | none. Run `cargo run -- key:generate` |
-| `SERVER_HOST` | The address the server listens on | `127.0.0.1` |
-| `SERVER_PORT` | The port the server listens on | `8000` |
-
-The guide for each feature covers its own settings: [cache](cache.md#configuration), [database](database.md#configuration), [encryption](encryption.md#configuration), [filesystems](filesystem.md#configuration), [hashing](hashing.md#configuration), [logging](logging.md#configuration), [mail](mail.md#configuration), [queues](queues.md#configuration), [Redis](redis.md#configuration), [sessions](session.md#configuration), [tracing](tracing.md#exporting-traces), and [CORS](routing.md#cors).
 
 <a name="debug-mode"></a>
 ## Debug mode
@@ -274,7 +248,7 @@ let invoice = app.storage_path("app/invoices/1234.pdf");
 let logo = app.public_path("images/logo.svg");
 ```
 
-Laravel finds these directories in the one your application starts from. If a process manager starts your application from somewhere else, set `APP_BASE_PATH` in the process manager's environment:
+Laravel looks for these directories in the directory your application starts from. If a process manager starts your application from somewhere else, set `APP_BASE_PATH` in the process manager's environment:
 
 ```ini
 APP_BASE_PATH=/srv/my-app
@@ -301,3 +275,5 @@ async fn sessions_expire_after_five_minutes(app: Application) {
     assert_eq!(app.config().session.lifetime, 5.minutes());
 }
 ```
+
+`with_env` changes only the variable you name. Every other setting keeps its test default.
