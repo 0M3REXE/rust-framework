@@ -95,7 +95,7 @@ Routes point at [handlers](handlers.md), the async functions in `src/http/handle
 <a name="models"></a>
 ### Models
 
-The `src/models` directory holds your [models](models.md), one struct per database table. Your application's `User` model reads and writes the `users` table that its first migration creates, and [authentication](authentication.md) logs users in with it.
+The `src/models` directory holds your [models](models.md). A model is a struct that reads and writes one of your database tables. Your application starts with a `User` model for its `users` table, which [authentication](authentication.md) uses to log users in.
 
 <a name="config-files"></a>
 ### Configuration files
@@ -105,7 +105,9 @@ The `src/config` directory holds your [configuration files](configuration.md#con
 <a name="console-commands-and-the-schedule"></a>
 ### Console commands and the schedule
 
-The `src/console` directory holds your [console commands](console.md#writing-commands). The `inspire` command in `inspire.rs` prints an inspiring quote when you run `cargo run -- inspire`. `src/console/mod.rs` declares each command's file and holds your [schedule](scheduling.md), which runs `inspire` every hour.
+The `src/console` directory holds your [console commands](console.md#writing-commands). `src/console/mod.rs` declares each command's file and holds your [schedule](scheduling.md).
+
+Your application starts with an example `inspire` command in `inspire.rs`, which prints an inspiring quote when you run `cargo run -- inspire`, and a schedule that runs it every hour. It's there to show you a command's shape, so you may delete it once you've written your own. Remove its `mod` line and its schedule entry from `src/console/mod.rs` too.
 
 <a name="events-and-listeners"></a>
 ### Events and listeners
