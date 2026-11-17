@@ -55,7 +55,7 @@ pub fn routes(route: &mut Router) {
 <a name="the-default-route-files"></a>
 ### The default route files
 
-A route file is a function that receives a `Router`. The application skeleton keeps its route files in `src/routes` and registers them in `src/app.rs`:
+A route file is a function that receives a `Router`. Your application keeps its route files in `src/routes` and registers them in `src/app.rs`:
 
 ```rust
 Application::configure()
@@ -151,16 +151,6 @@ cargo run -- route:list
 
 Add `-v` to see each route's middleware, `--json` for machine-readable output, and `--path=admin` or `--handler=users` to filter the list.
 
-<a name="checking-your-routes"></a>
-Laravel checks your routes when the application starts. If two routes share a method and URI, or a route is invalid, the application stops and lists every problem:
-
-```text
-the application's routes are invalid:
-  - `GET /` is registered twice: by app::http::handlers::welcome::show and by app::http::handlers::home::index
-```
-
-Your tests create the application too, so a mistake in your routes fails your tests.
-
 <a name="route-parameters"></a>
 ## Route parameters
 
@@ -226,7 +216,7 @@ pub async fn show(Params(params): Params<ArchiveParams>) -> String {
 }
 ```
 
-Tuples work too, with an `Option` for each optional parameter, so `Params<(u16, Option<u8>)>` fits `/archive/{year}/{month?}`.
+Tuples work too. Give each optional parameter an `Option`, so `Params<(u16, Option<u8>)>` fits `/archive/{year}/{month?}`.
 
 <a name="restricting-parameter-values"></a>
 ### Restricting parameter values
@@ -268,7 +258,7 @@ pub async fn show(post: Post) -> String {
 }
 ```
 
-To find the post by another field, name it after a colon, as in `/blog/{post:slug}`. See [Customizing the key](models.md#customizing-the-key).
+To find the post by another field, such as its slug, name the field after a colon, as in `/blog/{post:slug}`. The models guide's section on [customizing the key](models.md#customizing-the-key) shows the model and handler that go with it.
 
 To find a model outside a handler's arguments, such as in middleware, call `request.model` with the parameter's name:
 
@@ -289,7 +279,7 @@ let url = url::route(users::show, 1)?; // http://localhost/users/1
 let redirect = Redirect::route(users::show, 1);
 ```
 
-When a route's URI changes, every link follows. When you rename or remove its handler, every link to it fails to compile. Templates name the handler's path as `route:list` prints it, such as `{{ route("users::show", user) }}`. See [URL generation](urls.md).
+When a route's URI changes, every link follows. When you rename or remove its handler, every link to it fails to compile. Templates name the handler's path as `route:list` prints it, such as `{{ route("users::show", user) }}`. When you need more than a plain link, the [URL generation guide](urls.md) covers query strings, links to models, and signed URLs.
 
 <a name="route-groups"></a>
 ## Route groups
@@ -351,7 +341,7 @@ Routes with a domain take precedence over routes without one. Among routes with 
 > [!WARNING]
 > Domain routing doesn't change your [trusted hosts](middleware.md#trusting-hosts). When you serve domains outside your `APP_URL` and its subdomains, trust them too.
 
-See [URL generation](urls.md#domain-parameters) for linking to domain routes.
+To link to a route on one of these domains, pass its domain parameters too, as the URL generation guide's section on [domain parameters](urls.md#domain-parameters) shows.
 
 <a name="head-metadata"></a>
 ### Head metadata
@@ -401,11 +391,7 @@ A module without `create` or `edit`, such as an API module, gets only the other 
 
 `resource!` registers the routes on the variable named `route`, so call it where the router has that name, as it does in route files and group closures.
 
-The resource's name comes from the module's name, with underscores written as dashes, so `blog_posts` routes `/blog-posts/{blog_post}`. The parameter is the singular of the name, so `photos` has `{photo}` and `categories` has `{category}`. To choose another parameter, call `parameters`:
-
-```rust
-resource!(users).parameters([("users", "admin_user")]); // /users/{admin_user}
-```
+The resource's name comes from the module's name, with underscores written as dashes, so `blog_posts` routes `/blog-posts/{blog_post}`. The parameter is the singular of the name, so `photos` has `{photo}` and `categories` has `{category}`.
 
 <a name="partial-resources"></a>
 ### Register only some actions
@@ -482,7 +468,7 @@ Without a fallback, a request that matches no route gets a `404` page. The `fall
 route.fallback(pages::not_found);
 ```
 
-The application skeleton's fallback, `async || laravel::abort(404)`, renders unknown pages with its Inertia [error page](errors.md#error-pages). A fallback in your web route file runs the `web` middleware group, like the file's other routes. A fallback handles only URIs under its group's prefix, so your API's fallback handles `/api/..` and your web fallback handles everything else.
+Your application's fallback, `async || laravel::abort(404)`, renders unknown pages with its Inertia [error page](errors.md#error-pages). A fallback in your web route file runs the `web` middleware group, like the file's other routes. A fallback handles only URIs under its group's prefix, so your API's fallback handles `/api/..` and your web fallback handles everything else.
 
 <a name="static-files"></a>
 Before a request reaches your fallback, Laravel serves a matching file from your `public` directory, if there is one.
@@ -526,7 +512,7 @@ Global middleware run before routing, so `current_route()` returns `None` there.
 
 When JavaScript on another domain calls your application, such as a single-page app calling your API, browsers first ask whether you allow it. Laravel answers these cross-origin resource sharing (CORS) requests for you, using the `cors` section of your [configuration](configuration.md). By default, any origin may call routes under `api/*`, and no other routes.
 
-To change who may call your application, edit the `cors` section in the skeleton's `src/config/cors.rs` [config file](configuration.md#config-files). This version adds a `webhooks/*` path, allows only `https://app.example.com`, and lets requests carry cookies. The other fields keep the skeleton's values:
+To change who may call your application, edit your application's `src/config/cors.rs` [configuration file](configuration.md#config-files). This version adds a `webhooks/*` path, allows only `https://app.example.com`, and lets requests carry cookies. The other fields keep the values your application started with:
 
 ```rust
 // src/config/cors.rs
@@ -563,7 +549,7 @@ fn cors() -> Cors {
 <a name="the-health-route"></a>
 ## The health route
 
-The application skeleton answers health checks from load balancers and uptime monitors at `/up`, set in `src/app.rs`:
+Your application answers health checks from load balancers and uptime monitors at `/up`, set in `src/app.rs`:
 
 ```rust
 .with_routing(|routing, _| {
@@ -574,9 +560,9 @@ The application skeleton answers health checks from load balancers and uptime mo
 })
 ```
 
-It responds with a `200` once your application has booted, and a `503` if it couldn't, such as when a provider's `boot` failed. It runs before any middleware, so probes by IP address work.
+It responds with a `200` once your application has booted, and a `503` if it couldn't, such as when a package's boot check failed. It runs before any middleware, so probes by IP address work.
 
-The health route doesn't check your database. Laravel builds services on first use, so a database that's down fails the requests that need it, not the health check. If your application shouldn't serve requests without its database, query it while booting. A failed query stops the application from starting:
+The health route doesn't check your database. If your application shouldn't serve requests while its database is down, query the database in a `booted` callback in `src/app.rs`. If the query fails, the application doesn't start:
 
 ```rust
 use laravel::db;
