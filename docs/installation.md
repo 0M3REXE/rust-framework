@@ -62,7 +62,7 @@ DB_CONNECTION=postgres
 DATABASE_URL=postgres://postgres@127.0.0.1/laravel
 ```
 
-You may change these defaults to suit your database. The [database guide](database.md#configuration) covers these settings in detail. Then run your [migrations](migrations.md) to create the `users` table and the queue's tables:
+You may change these defaults to suit your database. The [database guide](database.md#configuration) covers these settings in detail. Then run your [migrations](migrations.md) to create the `users`, `sessions`, and queue tables:
 
 ```shell
 cargo run -- migrate

@@ -24,12 +24,11 @@ The `StartSession` middleware starts the session. The `web` [middleware group](m
 <a name="configuration"></a>
 ### Configuration
 
-The `SESSION_DRIVER` environment variable sets where Laravel keeps session data:
+The `SESSION_DRIVER` environment variable sets where Laravel keeps session data. New applications use the `database` driver, and it's the right choice for most applications: every server sees the same sessions, and they survive a redeploy.
 
-- `cookie`, the default, keeps the session in an encrypted cookie, so it needs no storage.
-- `file` keeps sessions in `storage/framework/sessions`.
 - `database` keeps sessions in a [table](#the-database-session-table) in your database.
 - `redis` keeps sessions in [Redis](#redis-sessions).
+- `cookie` keeps the session in an encrypted cookie, so it needs no storage. It's the default when `SESSION_DRIVER` isn't set.
 - `memory` keeps sessions in the server's memory and loses them when it restarts, so it's for tests.
 
 Sessions expire after `SESSION_LIFETIME` minutes without a request, 120 by default. The `cookie` driver always encrypts the session. To encrypt the data that the other drivers store too, set `SESSION_ENCRYPT=true`:
@@ -55,7 +54,7 @@ The `cookie` driver is fine while your sessions stay small. Browsers ignore cook
 <a name="the-database-session-table"></a>
 ### The database session table
 
-The `database` driver needs a table to hold the sessions. Create it in a [migration](migrations.md):
+The `database` driver keeps sessions in a `sessions` table. New applications create it in their first migration, alongside the `users` table. If your application doesn't have it yet, create it in a [migration](migrations.md):
 
 ```rust
 // database/migrations/2026_01_01_000000_create_sessions_table.rs
