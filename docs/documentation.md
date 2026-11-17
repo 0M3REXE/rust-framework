@@ -3,6 +3,7 @@
     - [Configuration](configuration.md)
     - [Directory Structure](structure.md)
     - [The Prelude](prelude.md)
+    - [Deployment](deployment.md)
 - ## Architecture Concepts
     - [Request Lifecycle](lifecycle.md)
     - [Service Container](container.md)

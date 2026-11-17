@@ -107,6 +107,8 @@ cargo run --release
 
 If you use Inertia [server-side rendering](https://inertiajs.com/docs/v3/advanced/server-side-rendering), set `INERTIA_SSR=true` and build with `npm run build:ssr` instead. Then run `node bootstrap/ssr/app.js` alongside your application.
 
+When you're ready to put your application on a server, the [deployment guide](deployment.md) walks you through building, configuring, and running it in production.
+
 > [!WARNING]
 > Before you deploy, check that `APP_ENV` is `production` and `APP_DEBUG` is `false`. With debug mode on, server errors render a page with the error, its causes, the route, and the request, for anyone to see.
 
@@ -131,12 +133,12 @@ Point your load balancer or monitoring service at this URL. The [routing guide](
 
 When you're ready to put your Laravel Rust application in front of real users, [Laravel Cloud](https://laravel.com/cloud) is the best place to run it. Laravel Cloud is a fully managed deployment platform from the team behind Laravel. It deploys your application each time you push to Git and includes:
 
-- Autoscaling that follows your traffic, and scale-to-zero when your application is idle, so you only pay for what you use
-- Preview environments for every pull request
-- Managed MySQL and Postgres databases, and Valkey caches
-- Queue workers that scale alongside your application
-- Object storage for your application's files
-- Managed WebSocket servers
+- [Autoscaling](https://laravel.com/cloud/docs/compute#autoscaling) that follows your traffic, and [scale-to-zero](https://laravel.com/cloud/docs/compute#scale-to-zero) when your application is idle, so you only pay for what you use
+- [Preview environments](https://laravel.com/cloud/docs/preview-environments) for every pull request
+- Managed [MySQL](https://laravel.com/cloud/docs/resources/databases/laravel-mysql) and [Postgres](https://laravel.com/cloud/docs/resources/databases/postgres) databases, and [Valkey](https://laravel.com/cloud/docs/resources/caches/valkey) caches
+- [Managed queues](https://laravel.com/cloud/docs/queues) whose workers scale with the jobs waiting
+- [Object storage](https://laravel.com/cloud/docs/resources/object-storage) for your application's files
+- Managed [WebSocket servers](https://laravel.com/cloud/docs/resources/websockets)
 
 To deploy your application, [get started with Laravel Cloud](https://laravel.com/cloud).
 

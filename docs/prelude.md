@@ -4,7 +4,6 @@
 - [What the prelude includes](#what-the-prelude-includes)
 - [Importing everything else](#importing-everything-else)
 - [The testing prelude](#the-testing-prelude)
-- [Copying examples into your application](#what-examples-assume)
 
 <a name="introduction"></a>
 ## Introduction
@@ -81,16 +80,4 @@ async fn messages_can_be_posted(app: Application) {
 }
 ```
 
-The [testing guide](testing.md) covers writing tests.
-
-<a name="what-examples-assume"></a>
-## Copying examples into your application
-
-To keep examples short, these docs leave out a few common imports. When you copy an example into your application and the compiler can't find `Deserialize`, `Serialize`, or `json!`, add the import it needs:
-
-```rust
-use serde::{Deserialize, Serialize};
-use serde_json::json;
-```
-
-Examples also use models such as `User` and `Post`. These stand for your application's own [models](models.md), which you import from `app::models`.
+When you're ready to write tests of your own, the [testing guide](testing.md) walks you through everything the test client can do, from acting as a logged-in user and checking your database to faking HTTP requests and traveling through time.
