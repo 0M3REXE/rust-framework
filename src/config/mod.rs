@@ -172,7 +172,8 @@ pub use laravel_rust_macros::Section;
 /// ```
 ///
 /// Read the application's own sections with
-/// [`section`](Config::section): `laravel::config().section::<Services>()`.
+/// [`section`](Config::section): `laravel::config().section::<Services>()`. `section` returns
+/// the framework's sections too, so `section::<App>()` is the same as `.app`.
 /// The configuration is shared, so getting it clones an `Arc`.
 ///
 /// # Panics
@@ -273,9 +274,10 @@ impl Config {
         }
     }
 
-    /// Adds a section of the application's own, replacing any section of the same type. Returns
-    /// `self` to chain more sections. Sections that [derive `Section`](derive@Section) are set
-    /// for you, so `set` is for a section built in code, such as from a provider's
+    /// Adds a section of the application's own, replacing any section of the same type, or
+    /// replaces one of the framework's sections. Returns `self` to chain more sections.
+    /// Sections that [derive `Section`](derive@Section) are set for you, so `set` is for a
+    /// section built in code, such as from a provider's
     /// [`config`](crate::foundation::ServiceProvider::config) method:
     ///
     /// ```
@@ -302,8 +304,12 @@ impl Config {
     /// Replacing a derived section drops the invalid and missing variables recorded when it was
     /// read, so they no longer stop the application from starting.
     pub fn set<T: Send + Sync + 'static>(&mut self, section: T) -> &mut Self {
-        self.sections.insert(section);
-        self.section_problems.shift_remove(&TypeId::of::<T>());
+        if let Some(builtin) = section::builtin_mut(self) {
+            *builtin = section;
+        } else {
+            self.sections.insert(section);
+            self.section_problems.shift_remove(&TypeId::of::<T>());
+        }
 
         self
     }
@@ -341,13 +347,14 @@ impl Config {
         env.validate()
     }
 
-    /// Returns a section of the application's own, or `None` when it isn't set.
+    /// Returns a section of the application's own, or `None` when it isn't set. Returns one of
+    /// the framework's sections too, as its field does.
     #[must_use]
     pub fn get<T: Send + Sync + 'static>(&self) -> Option<&T> {
-        self.sections.get()
+        section::builtin(self).or_else(|| self.sections.get())
     }
 
-    /// Returns a section of the application's own.
+    /// Returns a section of the application's own, or one of the framework's.
     ///
     /// ```
     /// # use laravel::config::Config;
@@ -372,8 +379,12 @@ impl Config {
     }
 
     /// Returns a section of the application's own to change, or `None` when it
-    /// isn't set.
+    /// isn't set. Returns one of the framework's sections too, as its field does.
     pub fn get_mut<T: Clone + Send + Sync + 'static>(&mut self) -> Option<&mut T> {
+        if section::builtin::<T>(self).is_some() {
+            return section::builtin_mut(self);
+        }
+
         self.sections.make_mut()
     }
 
