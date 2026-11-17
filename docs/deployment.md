@@ -139,6 +139,7 @@ Cloud takes care of the parts of production that are hardest to get right:
 - [Preview environments](https://laravel.com/cloud/docs/preview-environments) for every pull request
 - Managed [MySQL](https://laravel.com/cloud/docs/resources/databases/laravel-mysql) and [Postgres](https://laravel.com/cloud/docs/resources/databases/postgres) databases, and [Valkey](https://laravel.com/cloud/docs/resources/caches/valkey) caches
 - [Managed queues](https://laravel.com/cloud/docs/queues) whose workers scale with the jobs waiting
+- A built-in [scheduler](https://laravel.com/cloud/docs/scheduled-tasks) that runs your scheduled tasks, waking your application on time even when it has scaled to zero
 - [Object storage](https://laravel.com/cloud/docs/resources/object-storage) for your application's files
 - Managed [WebSocket servers](https://laravel.com/cloud/docs/resources/websockets)
 - HTTPS, a global [edge network](https://laravel.com/cloud/docs/network), [logs](https://laravel.com/cloud/docs/logs), and [metrics](https://laravel.com/cloud/docs/metrics/overview), with nothing to configure
