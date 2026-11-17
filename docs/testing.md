@@ -796,38 +796,40 @@ async fn checkout_charges_the_customer(app: Application) {
 }
 ```
 
-Swap before you make the requests that use the service. When your handlers take a [trait contract](container.md#trait-contracts), such as `Inject<dyn Billing>`, keep your own `Arc` of a fake that implements the trait, and swap it in with `swap_as`:
+Swap before you make the requests that use the service.
+
+When your handlers take a [trait contract](container.md#trait-contracts), such as `Inject<dyn Geocoder>`, your fake can be a small struct of its own that implements the trait. Keep your own `Arc` of it for your assertions, and swap it in with `swap_as`. This fake geocoder returns fixed coordinates and records each address it's asked about, so the test never calls the real geocoding service:
 
 ```rust
 use std::sync::{Arc, Mutex};
 
-use app::services::billing::Billing;
+use app::services::geocoder::{Coordinates, Geocoder};
 use async_trait::async_trait;
 use laravel::testing::prelude::*;
 
 #[derive(Default)]
-struct FakeBilling {
-    charges: Mutex<Vec<u64>>,
+struct FakeGeocoder {
+    addresses: Mutex<Vec<String>>,
 }
 
 #[async_trait]
-impl Billing for FakeBilling {
-    async fn charge(&self, cents: u64) -> laravel::Result<()> {
-        self.charges.lock().unwrap().push(cents);
+impl Geocoder for FakeGeocoder {
+    async fn locate(&self, address: &str) -> laravel::Result<Coordinates> {
+        self.addresses.lock().unwrap().push(address.to_owned());
 
-        Ok(())
+        Ok(Coordinates { latitude: 41.8781, longitude: -87.6298 })
     }
 }
 
 #[laravel::test]
-async fn checkout_charges_the_customer(app: Application) {
-    let billing = Arc::new(FakeBilling::default());
+async fn stores_are_found_near_the_address(app: Application) {
+    let geocoder = Arc::new(FakeGeocoder::default());
 
-    app.swap_as(Arc::clone(&billing) as Arc<dyn Billing>);
+    app.swap_as(Arc::clone(&geocoder) as Arc<dyn Geocoder>);
 
-    app.post("/checkout").await.assert_redirect();
+    app.get("/stores?address=Chicago").await.assert_ok();
 
-    assert_eq!(*billing.charges.lock().unwrap(), [2_000]);
+    assert_eq!(*geocoder.addresses.lock().unwrap(), ["Chicago"]);
 }
 ```
 

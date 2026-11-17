@@ -8,16 +8,11 @@
     - [Trait contracts](#trait-contracts)
     - [Replacing a service](#replacing-a-service)
     - [Registering services with attributes](#service-functions)
-    - [Services built from their fields](#services-built-from-their-fields)
 - [Using services](#using-services)
     - [In handlers](#in-handlers)
     - [Anywhere else](#anywhere-else)
     - [When the application boots](#when-the-application-boots)
-- [Services are shared](#services-are-shared)
-    - [Changing a service's state](#changing-a-services-state)
-    - [Locks and `.await`](#locks-and-await)
-- [When something goes wrong](#when-something-goes-wrong)
-- [Swapping services in tests](#swapping-services-in-tests)
+- [Singletons and shared state](#services-are-shared)
 
 <a name="introduction"></a>
 ## Introduction
@@ -26,7 +21,7 @@ Most applications have values they build once and use everywhere: a client for y
 
 Many Rust frameworks keep shared values in a single application state struct, such as Axum's `State`, which every handler receives whole. Laravel registers each service on its own instead. A handler asks for just the services it uses, such as `Inject<Stripe>`, and a service that nothing asks for is never built.
 
-A handler that takes `Inject<Stripe>` doesn't need to know where the API key comes from or how the client is built. And in tests, you may [swap the service](#swapping-services-in-tests) for a fake without changing the handler.
+A handler that takes `Inject<Stripe>` doesn't need to know where the API key comes from or how the client is built. And in tests, you may [swap the service](testing.md#swapping-services) for a fake without changing the handler.
 
 Laravel registers its own services, such as the database, the cache, and the mailer, and you reach them through helpers such as `laravel::mail::to(..)`. You'll use the container for the services your application adds.
 
@@ -162,12 +157,12 @@ app.singleton(async |app| {
 });
 ```
 
-`Checkout` shares the same `Stripe` as every handler that takes `Inject<Stripe>`. A factory resolves only what it asks for, so a service it doesn't need this time, such as a fraud check that only some configurations turn on, is never built.
+`Checkout` shares the same `Stripe` as every handler that takes `Inject<Stripe>`.
 
 <a name="trait-contracts"></a>
 ### Trait contracts
 
-When you'd like code to use a service without naming its implementation, register the service under a trait contract. Code that uses it asks for `Inject<dyn Billing>`, so moving from Stripe to Paddle changes one registration and no handlers.
+Sometimes you'd like code to use a service without naming its implementation. Say your application looks up addresses through a geocoder. It uses Mapbox today, but you might move to Google Maps later. Register the geocoder under a trait contract, and your handlers ask for `Inject<dyn Geocoder>`. Switching to Google Maps then changes one registration and no handlers.
 
 Rust can't call `async fn` trait methods through `dyn Trait`, so add the `async-trait` crate to your `Cargo.toml` and put `#[async_trait]` on the trait and on each implementation:
 
@@ -176,41 +171,89 @@ Rust can't call `async fn` trait methods through `dyn Trait`, so add the `async-
 async-trait = "0.1"
 ```
 
-Define the trait, and implement it for `Stripe`:
+Define the contract:
 
 ```rust
-// src/services/billing.rs
+// src/services/geocoder.rs
 use async_trait::async_trait;
 
-use crate::services::stripe::Stripe;
-
-#[async_trait]
-pub trait Billing: Send + Sync {
-    async fn charge(&self, cents: u64) -> laravel::Result<()>;
+pub struct Coordinates {
+    pub latitude: f64,
+    pub longitude: f64,
 }
 
 #[async_trait]
-impl Billing for Stripe {
-    async fn charge(&self, cents: u64) -> laravel::Result<()> {
-        Stripe::charge(self, cents).await
+pub trait Geocoder: Send + Sync {
+    async fn locate(&self, address: &str) -> laravel::Result<Coordinates>;
+}
+```
+
+Then implement it for Mapbox:
+
+```rust
+// src/services/mapbox.rs
+use async_trait::async_trait;
+use laravel::config::Section;
+
+use crate::services::geocoder::{Coordinates, Geocoder};
+
+#[derive(Clone, Section)]
+pub struct MapboxConfig {
+    #[env("MAPBOX_TOKEN", required)]
+    pub token: String,
+}
+
+pub struct Mapbox {
+    token: String,
+}
+
+impl Mapbox {
+    pub fn new(token: &str) -> Self {
+        Self { token: token.to_owned() }
+    }
+}
+
+#[async_trait]
+impl Geocoder for Mapbox {
+    async fn locate(&self, address: &str) -> laravel::Result<Coordinates> {
+        // Fetch the address's coordinates from Mapbox's API...
     }
 }
 ```
 
-Then register the contract with `singleton_as`, next to `Stripe`. Its factory resolves `Stripe` and returns it as an `Arc<dyn Billing>`, so `Inject<Stripe>` and `Inject<dyn Billing>` share the same instance:
+Register it with `singleton_as`, whose factory returns the service as an `Arc<dyn Geocoder>`:
 
 ```rust
 // src/app.rs
 use std::sync::Arc;
 
-use crate::services::billing::Billing;
+use crate::services::geocoder::Geocoder;
+use crate::services::mapbox::{Mapbox, MapboxConfig};
 
 app.singleton_as(async |app| {
-    Ok(app.resolve::<Stripe>().await? as Arc<dyn Billing>)
+    let token = &app.config().section::<MapboxConfig>().token;
+
+    Ok(Arc::new(Mapbox::new(token)) as Arc<dyn Geocoder>)
 });
 ```
 
-Registering `Stripe` alone doesn't register the contract, because the container never binds a struct's traits on its own. For a value you've already built, use `instance_as`.
+Now your handlers can ask for the contract instead of Mapbox itself. This one looks up an address without knowing which service answers:
+
+```rust
+use laravel::prelude::*;
+
+use crate::services::geocoder::Geocoder;
+
+pub async fn show(geocoder: Inject<dyn Geocoder>) -> laravel::Result<String> {
+    let place = geocoder.locate("1600 Pennsylvania Ave NW, Washington, DC").await?;
+
+    Ok(format!("{}, {}", place.latitude, place.longitude))
+}
+```
+
+To move to Google Maps, implement `Geocoder` for a `GoogleMaps` service and change the registration. The handlers stay as they are. If you also register `Mapbox` itself, register the contract separately: the container never binds a struct's traits on its own. For a value you've already built, use `instance_as`.
+
+Contracts make your tests simpler too. In a test, you may swap in a fake geocoder that returns fixed coordinates, so your tests never call Mapbox, and Mapbox needs no test-only code of its own. The testing guide's [swapping services](testing.md#swapping-services) section shows how, with `swap_as`.
 
 <a name="replacing-a-service"></a>
 ### Replacing a service
@@ -227,7 +270,7 @@ Application::configure().with_services(|app| {
 <a name="service-functions"></a>
 ### Registering services with attributes
 
-As your application adds services, `src/app.rs` grows a factory for each one. The `#[singleton]` and `#[bind]` attributes let you register a service next to its code instead. Mark an async function with `#[singleton]`, and it becomes the factory for the service it returns. The function takes what the service needs as arguments, the same way a handler does: configuration sections as `Section<T>`, and other services as `Inject<T>`.
+Each service you register in `src/app.rs` adds another factory to that file, so it can get long. The `#[singleton]` and `#[bind]` attributes let you register a service next to its code instead. Mark an async function with `#[singleton]`, and it becomes the factory for the service it returns. The function takes what the service needs as arguments, the same way a handler does: configuration sections as `Section<T>`, and other services as `Inject<T>`.
 
 This function registers the same `Stripe` service, from `src/services/stripe.rs`:
 
@@ -255,31 +298,19 @@ async fn tenant_reports() -> laravel::Result<TenantReports> {
 
 Laravel finds these services on its own, so you don't register them in `src/app.rs`. They may live in any module, as long as the module is declared, such as with `pub mod services;` in `src/lib.rs`. Rust only compiles declared modules, so Laravel never sees a service in a file you haven't declared.
 
-To register the service under a [trait contract](#trait-contracts) too, name it with `as`, as in `#[singleton(as = dyn Billing)]`. Give each type one attribute. If two register the same type, the application doesn't start.
-
-<a name="services-built-from-their-fields"></a>
-### Services built from their fields
-
-When a service only holds other services, configuration, and state of its own, you may put the attribute on the struct and skip the function. Mark each field the container should fill with `#[inject]`. Every other field starts from its type's `Default`:
+To register the service under a [trait contract](#trait-contracts) too, name the contract with `as`. This function registers the Mapbox geocoder from that section, in place of its `singleton_as` call in `src/app.rs`:
 
 ```rust
-// src/services/checkout.rs
-use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
-
+// src/services/mapbox.rs
 use laravel::container::singleton;
 
-use crate::services::stripe::Stripe;
-
-#[singleton]
-pub struct Checkout {
-    #[inject]
-    stripe: Arc<Stripe>,
-    orders: AtomicU64,
+#[singleton(as = dyn Geocoder)]
+async fn mapbox(config: Section<MapboxConfig>) -> laravel::Result<Mapbox> {
+    Ok(Mapbox::new(&config.token))
 }
 ```
 
-An `#[inject]` field may hold another service, as `Arc<T>` or `Inject<T>`, or a configuration section, as `Section<T>`. A field without `#[inject]`, such as this order count, suits state the service [changes as it's used](#changing-a-services-state). `#[bind]` and the `as` option work on structs the same way.
+Handlers that take `Inject<dyn Geocoder>` and handlers that take `Inject<Mapbox>` now share the same instance.
 
 <a name="using-services"></a>
 ## Using services
@@ -339,80 +370,55 @@ Application::configure().booted(async |app| {
 ```
 
 <a name="services-are-shared"></a>
-## Services are shared
+## Singletons and shared state
 
-A singleton is shared by every request, and requests run on many threads at once. `Inject<T>` gives you a shared reference, so you can read a service's fields but not assign them. Pass the current user and other per-request values to a service's methods instead of storing them in its fields.
-
-<a name="changing-a-services-state"></a>
-### Changing a service's state
-
-When a service needs state that changes, give it fields you can change through a shared reference. Use an atomic for a number, and put anything else behind a `Mutex`:
+A singleton serves every request for as long as your application runs, and `Inject<T>` gives each request a shared reference to it, as an `Arc` would. So a service's fields hold what every request shares, never anything about one request. Pass the current user and other per-request values to its methods instead:
 
 ```rust
-// src/services/visits.rs
-use std::sync::Mutex;
+// src/services/checkout.rs
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use laravel::container::singleton;
+use crate::models::User;
+use crate::services::stripe::Stripe;
 
-#[singleton]
-pub struct Visits {
-    count: AtomicU64,
-    pub recent: Mutex<Vec<String>>,
+pub struct Checkout {
+    stripe: Arc<Stripe>,
+    orders: AtomicU64,
 }
 
-impl Visits {
-    pub fn record(&self, path: &str) {
-        self.count.fetch_add(1, Ordering::Relaxed);
+impl Checkout {
+    pub fn new(stripe: Arc<Stripe>) -> Self {
+        Self { stripe, orders: AtomicU64::new(0) }
+    }
 
-        self.recent.lock().unwrap().push(path.to_owned());
+    pub async fn pay(&self, user: &User, cents: u64) -> laravel::Result<()> {
+        self.stripe.charge(cents).await?;
+        self.orders.fetch_add(1, Ordering::Relaxed);
+
+        tracing::info!(user.id = user.id, cents, "Checkout complete");
+
+        Ok(())
     }
 }
 ```
 
-`record` takes `&self`, not `&mut self`, so any request can call it. Database pools and HTTP clients already handle concurrent use, so services that hold them need nothing extra.
-
-<a name="locks-and-await"></a>
-### Locks and `.await`
-
-Release a `Mutex` lock before you `.await`. A handler that holds the standard library's lock across an `.await` doesn't compile, and the error points at the route that registers it: "this function can't handle requests". If you see that error, add [`#[laravel::routing::debug_handler]`](handlers.md#when-a-function-cant-handle-requests) to the handler, and the compiler names the lock and the `.await` it's held across. To fix it, move the lock into a block of its own:
+The handler passes in the logged-in user, so two customers checking out at the same moment never see each other's details:
 
 ```rust
-use laravel::http::client;
 use laravel::prelude::*;
 
-use crate::services::visits::Visits;
+use crate::models::User;
+use crate::services::checkout::Checkout;
 
-pub async fn show(visits: Inject<Visits>, request: Request) -> laravel::Result<Redirect> {
-    {
-        let mut recent = visits.recent.lock().unwrap();
-        recent.push(request.path().to_owned());
-    } // The lock is released here, before anything is awaited.
-
-    client::post("https://analytics.example.com/visits")
-        .json(json!({ "path": request.path() }))
-        .await?;
+pub async fn store(user: Authenticated<User>, checkout: Inject<Checkout>) -> laravel::Result<Redirect> {
+    checkout.pay(&user, 2_000).await?;
 
     Ok(Redirect::back())
 }
 ```
 
-If you need to `.await` while you hold the lock, use an async lock such as `tokio::sync::Mutex` instead.
+`orders` counts every order the service takes, across all requests. `pay` only has `&self`, so the count is an `AtomicU64`, which it can update through a shared reference. For other data a service changes as it runs, use a `Mutex`, as you would for any value shared between threads.
 
-<a name="when-something-goes-wrong"></a>
-## When something goes wrong
-
-When the container can't build a service, its error says why:
-
-- **A service is missing.** "there's no `Database` service, which `Orders` needs: register it with a `#[singleton]` function, `app.singleton(..)` or `app.instance(..)`". Check that the module holding the service is declared in `src/lib.rs`.
-- **Services depend on each other in a cycle.** "`A` depends on itself: A → B → A".
-- **A factory fails or panics.** The error names the service, and keeps the factory's own error and [status](errors.md#errors-with-their-own-status).
-
-For an `Inject<T>` argument, the request responds with a server error, and Laravel [reports](errors.md#reporting-errors) the error. `laravel::resolve` returns the error, and a boot hook that fails stops the application from booting.
-
-<a name="swapping-services-in-tests"></a>
-## Swapping services in tests
-
-In a test, you'll often want a fake in place of a real service, such as a billing service that records charges instead of making them. `swap` registers a fake in place of the application's service and returns a handle for your assertions. For a [trait contract](#trait-contracts), keep your own handle to the fake and swap it in with `swap_as`. The testing guide's [swapping services](testing.md#swapping-services) section walks through both, from writing the fake to asserting on what it recorded.
-
-Everything that resolves the service from then on receives the fake, so swap a service before the requests that use it.
+> [!NOTE]
+> A handler that holds a standard `Mutex` lock across an `.await` doesn't compile, and the error points at its route: "this function can't handle requests". Add [`#[laravel::routing::debug_handler]`](handlers.md#when-a-function-cant-handle-requests) to the handler, and the compiler names the lock. Release the lock before the `.await`, or use `tokio::sync::Mutex` if you need to hold it.
