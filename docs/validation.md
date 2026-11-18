@@ -266,16 +266,21 @@ pub struct UpdateTeam {
 
 impl ValidatesRequest for UpdateTeam {
     async fn authorize(request: &Request) -> laravel::Result<bool> {
-        let user: Option<User> = request.user().await?;
+        let admin = request
+            .user::<User>()
+            .await?
+            .is_some_and(|user| user.is_admin);
 
-        Ok(user.is_some_and(|user| user.is_admin))
+        Ok(admin)
     }
 
     async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
-        let user: Option<User> = request.user().await?;
-        let limit = if user.is_some_and(|user| user.is_premium) { 255 } else { 50 };
+        let premium = request
+            .user::<User>()
+            .await?
+            .is_some_and(|user| user.is_premium);
 
-        Ok(rules.field("name", [Rule::max_length(limit)]))
+        Ok(rules.field("name", [Rule::max_length(if premium { 255 } else { 50 })]))
     }
 }
 
@@ -286,20 +291,42 @@ pub async fn update(Valid(team): Valid<UpdateTeam>) -> laravel::Result<Redirect>
 }
 ```
 
-`authorize` is required, and `rules` is optional. Without `rules`, Laravel validates with the declared rules. A nested type or list item uses its declared rules, so only the type the handler validates needs `ValidatesRequest`.
+`authorize` is required, and `rules` is optional. If you leave out `rules`, Laravel validates with the rules declared on the struct's fields. When you do write `rules`, its `rules` argument already holds the rules declared on the struct. Calling `rules.field("name", ..)` adds more rules to the `name` field rather than replacing the ones it has. So in this example, a team's name must still pass `required` and `max_length = 255` from the struct, and then the limit for the user's plan.
+
+Only the struct your handler validates needs `ValidatesRequest`. A [nested struct](#nested-objects) or [list item](#validating-lists) always uses the rules declared on its own fields. For example, if the team form also takes the team's billing address, only `UpdateTeam` implements `ValidatesRequest`. Laravel checks `billing_address` with the rules on `Address`'s fields:
+
+```rust
+#[laravel::form]
+pub struct UpdateTeam {
+    #[validate(required, max_length = 255)]
+    name: String,
+    billing_address: Address,
+}
+
+#[laravel::form]
+pub struct Address {
+    #[validate(required, max_length = 255)]
+    street: String,
+    #[validate(required)]
+    city: String,
+}
+```
 
 <a name="authorizing-the-request"></a>
 ### Authorizing the request
 
-`authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized.", and Laravel doesn't validate the input. `authorize` may load the user, read the route, or resolve services, and `?` works inside it.
+`authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized.", and Laravel doesn't validate the input.
 
 To tell the user why you rejected the request, abort with your own message instead of returning `false`:
 
 ```rust
 async fn authorize(request: &Request) -> laravel::Result<bool> {
-    let user: Option<User> = request.user().await?;
+    let admin = request
+        .user::<User>()
+        .await?
+        .is_some_and(|user| user.is_admin);
 
-    if !user.is_some_and(|user| user.is_admin) {
+    if !admin {
         laravel::abort!(403, "Only team admins can rename a team.");
     }
 
@@ -321,7 +348,23 @@ pub struct UpdateProfile {
 }
 ```
 
-If a type needs a `rules` function too, implement `ValidatesRequest` yourself instead of using these attributes, and have its `authorize` function return `Ok(true)` or check the user.
+If a type needs a `rules` function too, implement `ValidatesRequest` yourself instead of using these attributes. For a form that any logged-in user may submit, have `authorize` return `request.authenticated()`:
+
+```rust
+impl ValidatesRequest for UpdateProfile {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        Ok(request.authenticated().await?)
+    }
+
+    async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        // Add rules that depend on the request...
+
+        Ok(rules)
+    }
+}
+```
+
+When `authorize` returns `false`, a guest gets a `403` rather than a redirect to your login page. If guests should be sent to log in, attach the [`Authenticate`](authentication.md#protecting-routes) middleware to the form's route.
 
 <a name="authorizing-with-a-policy"></a>
 #### Authorizing with a policy
@@ -346,7 +389,7 @@ A type with `#[validate(authorize(..))]` can't have a `rules` function. When it 
 <a name="adding-rules-from-the-request"></a>
 ### Adding rules from the request
 
-`rules` receives the request and the type's declared rules, and returns the rules to validate with. `field` adds to a field's declared rules, so in `UpdateTeam`, `required` and `max_length = 255` run before the plan's limit. Build on the `rules` argument rather than on `Rules::new()`, which would drop the declared rules.
+`rules` receives the request and the rules declared on the struct, and returns the rules to validate with. Always build on the `rules` argument. If you start from `Rules::new()` instead, Laravel drops the rules declared on the struct.
 
 To read a route parameter in `rules`, use [`route_as`](routing.md#accessing-the-current-route). A parameter that doesn't parse, such as `/teams/omega` for an `i64`, returns a `404`:
 

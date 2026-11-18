@@ -281,7 +281,15 @@ async fn share(&self, request: &Request) -> laravel::Result<Props> {
 }
 ```
 
-Laravel loads the user once per request, so `Auth`, `Authenticated`, and `request.user()` all return the same user.
+If you only need to know whether someone is logged in, call `request.authenticated()`. It returns a `bool`, and doesn't need the user type:
+
+```rust
+if request.authenticated().await? {
+    // ...
+}
+```
+
+Laravel loads the user once per request, so `Auth`, `Authenticated`, `request.user()`, and `request.authenticated()` all see the same user.
 
 <a name="protecting-routes"></a>
 ## Protecting routes
