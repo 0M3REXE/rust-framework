@@ -40,14 +40,14 @@
 <a name="introduction"></a>
 ## Introduction
 
-Every form and API endpoint receives input you can't trust. A sign-up form may arrive without an email address, and an API client may order `-3` of a product. Laravel lets you describe the input you expect as a Rust struct, put rules on its fields, and receive the validated struct in your handler. When the input doesn't pass, Laravel sends the response that fits the request, such as a redirect back to the form with the errors, so your handler sees only input that passed.
+Validation lets you check the input your application receives before you use it. For example, a sign-up form should arrive with an email address, and an API client shouldn't be able to order `-3` of a product. With Laravel, you describe the input you expect as a Rust struct and put rules on its fields. Your handler only receives the struct once the input passes every rule. If it doesn't, Laravel redirects the user back to the form and shows them what needs fixing. An API client gets a JSON response that lists the errors instead.
 
-Laravel includes rules for text, numbers, dates, formats such as email addresses, files, and database records, and you may write your own. Let's start with a complete example.
+Laravel includes rules for text, numbers, dates, formats such as email addresses, files, and database records, and you may write rules of your own. To see how the pieces fit together, let's look at a complete example of validating a form.
 
 <a name="validation-quickstart"></a>
 ## Validation quickstart
 
-Say your application lets users write blog posts. Your `src/routes/web.rs` file has a route that shows the form and one that stores the post:
+For example, say your application lets users write blog posts. In `src/routes/web.rs`, one route shows the form for a new post, and another stores the post once the user submits the form:
 
 ```rust
 use laravel::prelude::*;
@@ -63,7 +63,7 @@ pub fn routes(route: &mut Router) {
 <a name="typed-input"></a>
 ### Defining the input
 
-In the handler file, describe the form's input as a struct, and mark it `#[laravel::form]`, which derives `Deserialize` and `Validate` for it. Put each field's rules in a `#[validate(...)]` attribute. Then take `Valid<T>` as the handler's last argument:
+Next, in the module that holds your post handlers, describe the form's input as a struct. Mark the struct with `#[laravel::form]`, which derives `Deserialize` and `Validate` for it, and put each field's rules in a `#[validate(...)]` attribute. Then take a `Valid<T>` argument as the last argument of your `store` handler:
 
 ```rust
 use laravel::model::create;
@@ -87,16 +87,16 @@ pub async fn store(Valid(form): Valid<StorePost>) -> laravel::Result<Redirect> {
 }
 ```
 
-Your handler runs only when the input fits its type and passes its rules. Otherwise, Laravel sends the user back to the form with the errors, as [Validation responses](#validation-responses) describes. Rules run in the order you write them, and [Available rules](#rules) lists every rule.
+Your `store` handler only runs when the input fits the struct and passes every rule. If it doesn't, Laravel sends the user back to the form with the errors, and your handler never runs. Laravel checks each field's rules in the order you write them. To learn more about the rules you may use, check out the [available rules](#rules).
 
-`#[validate(anyone)]` says that anyone who can reach the route may submit the form. Every type you validate from a request says who may submit it, so a handler that validates a type without `anyone`, `authenticated`, or an [`authorize` function](#authorizing-the-request) doesn't compile. The rule examples later on this page leave it out.
+`#[validate(anyone)]` says that anyone who can reach the route may submit the form. Every type you validate from a request must say who may submit it. So a handler that validates a type without `anyone`, `authenticated`, or an [`authorize` function](#authorizing-the-request) doesn't compile. To keep the focus on the rules, the rule examples later on this page leave this attribute out, but your own types need it.
 
-A `String` field accepts only text, and a number field such as `u32` accepts only numbers that fit it, so you don't need rules for the type. Serde ignores submitted keys that the struct doesn't declare, unless you add `#[serde(deny_unknown_fields)]`.
+A `String` field accepts only text, and a number field such as `u32` accepts only numbers that fit it, so you don't need rules for the type. Laravel ignores any submitted field that the struct doesn't declare, so a client can't sneak in a field such as `admin`.
 
 <a name="optional-fields"></a>
 ### Optional fields
 
-Declare a field the user may leave out as an `Option`. The global `TrimStrings` and `ConvertEmptyStringsToNull` [middleware](middleware.md) turn an empty text input into `null` before validation runs, and an `Option` field accepts it. The field's other rules still check a value when there is one:
+If the user may leave a field empty, such as the date a post should be published, declare the field as an `Option`. Laravel's default `TrimStrings` and `ConvertEmptyStringsToNull` [middleware](middleware.md) turn an empty text input into `null` before validation runs, and an `Option` field receives `null` as `None`. If the user does fill in the field, the field's other rules still check the value:
 
 ```rust
 #[laravel::form]
@@ -139,12 +139,12 @@ pub struct EditProfile {
 
 So `required` on a `Sometimes` field means "not empty, if sent". A `Sometimes<String>` field that the request sends must hold text, even without `required`. To let a sent field be empty, declare it `Sometimes<Option<String>>`, as `bio` does.
 
-In the handler, match on the field or use its helpers. `present()` returns the sent value as an `Option`, `is_missing()` says whether the request left the field out, and `is_null()` says whether a `Sometimes<Option<T>>` field was sent empty. To save the input to a model, add `fills = User` to `#[laravel::form]`, which skips every `Missing` field. [Updating only the fields a request sends](models.md#updating-only-the-fields-a-request-sends) shows the handler.
+In the handler, match on the field or use its helpers. `present()` returns the sent value as an `Option`, `is_missing()` says whether the request left the field out, and `is_null()` says whether a `Sometimes<Option<T>>` field was sent empty. To save the input to a model, add `fills = User` to `#[laravel::form]`, which skips every `Missing` field. To learn more, check out the models guide's section on [updating only the fields a request sends](models.md#updating-only-the-fields-a-request-sends).
 
 <a name="bail"></a>
 ### Stopping on a field's first failure
 
-Sometimes you want to stop checking a field after its first failure. Add `bail` to its rules. Here, if `title` is too long, the `unique` rule doesn't query the database:
+Sometimes you'll want to stop checking a field after its first failure, such as to skip a database query for a title that's already too long. To do so, add `bail` to the field's rules. In this example, if the title is longer than 255 characters, the `unique` rule never queries the database:
 
 ```rust
 #[validate(bail, required, max_length = 255, unique(Post::title))]
@@ -178,7 +178,7 @@ The JSON response has a `message` with the first error and a count of the rest, 
 <a name="errors-and-old-input"></a>
 ## Displaying errors and old input
 
-After a failed form redirects back, the next request has the errors and the user's input in the session. Templates read a field's first error with `error`, and its submitted value with `old`, which takes a default:
+When a form fails validation and Laravel redirects the user back, the errors and the user's input are in the session for the next request. So your form's template can show each field's error next to the field, and fill the field back in with what the user typed. Use `error` to read a field's first error, and `old` to read the value the user submitted. `old` takes a default value as its second argument, for when the user sees the form for the first time:
 
 ```html
 <!-- resources/views/posts/create.html -->
@@ -191,7 +191,7 @@ After a failed form redirects back, the next request has the errors and the user
 {% endif %}
 ```
 
-Views also receive every error as `errors`, so `errors.title` holds the title's messages. To list every message above the form, loop over the map:
+Your views also receive every error in an `errors` map, keyed by field, so `errors.title` holds all of the title's messages. For example, to list every message above the form, loop over the map:
 
 ```html
 {% if errors %}
@@ -205,9 +205,12 @@ Views also receive every error as `errors`, so `errors.title` holds the title's 
 {% endif %}
 ```
 
-[Forms and CSRF](templates.md#forms-and-csrf) shows a complete form. Inertia pages receive each field's first message in the `errors` prop, where Inertia's form helpers read them.
+To see a complete form that shows its errors, check out the templates guide's section on [forms and CSRF](templates.md#forms-and-csrf).
 
-In a handler, [`request.old::<String>("title")`](requests.md#old-input) returns the submitted value as the type you name. It accepts dotted paths, such as `author.name`, and returns `None` when the field wasn't submitted or isn't that type.
+> [!NOTE]
+> If your application uses [Inertia](inertia.md#validation-errors), your pages receive each field's first error in the `errors` prop, where Inertia's form helpers read them.
+
+If you need old input in a handler, [`request.old::<String>("title")`](requests.md#old-input) returns the submitted value as the type you name. It accepts dotted paths, such as `author.name`, and returns `None` when the field wasn't submitted or isn't that type.
 
 Old input never includes passwords or uploaded files, so the user enters those again. Laravel leaves out every [`Password`](hashing.md#password-length) field of the validated type, and any field named `password`, `password_confirmation`, or `current_password`. To keep other fields out of the session, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
 
@@ -229,7 +232,7 @@ pub struct Login {
 }
 ```
 
-Templates read a named form's messages by passing its name to `error`, and `errors` holds only the default form's errors:
+In your template, pass the form's name to `error` to read that form's messages. The `errors` map only holds the errors of forms without a name:
 
 ```html
 {% if error("email", form="login") %}
@@ -239,12 +242,12 @@ Templates read a named form's messages by passing its name to `error`, and `erro
 
 Every named form's errors are also in `form_errors`, as in `{% for message in form_errors.login.email %}`. Inertia pages receive a named form's errors under its name, as in `errors.login.email`. JSON responses don't name the form.
 
-When several forms on a page submit the same input type, such as a reply form under each comment, name each form with a hidden `_form` field instead, as in `<input type="hidden" name="_form" value="reply-7">`. When validation redirects back, the submitted name wins over the type's.
+When several forms on a page submit the same input type, such as a reply form under each comment, name each form with a hidden `_form` field instead, as in `<input type="hidden" name="_form" value="reply-7">`. If a request sends a `_form` field for a type that also has a name, Laravel uses the `_form` field's name.
 
 <a name="request-hooks"></a>
 ## Authorization and rules from the request
 
-Most forms need more than rules. An update form should check that the user may change the record, and a rule may depend on who's asking. Implement `ValidatesRequest` on the input type to put that logic next to the rules, rather than in every handler that takes the type.
+Sometimes a form needs more than rules. For example, a form that renames a team should check that the user may rename it, and a rule might depend on who's asking. To keep that logic next to the form's rules, rather than in every handler that takes the form, implement `ValidatesRequest` on the input type.
 
 `ValidatesRequest` has two functions. `authorize` decides who may submit the type, and `rules` adds rules that depend on the request. `Valid<T>` runs both before your handler. Say each `User` has an `is_admin` flag and an `is_premium` plan. Only admins may rename their team, and premium teams get longer names:
 
@@ -315,7 +318,7 @@ pub struct UpdateProfile {
 }
 ```
 
-A type that also needs a `rules` function implements `ValidatesRequest` itself, with an `authorize` that returns `Ok(true)` or checks the user.
+If a type needs a `rules` function too, implement `ValidatesRequest` yourself instead of using these attributes, and have its `authorize` function return `Ok(true)` or check the user.
 
 <a name="authorizing-with-a-policy"></a>
 #### Authorizing with a policy
@@ -333,7 +336,7 @@ pub struct UpdatePost {
 }
 ```
 
-On a route such as `PUT /posts/{post}`, Laravel finds the post and checks `PostPolicy::update` for the current user. A denial gets the policy's response, such as a `403` with its message. The handler may take `post: Post` for the same post without another query. For a method without a record, leave out the arguments, as in `authorize(PostPolicy::create)`. [Authorizing a form](authorization.md#authorizing-a-form) has more.
+On a route such as `PUT /posts/{post}`, Laravel finds the post and checks `PostPolicy::update` for the current user. A denial gets the policy's response, such as a `403` with its message. The handler may take `post: Post` for the same post without another query. For a method without a record, leave out the arguments, as in `authorize(PostPolicy::create)`. To learn more, check out the authorization guide's section on [authorizing a form](authorization.md#authorizing-a-form).
 
 A type with `#[validate(authorize(..))]` can't have a `rules` function. When it needs one, implement `ValidatesRequest` yourself and call `request.authorize(..)` in `authorize`.
 
@@ -342,7 +345,7 @@ A type with `#[validate(authorize(..))]` can't have a `rules` function. When it 
 
 `rules` receives the request and the type's declared rules, and returns the rules to validate with. `field` adds to a field's declared rules, so in `UpdateTeam`, `required` and `max_length = 255` run before the plan's limit. Build on the `rules` argument rather than on `Rules::new()`, which would drop the declared rules.
 
-To read a route parameter in `rules`, use [`route_as`](requests.md#request-path-host-and-method). A parameter that doesn't parse, such as `/teams/omega` for an `i64`, returns a `404`:
+To read a route parameter in `rules`, use [`route_as`](routing.md#accessing-the-current-route). A parameter that doesn't parse, such as `/teams/omega` for an `i64`, returns a `404`:
 
 ```rust
 async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
@@ -352,12 +355,12 @@ async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
 }
 ```
 
-For this common case, the attribute `unique(Team::name, ignore = route("team"))` is shorter, as [Ignoring a row](#ignoring-a-row) shows.
+For this common case, you may write the shorter `unique(Team::name, ignore = route("team"))` attribute instead, as the [ignoring a row](#ignoring-a-row) section shows.
 
 <a name="reading-the-request-with-the-input"></a>
 ### Reading the request with the input
 
-`Valid<T>` and `Request` both read the request body, so a handler can't take both. When a handler needs the request too, take `ValidRequest<T>` as the last argument instead. It validates `T` the same way. You may read the input's fields through it, and `request()` returns the request:
+`Valid<T>` and `Request` both read the request body, so a handler can't take both. When a handler needs the request too, take a `ValidRequest<T>` as its last argument instead. It validates `T` as `Valid<T>` does. You may read the input's fields through it, and its `request` method returns the request:
 
 ```rust
 use laravel::auth::Auth;
@@ -375,9 +378,9 @@ pub async fn login(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
 }
 ```
 
-[Rate limiting](rate-limiting.md#counting-only-some-attempts) uses this to limit failed logins by email address and IP address.
+To learn more about limiting failed logins by email address and IP address, check out the rate limiting guide's section on [counting only some attempts](rate-limiting.md#counting-only-some-attempts).
 
-To take ownership of the input's fields, split it with `into_parts()`, which returns the input and the request:
+If you need to own the input's fields, such as to move them into a model, split the `ValidRequest` with `into_parts`, which returns the input and the request:
 
 ```rust
 let (form, request) = login.into_parts();
@@ -386,7 +389,7 @@ let (form, request) = login.into_parts();
 <a name="validating-in-a-handler"></a>
 ## Validating in a handler
 
-`Valid<T>` covers most handlers. To decide what happens when validation fails, take the `Request` and call `request.validate::<T>()` instead. With `?`, you get the same responses as `Valid<T>`:
+Most handlers take `Valid<T>`. If you'd like to decide what happens when validation fails, take the `Request` instead and call `request.validate::<T>()`. If you use `?` on its result, a failure gets the same response it would get with `Valid<T>`:
 
 ```rust
 use laravel::prelude::*;
@@ -400,7 +403,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 }
 ```
 
-To render your own response, match on the `ValidationError`. This handler returns the form's template fragment with the errors and a `422`, for a page that swaps the form in place:
+To send your own response instead, match on the `ValidationError`. For example, on a page that swaps the form in place without reloading, this handler returns only the form's template fragment. The fragment shows the errors, and the response has a `422` status:
 
 ```rust
 use laravel::prelude::*;
@@ -467,7 +470,7 @@ rules.field("name", (Rule::max_length(100), Rule::unique(Team::name).ignore(team
 <a name="adding-errors-after-validation"></a>
 ### Adding errors after validation
 
-Some checks need more than the rules can express, such as comparing a date with today. To reject the input from your handler, return errors with `invalid!`. The user gets the same response as a failed validation: a redirect back with the errors and old input, or a `422` for a JSON client:
+Sometimes you'll need a check the rules can't express, such as making sure a booking doesn't start in the past. To reject the input from your handler, return errors with `invalid!`. The user gets the same response as a failed validation: a redirect back with the errors and old input, or a `422` for a JSON client:
 
 ```rust
 use laravel::prelude::*;
@@ -492,7 +495,7 @@ pub async fn store(Valid(form): Valid<StoreBooking>) -> laravel::Result<Redirect
 }
 ```
 
-`invalid!` returns from the handler, as `return Err(..)` does. Quote a nested field's path, and give a field several messages with a list:
+`invalid!` returns from your handler, as `return Err(..)` would. To add an error to a nested field, quote the field's path. To give a field several messages, pass a list:
 
 ```rust
 invalid!(
@@ -501,7 +504,7 @@ invalid!(
 );
 ```
 
-To collect errors before you decide, build an `InvalidInput` with `add` and return it when it isn't empty. To send the user somewhere other than back, flash the errors and input yourself, in a handler that takes the `Request`:
+If you'd like to collect errors as you go and decide at the end, build an `InvalidInput` with `add`, and return it if it isn't empty. To send the user somewhere other than back, such as to their cart, flash the errors and the input yourself in a handler that takes the `Request`:
 
 ```rust
 use laravel::validation::InvalidInput;
@@ -512,7 +515,7 @@ errors.add("coupon", "This coupon has expired.");
 return Ok(Redirect::to("/cart").with_errors(errors).with_input(request.all()));
 ```
 
-For a page with [several forms](#pages-with-several-forms), name the form with `errors.for_form("login")`.
+If the page has [several forms](#pages-with-several-forms), pass the form's name to `errors.for_form("login")`.
 
 <a name="lenient-input"></a>
 ## Filters that ignore bad values
@@ -590,7 +593,7 @@ Unless a rule says otherwise, it skips a field that's missing, blank, or `null`.
 
 Lengths count characters, not bytes, and limits are inclusive. `alpha`, `alpha_num`, and `alpha_dash` accept letters from any language, so add `ascii` when a username should use only ASCII. To check each item of a list against choices, use `each(one_of(...))`, as [Validating lists](#validating-lists) shows.
 
-Declare `confirmed` on the original field. You don't need to declare the confirmation field on your struct, unless the handler reads it.
+Put `confirmed` on the original field, such as `password`. You don't need to declare the `password_confirmation` field on your struct unless your handler reads it.
 
 <a name="numeric-bounds"></a>
 ### Numbers
@@ -608,7 +611,7 @@ Declare `confirmed` on the original field. You don't need to declare the confirm
 | `decimal(2, 4)` | A number with 2 to 4 decimal places |
 | `multiple_of = 12` | A multiple of 12 |
 
-These rules compare numbers, not text lengths, and they accept numeric text such as `"12.50"`:
+These rules compare numbers, not text lengths, and they accept numbers sent as text, such as a form's `"12.50"`. For example, this form accepts an order of 1 to 100 items, and an optional rating from 0 to 5:
 
 ```rust
 #[laravel::form]
@@ -755,7 +758,7 @@ Use `date_format` instead of `date` or `datetime`, not alongside them. The date 
 | `regex = r"\A[A-Z]{3}\z"` | Text that matches the pattern |
 | `not_regex = r"(?i)admin"` | Text that doesn't match the pattern |
 
-These rules check text and never change it. `email` and `url` check the format only, without a DNS lookup or a request. Use an [asynchronous rule](#async-rules) when you need one:
+These rules check text without changing it. `email` and `url` only check the format, without looking up the domain or requesting the URL. If you need that, write an [asynchronous rule](#async-rules). For example, this form checks a contact's email address, an optional website, and a callback URL that must use HTTPS:
 
 ```rust
 #[laravel::form]
@@ -799,7 +802,7 @@ Rust's regex syntax doesn't support look-around or backreferences.
 | `accepted` | `"yes"`, `"on"`, `"1"`, `1`, `true`, or `"true"` |
 | `declined` | `"no"`, `"off"`, `"0"`, `0`, `false`, or `"false"` |
 
-An empty value is `null`, blank text, or an empty list. Unlike other rules, these rules check fields that are missing or empty. When one fails, Laravel skips the field's later rules. `prohibited` is the exception, so a prohibited field that's also malformed shows both errors. Rules that apply only when another field has a value, such as `required_if`, are in [Conditional rules](#conditional-rules).
+An empty value is `null`, blank text, or an empty list. Unlike other rules, these rules check fields that are missing or empty. When one fails, Laravel skips the field's later rules. `prohibited` is the exception, so a prohibited field that's also malformed shows both errors. To learn more about rules that only apply when another field has a certain value, such as `required_if`, check out [conditional rules](#conditional-rules).
 
 Use `accepted` for a checkbox that the user must tick, such as accepting your terms of service. A browser doesn't submit an unchecked checkbox at all, so give an optional checkbox's `bool` field `#[serde(default)]`. Without it, an unchecked box fails with "The newsletter field is required.":
 
@@ -882,14 +885,14 @@ pub async fn update(mut team: Team, Valid(input): Valid<UpdateTeam>) -> laravel:
 }
 ```
 
-The rule finds the team the same way a `team: Team` handler argument does, so it works for a team route that uses a slug. With a table name, the rule can't tell which model `{team}` names, so name it: `unique("teams", "name", ignore = route::<Team>("team"))`.
+The rule finds the team as a `team: Team` handler argument would, so it also works for a team route that uses a slug. With a table name, the rule can't tell which model `{team}` names, so name it: `unique("teams", "name", ignore = route::<Team>("team"))`.
 
 `ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
 
 <a name="filtering-rows"></a>
 #### Filtering rows
 
-`filter` limits a `unique` or `exists` rule to the rows that meet a [query builder condition](queries.md#conditions). This rule accepts only categories that aren't archived:
+Sometimes only some rows should count, such as categories that haven't been archived. `filter` limits a `unique` or `exists` rule to the rows that meet a [query builder condition](queries.md#conditions). For example, this rule only accepts categories that aren't archived:
 
 ```rust
 use crate::models::Category;
@@ -981,7 +984,7 @@ The rule fails with "The password is incorrect." for a wrong password and for a 
 <a name="files"></a>
 ### Files
 
-Declare an [uploaded file](requests.md#files) as an `UploadedFile` field, with the file's rules on it. The validated struct holds the file, so the handler may store it:
+To validate an [uploaded file](requests.md#files), declare it as an `UploadedFile` field and put the file's rules on the field. Your handler then receives the file in the validated struct, so it may store the file:
 
 ```rust
 use laravel::http::UploadedFile;
@@ -1069,7 +1072,7 @@ A conditional rule doesn't remove a field. A field that isn't an `Option` must s
 <a name="nested-objects"></a>
 ## Nested objects
 
-Forms often group related fields, such as the shipping and billing addresses of a checkout form. Declare the group as its own type marked `#[laravel::form]`, and a field of that type applies the type's rules:
+Sometimes a form groups related fields, such as the shipping and billing addresses of a checkout form. Declare each group as its own struct marked `#[laravel::form]`. A field of that struct's type then applies the struct's rules to the group's fields:
 
 ```rust
 #[laravel::form]
@@ -1093,12 +1096,10 @@ pub struct Address {
 
 Errors use dotted paths, such as `shipping.city` and `billing.postal_code`. A form submits nested fields with brackets, as in `shipping[city]`. The field's own rules, such as `required` on `billing`, run before the child's rules. Only the top-level type says who may submit it.
 
-A field of a generic type, as in `struct Page<T> { item: T }`, needs a bare `#[validate]` to apply `T`'s rules.
-
 <a name="validating-lists"></a>
 ## Validating lists
 
-An order has a list of items, and a post has a list of tags. A `Vec` field of a type marked `#[laravel::form]` validates every item with that type's rules. For a list of text or numbers, put the item rules in `each(...)`:
+Many forms send lists, such as the items in an order or the tags on a post. A `Vec` field of a struct marked `#[laravel::form]` validates every item with that struct's rules. For a list of text or numbers, put the rules for each item in `each(...)`:
 
 ```rust
 use crate::models::Product;
@@ -1127,8 +1128,8 @@ Rules outside `each(...)` apply to the list itself, so `required` rejects an emp
 | `min_items = 1` | Has at least 1 item |
 | `max_items = 10` | Has at most 10 items |
 | `distinct` | Has no duplicate items |
-| `contains("editor")` | Includes every one of the values |
-| `doesnt_contain("admin")` | Includes none of the values |
+| `contains("editor")` | Includes every one of the listed values |
+| `doesnt_contain("admin")` | Includes none of the listed values |
 | `list` | Has keys `0`, `1`, `2`, and so on, in order |
 
 `Option<Vec<T>>` accepts a missing list, and `Vec<Option<T>>` accepts `null` items.
@@ -1350,7 +1351,7 @@ async fn a_post_needs_a_title(app: Application) {
 
 `assert_invalid_messages` checks that each field has an error containing the text. `assert_valid(&[])` checks that there were no errors at all. For a page with [several forms](#pages-with-several-forms), check a named form's errors with `assert_invalid_in("login", &["email"])`.
 
-A browser form that fails validation goes back to the page it came from. Send the request `from` that page, then check the redirect, the errors, and the flashed input, as [Redirecting back](testing.md#redirecting-back) shows:
+A browser form that fails validation goes back to the page it came from. So to test a form, send the request `from` that page, then check the redirect, the errors, and the input Laravel flashed to the session:
 
 ```rust
 app.post("/posts")
@@ -1360,3 +1361,5 @@ app.post("/posts")
     .assert_redirect_back_with_errors(&["title"])
     .assert_session_has_input("body", "Hello, world.");
 ```
+
+To learn more, check out the testing guide's section on [redirecting back](testing.md#redirecting-back).
