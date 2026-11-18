@@ -586,7 +586,7 @@ impl ProcessPodcast {
 - `delete()` removes the job without running it again.
 - `fail(error)` fails the job for good, without retrying it.
 
-Each takes effect when `handle` returns. A job that returns an error fails, even if it asked to be released.
+Each takes effect when `handle` returns. A job that returns an error fails, even if it asked to be released. The exception is a [rate limit](rate-limiting.md#outside-a-request) error. A job that returns a `TooManyAttempts` error goes back on the queue until the limit allows it to run.
 
 <a name="handling-failures"></a>
 ### Handling failures
@@ -630,18 +630,14 @@ Some checks belong to many jobs, such as staying within your mail provider's sen
 A job middleware is an async function marked with `#[middleware]` from `laravel::queue`. It takes `next`, the rest of the job, and returns `laravel::Result<()>`. This middleware keeps the jobs that send mail to 14 a second, across every worker, by [rate limiting](rate-limiting.md#outside-a-request) them. A job over the limit goes back on the queue until the limit allows it:
 
 ```rust
-use laravel::queue::{Attempt, Next, middleware};
+use laravel::queue::{Next, middleware};
 use laravel::rate_limit::{self, Limit};
 
 #[middleware]
-pub async fn mail_rate_limit(attempt: &Attempt, next: Next) -> laravel::Result<()> {
-    match rate_limit::attempt("mail", Limit::per_second(14)).await? {
-        Ok(_) => next.run().await,
-        Err(too_many) => {
-            attempt.release(too_many.retry_after());
-            Ok(())
-        }
-    }
+pub async fn mail_rate_limit(next: Next) -> laravel::Result<()> {
+    rate_limit::attempt("mail", Limit::per_second(14)).await??;
+
+    next.run().await
 }
 ```
 

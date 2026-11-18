@@ -243,10 +243,10 @@ The handler takes a [`ValidRequest`](validation.md#reading-the-request-with-the-
 <a name="outside-a-request"></a>
 ### Outside a request
 
-Outside a handler, such as in a [queued job](queues.md), match on the result instead of using `??`. When the job is over the limit, it can put itself back on the queue until the limit allows it to run. For example, this job sends at most 14 newsletters a second, which keeps your application under its email provider's sending limit:
+In a [queued job](queues.md), `??` puts the job back on the queue until the limit allows it to run, rather than failing it. For example, this job sends at most 14 newsletters a second, which keeps your application under its email provider's sending limit:
 
 ```rust
-use laravel::queue::{Attempt, Queueable, job};
+use laravel::queue::{Queueable, job};
 use laravel::rate_limit::{self, Limit};
 
 #[derive(Queueable)]
@@ -256,20 +256,34 @@ pub struct SendNewsletter {
 
 #[job(retry_for = 1.hours())]
 impl SendNewsletter {
-    async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
-        match rate_limit::attempt("newsletter", Limit::per_second(14)).await? {
-            Ok(_) => {
-                // Send the newsletter...
-            }
-            Err(too_many) => attempt.release(too_many.retry_after()),
-        }
+    async fn handle(self) -> laravel::Result<()> {
+        rate_limit::attempt("newsletter", Limit::per_second(14)).await??;
+
+        // Send the newsletter...
 
         Ok(())
     }
 }
 ```
 
-A job like this may put itself back on the queue many times before it runs, so give it a `retry_for` time limit rather than a number of tries. To learn more, check out the queues guide's section on [limiting errors](queues.md#limiting-errors).
+A job like this may go back on the queue many times before it runs, so give it a `retry_for` time limit rather than a number of tries. If the limit wouldn't allow the job to run until after its `retry_for` ends, Laravel fails the job right away rather than letting it wait, and records the `TooManyAttempts` error as the reason it failed. To learn more, check out the queues guide's section on [limiting errors](queues.md#limiting-errors).
+
+If you'd like to handle a job over the limit some other way, such as deleting the job, match on the result instead of using `??`:
+
+```rust
+use laravel::queue::Attempt;
+
+async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
+    match rate_limit::attempt("newsletter", Limit::per_second(14)).await? {
+        Ok(_) => {
+            // Send the newsletter...
+        }
+        Err(_) => attempt.delete(),
+    }
+
+    Ok(())
+}
+```
 
 <a name="testing"></a>
 ## Testing

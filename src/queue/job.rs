@@ -66,7 +66,9 @@ pub trait Job: Queueable {
     /// Run the job.
     ///
     /// An error fails the attempt: the worker retries the job after its backoff, or fails it for
-    /// good once it has no tries left.
+    /// good once it has no tries left. A [`TooManyAttempts`](crate::rate_limit::TooManyAttempts)
+    /// error releases the job until the limit allows it instead, or fails it for good when that's
+    /// after its `retry_for`.
     fn handle(self, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send;
 
     /// Clean up once the job has failed for good. It receives a copy restored from the payload,
