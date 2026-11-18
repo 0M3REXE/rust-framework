@@ -162,6 +162,8 @@ pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Resu
 }
 ```
 
+The form declares its `password` field as `laravel::hash::Password` rather than a `String`. A `Password` keeps the plain-text password out of your logs, and fails validation on the field when a password is too long to hash. To learn more, check out the hashing guide's section on [password fields](hashing.md#password-fields).
+
 When the email or password is wrong, `attempt` returns a [validation](validation.md) error. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. If `User` marks a field `#[auth(username)]`, the error goes on that field instead, so give the form field the same name.
 
 On success, `attempt` gives the session a new ID, stores the user in it, and returns the user. `Redirect::intended` sends the user to the page they tried to visit before [`Authenticate`](#redirecting-guests) sent them to log in, or else to the route you give it.
@@ -404,8 +406,6 @@ pub async fn update(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -> lar
 ```
 
 Changing a password logs the user out of every other session and "remember me" cookie, including any an attacker is using. This happens whenever the stored hash changes, even when you store it another way, such as from a console command.
-
-Declare password fields as `laravel::hash::Password`, not `String`. A `Password` keeps the plain text out of your logs, and fails validation on the field when a password is too long to hash, as [Hashing](hashing.md#password-length) describes.
 
 <a name="writing-your-own-provider"></a>
 ## Choosing who can log in

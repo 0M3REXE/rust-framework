@@ -63,7 +63,7 @@ pub fn routes(route: &mut Router) {
 <a name="typed-input"></a>
 ### Defining the input
 
-Next, in the module that holds your post handlers, describe the form's input as a struct. Mark the struct with `#[laravel::form]`, which derives `Deserialize` and `Validate` for it, and put each field's rules in a `#[validate(...)]` attribute. Then take a `Valid<T>` argument as the last argument of your `store` handler:
+Next, in the module that holds your post handlers, describe the form's input as a struct. Mark the struct with `#[laravel::form(fills = Post)]`, which derives `Deserialize` and `Validate` for it and lets you save it to a `Post`, and put each field's rules in a `#[validate(...)]` attribute. Then take a `Valid<T>` argument as the last argument of your `store` handler:
 
 ```rust
 use laravel::model::create;
@@ -71,7 +71,7 @@ use laravel::prelude::*;
 
 use crate::models::Post;
 
-#[laravel::form]
+#[laravel::form(fills = Post)]
 #[validate(anyone)]
 pub struct StorePost {
     #[validate(required, max_length = 255, unique(Post::title))]
@@ -81,7 +81,7 @@ pub struct StorePost {
 }
 
 pub async fn store(Valid(form): Valid<StorePost>) -> laravel::Result<Redirect> {
-    let post = create!(Post { title: &form.title, body: &form.body }).await?;
+    let post = create!(Post { ..form }).await?;
 
     Ok(Redirect::route(show, post.id))
 }
@@ -89,9 +89,12 @@ pub async fn store(Valid(form): Valid<StorePost>) -> laravel::Result<Redirect> {
 
 Your `store` handler only runs when the input fits the struct and passes every rule. If it doesn't, Laravel sends the user back to the form with the errors, and your handler never runs. Laravel checks each field's rules in the order you write them. To learn more about the rules you may use, check out the [available rules](#rules).
 
+<a name="saving-the-input-to-a-model"></a>
+`fills = Post` makes `StorePost` a fill struct for the `Post` model. Each of its fields fills the `Post` column of the same name, and `..form` at the end of `create!` copies the fields into the new post. A fill struct also lists the only columns a request may write. Laravel ignores any submitted field that the struct doesn't declare, so a user can't add `is_admin=1` to the form and change a column you never showed them. To learn more, check out the models guide's section on [fill structs](models.md#fill-structs).
+
 `#[validate(anyone)]` says that anyone who can reach the route may submit the form. Every type you validate from a request must say who may submit it. So a handler that validates a type without `anyone`, `authenticated`, or an [`authorize` function](#authorizing-the-request) doesn't compile. To keep the focus on the rules, the rule examples later on this page leave this attribute out, but your own types need it.
 
-A `String` field accepts only text, and a number field such as `u32` accepts only numbers that fit it, so you don't need rules for the type. Laravel ignores any submitted field that the struct doesn't declare, so a client can't sneak in a field such as `admin`.
+A `String` field accepts only text, and a number field such as `u32` accepts only numbers that fit it, so you don't need rules for the type.
 
 <a name="optional-fields"></a>
 ### Optional fields
@@ -113,7 +116,7 @@ Ordinary rules, such as `max_length` and `date`, skip a field that's missing, bl
 <a name="fields-a-request-may-leave-out"></a>
 ### Fields a request may leave out
 
-An `Option` field can't tell a field the request left out from one it sent empty. An HTML form sends every field, so that's usually fine. A JSON `PATCH` request, or an Inertia form that sends only what changed, leaves out the fields the user didn't touch. There, a missing field means "keep the current value", and `null` means "clear it".
+An `Option` field can't tell a field the request left out from one it sent empty. An HTML form sends every field, so that's usually fine. A JSON `PATCH` request, or an Inertia form that sends only what changed, leaves out the fields the user didn't touch. There, a missing field typically means "keep the current value", and `null` means "clear it".
 
 Declare those fields as `Sometimes<T>`. A field the request leaves out is `Sometimes::Missing`, and validation skips all of its rules, `required` included. A field the request sends is `Sometimes::Present`, and its rules run as usual:
 
@@ -139,7 +142,7 @@ pub struct EditProfile {
 
 So `required` on a `Sometimes` field means "not empty, if sent". A `Sometimes<String>` field that the request sends must hold text, even without `required`. To let a sent field be empty, declare it `Sometimes<Option<String>>`, as `bio` does.
 
-In the handler, match on the field or use its helpers. `present()` returns the sent value as an `Option`, `is_missing()` says whether the request left the field out, and `is_null()` says whether a `Sometimes<Option<T>>` field was sent empty. To save the input to a model, add `fills = User` to `#[laravel::form]`, which skips every `Missing` field. To learn more, check out the models guide's section on [updating only the fields a request sends](models.md#updating-only-the-fields-a-request-sends).
+In the handler, match on the field or use its helpers. `present()` returns the sent value as an `Option`, `is_missing()` says whether the request left the field out, and `is_null()` says whether a `Sometimes<Option<T>>` field was sent empty. When you save a [fill struct](#saving-the-input-to-a-model) to a model, Laravel skips every `Missing` field, so those columns keep their current values. To learn more, check out the models guide's section on [updating only the fields a request sends](models.md#updating-only-the-fields-a-request-sends).
 
 <a name="bail"></a>
 ### Stopping on a field's first failure
@@ -151,7 +154,7 @@ Sometimes you'll want to stop checking a field after its first failure, such as 
 title: String,
 ```
 
-`bail` stops only its own field. Other fields keep validating, so the user still sees every field that needs fixing. When a [presence rule](#presence-and-acceptance) such as `required` fails, Laravel skips the rest of that field's rules even without `bail`. `prohibited` is the exception.
+`bail` stops only its own field. Other fields keep validating, so the user still sees every field that needs fixing. When a [presence rule](#presence-and-acceptance) such as `required` fails, Laravel skips the rest of that field's rules even without `bail`.
 
 <a name="validation-responses"></a>
 ### Validation responses
@@ -177,6 +180,9 @@ The JSON response has a `message` with the first error and a count of the rest, 
 
 <a name="errors-and-old-input"></a>
 ## Displaying errors and old input
+
+> [!NOTE]
+> If your application uses [Inertia](inertia.md#validation-errors), your pages receive each field's first error in the `errors` prop, where Inertia's form helpers read them.
 
 When a form fails validation and Laravel redirects the user back, the errors and the user's input are in the session for the next request. So your form's template can show each field's error next to the field, and fill the field back in with what the user typed. Use `error` to read a field's first error, and `old` to read the value the user submitted. `old` takes a default value as its second argument, for when the user sees the form for the first time:
 
@@ -207,12 +213,9 @@ Your views also receive every error in an `errors` map, keyed by field, so `erro
 
 To see a complete form that shows its errors, check out the templates guide's section on [forms and CSRF](templates.md#forms-and-csrf).
 
-> [!NOTE]
-> If your application uses [Inertia](inertia.md#validation-errors), your pages receive each field's first error in the `errors` prop, where Inertia's form helpers read them.
-
 If you need old input in a handler, [`request.old::<String>("title")`](requests.md#old-input) returns the submitted value as the type you name. It accepts dotted paths, such as `author.name`, and returns `None` when the field wasn't submitted or isn't that type.
 
-Old input never includes passwords or uploaded files, so the user enters those again. Laravel leaves out every [`Password`](hashing.md#password-length) field of the validated type, and any field named `password`, `password_confirmation`, or `current_password`. To keep other fields out of the session, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
+Old input never includes passwords or uploaded files, so the user enters those again. Laravel leaves out every [`Password`](hashing.md#password-fields) field of the validated type, and any field named `password`, `password_confirmation`, or `current_password`. To keep other fields out of the session, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
 
 <a name="pages-with-several-forms"></a>
 ### Pages with several forms
@@ -802,7 +805,7 @@ Rust's regex syntax doesn't support look-around or backreferences.
 | `accepted` | `"yes"`, `"on"`, `"1"`, `1`, `true`, or `"true"` |
 | `declined` | `"no"`, `"off"`, `"0"`, `0`, `false`, or `"false"` |
 
-An empty value is `null`, blank text, or an empty list. Unlike other rules, these rules check fields that are missing or empty. When one fails, Laravel skips the field's later rules. `prohibited` is the exception, so a prohibited field that's also malformed shows both errors. To learn more about rules that only apply when another field has a certain value, such as `required_if`, check out [conditional rules](#conditional-rules).
+An empty value is `null`, blank text, or an empty list. Unlike other rules, these rules check fields that are missing or empty. When one of them fails, Laravel skips the field's later rules. The one rule that doesn't do this is `prohibited`. If a field the user shouldn't have sent is also malformed, the user sees both errors. To learn more about rules that only apply when another field has a certain value, such as `required_if`, check out [conditional rules](#conditional-rules).
 
 Use `accepted` for a checkbox that the user must tick, such as accepting your terms of service. A browser doesn't submit an unchecked checkbox at all, so give an optional checkbox's `bool` field `#[serde(default)]`. Without it, an unchecked box fails with "The newsletter field is required.":
 
@@ -980,6 +983,8 @@ pub struct UpdatePassword {
 ```
 
 The rule fails with "The password is incorrect." for a wrong password and for a guest. Like `ignore = user`, it reads the user from the session or a [request guard](authentication.md).
+
+Declare password fields as `laravel::hash::Password` rather than `String`, as this form does. A `Password` keeps the plain-text password out of your logs, and Laravel never flashes it to the session as old input. To learn more, check out the hashing guide's section on [password fields](hashing.md#password-fields).
 
 <a name="files"></a>
 ### Files
