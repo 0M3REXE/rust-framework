@@ -98,7 +98,7 @@ request.full_url();  // "https://example.com/users/1?tab=posts"
 request.origin();    // "https://example.com"
 request.host();      // "example.com"
 request.is_secure(); // Whether it was made over HTTPS
-request.ip();        // The client's IP address
+request.ip();        // The client's IP address, as an `IpAddr`, such as 203.0.113.5
 
 if request.method() == Method::POST {
     // ...
@@ -320,6 +320,8 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 
 If the input doesn't fit your type, `parse` fails with an [`InvalidInput`](errors.md#invalid-input) error, which names every wrong field with a message such as "The email field is required." Laravel responds to this error as it does to failed validation: it redirects a browser back to the form, and gives other clients a `422` response.
 
+These are the same English messages Laravel's validation rules use. If you'd like to change a message, or give a field a friendlier name, use `Valid<T>` instead. To learn more, check out the validation guide's section on [custom messages and labels](validation.md#custom-messages-and-labels).
+
 <a name="the-raw-body-and-json"></a>
 ### The raw body and JSON
 
@@ -345,7 +347,7 @@ pub async fn import(request: Request) -> laravel::Result<String> {
 
 If the body isn't JSON, `json` fails with a `400` error. If the JSON doesn't fit your type, it fails with a `422` error that names the field, such as "The 1.sku field is required." for a second item with no `sku`.
 
-Sometimes you need the exact bytes the client sent, such as to verify the signature on a webhook from Stripe. For that, use `content`. It returns `None` for a `multipart/form-data` body:
+Sometimes you need the exact bytes the client sent, such as to verify the signature on a webhook from Stripe. For that, use `content`. It returns the body exactly as the client sent it, before Laravel parses it or trims any whitespace. For a JSON body, that's the JSON text, such as `{"name":"  Taylor  "}`. For a URL-encoded form, it's the encoded text, such as `name=++Taylor++`. A request without a body gives you an empty value. For a `multipart/form-data` body, `content` returns `None`, because Laravel saves uploaded files to disk rather than keeping the body in memory:
 
 ```rust
 let payload = request.content().or_abort(400)?;
@@ -372,7 +374,8 @@ To flash input yourself, such as after a check of your own fails, redirect back 
 return Ok(Redirect::back().with_input(request.all()));
 ```
 
-If your application uses [Inertia](inertia.md), you don't need old input. Inertia forms keep the user's input in the browser.
+> [!NOTE]
+> If your application uses [Inertia](inertia.md), you don't need old input. Inertia forms keep the user's input in the browser.
 
 <a name="files"></a>
 ## Files
@@ -394,7 +397,7 @@ pub async fn update(request: Request) -> laravel::Result<Redirect> {
 }
 ```
 
-To check whether the request has a file, use `has_file`. A file input the user left empty uploads nothing, so `has_file` returns `false` for it:
+You may check whether the user uploaded a file with `has_file`. If the user didn't choose a file before submitting the form, `has_file` returns `false`:
 
 ```rust
 if request.has_file("avatar") {
@@ -426,29 +429,54 @@ let content_type = avatar.content_type(); // Some("image/png")
 let extension = avatar.extension();       // Some("png")
 ```
 
-Laravel detects `content_type` and `extension` from the file's contents, not from the name the user gave it. They're `None` for formats Laravel doesn't recognize, such as plain text.
+Laravel determines `content_type` and `extension` by reading the first few bytes of the file, not by trusting the name the user gave it. Most formats, such as PNG images and PDFs, begin with a recognizable signature. Text formats, such as CSV and plain text files, don't have one, so both methods return `None` for them. To accept a CSV upload, check its name with the `extensions` rule instead, as the validation guide's section on [files](validation.md#files) shows.
 
 > [!WARNING]
 > `client_name`, `client_extension`, and `client_content_type` return what the user's browser claimed. Never trust them to decide what a file is, and never use the client name as a path.
 
-To read the file yourself, such as to import the rows of a CSV, use `bytes` to read its contents, or `path` to find the temporary file on disk:
+Sometimes you'll want to read an uploaded file's contents yourself, such as to import the contacts in a CSV file. For a small file, `bytes` reads the whole file into memory. For example, this handler reads each row of an uploaded CSV:
 
 ```rust
-let contents = avatar.bytes().await?; // Vec<u8>
-let path = avatar.path();             // &Path
+use laravel::prelude::*;
+
+pub async fn import(request: Request) -> laravel::Result<Redirect> {
+    let contacts = request.file("contacts").or_abort(422)?;
+
+    let bytes = contacts.bytes().await?;
+    let contents = String::from_utf8_lossy(&bytes);
+
+    for row in contents.lines() {
+        // Import the contact...
+    }
+
+    Ok(Redirect::back())
+}
+```
+
+For a large file, you may not want to load it all into memory at once. Laravel saves each upload to a temporary file, and `path` returns where that file is, so you may pass it to a library that reads the file itself, such as a CSV parser:
+
+```rust
+let path = contacts.path(); // &Path
 ```
 
 <a name="keeping-uploaded-files"></a>
 ### Keeping uploaded files
 
-Laravel saves each upload in a temporary directory, and deletes it once the request is done. To keep an upload, copy it to a [filesystem disk](filesystem.md). `store` generates a unique filename, and `store_as` uses the name you give it:
+Laravel saves each upload in a temporary directory, and deletes it once the request is done. To keep an upload, store it on one of your [filesystem disks](filesystem.md) with `store`. Pass the directory to store the file in, and Laravel gives the file a unique, randomly generated name:
 
 ```rust
 let path = avatar.store("avatars").disk("public").await?;
+```
+
+`store` returns the file's path on the disk, which you may save in your database to find the file again later. If you leave out `.disk(..)`, Laravel stores the file on your default disk.
+
+If you'd like to choose the file's name yourself, use `store_as` and pass the name after the directory:
+
+```rust
 let path = avatar.store_as("avatars", "profile.png").disk("public").await?;
 ```
 
-Both return the file's path on the disk, which you may save in your database. If you leave out `.disk(..)`, Laravel uses your default disk.
+To learn more about storing uploads, such as validating an upload first, check out the file storage guide's section on [file uploads](filesystem.md#file-uploads).
 
 <a name="input-in-middleware"></a>
 ## Input in middleware
