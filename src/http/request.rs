@@ -753,6 +753,25 @@ impl Request {
         crate::auth::Auth::<U>::of(&self.parts).await?.user().await
     }
 
+    /// Whether a user is logged in: one that a [request guard](crate::auth::RequestGuard)
+    /// authenticated, or else the session guard's. Unlike [`user`](Self::user), it doesn't need the
+    /// user's type.
+    ///
+    /// ```no_run
+    /// # async fn example(request: laravel::http::Request) -> laravel::Result<()> {
+    /// if request.authenticated().await? {
+    ///     // ...
+    /// }
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails when the session guard can't load the user, such as when its provider's query fails.
+    pub async fn authenticated(&self) -> Result<bool> {
+        Ok(crate::auth::request_user_id(self).await?.is_some())
+    }
+
     /// Whether the policy method allows the request's user the action, as
     /// [`Authorizable::can`](crate::auth::Authorizable::can) does. A guest is denied unless the
     /// method takes an `Option<&User>`.

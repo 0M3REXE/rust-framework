@@ -273,6 +273,10 @@ async fn me(user: Authenticated<User>) -> String {
 }
 
 /// Asks for the user three ways, which share one lookup.
+async fn logged_in(request: Request) -> laravel::Result<String> {
+    Ok(request.authenticated().await?.to_string())
+}
+
 async fn whoami(
     auth: Auth<User>,
     Authenticated(user): Authenticated<User>,
@@ -469,6 +473,7 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
                 });
                 route.get("/verify-email/{id}/{hash}", verify_email);
                 route.get("/whoami", whoami);
+                route.get("/logged-in", logged_in);
                 route.post("/logout-and-ask", logout_and_ask);
                 route
                     .middleware(AskForTheUser)
@@ -497,6 +502,7 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
                 route.middleware(Authenticate::via::<EmailTokens>()).group(|route| {
                     route.get("/me", me);
                     route.post("/logout", api_logout);
+                    route.get("/logged-in", logged_in);
                 });
             });
             routing.routes(|route| {
@@ -1097,6 +1103,23 @@ async fn request_guards_authenticate_routes_without_a_session() {
         .await
         .assert_unauthorized();
     app.get("/api/me").await.assert_unauthorized();
+}
+
+#[tokio::test]
+async fn the_request_says_whether_a_user_is_logged_in() {
+    let (app, users) = with_taylor().await;
+
+    app.get("/logged-in").await.assert_ok().assert_see("false");
+    app.get("/logged-in")
+        .acting_as(&users.get("taylor@example.com"))
+        .await
+        .assert_ok()
+        .assert_see("true");
+    app.get("/api/logged-in")
+        .header("authorization", "Bearer taylor@example.com")
+        .await
+        .assert_ok()
+        .assert_see("true");
 }
 
 #[tokio::test]
