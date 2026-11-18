@@ -166,7 +166,7 @@ impl Urls {
                 url,
                 serde_urlencoded::from_str::<Vec<(String, String)>>(query).unwrap_or_default(),
             ),
-            None => (context.as_ref().map_or("/", Context::root).to_owned(), Vec::new()),
+            None => (context.as_ref().map_or("/", Context::origin).to_owned(), Vec::new()),
         };
 
         Self {

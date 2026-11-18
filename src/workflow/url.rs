@@ -102,7 +102,7 @@ pub fn webhook_url(token: impl Into<String>) -> Result<ResumeUrl> {
 #[must_use]
 pub struct ResumeUrl {
     config: Arc<Config>,
-    root: String,
+    origin: String,
     path: String,
     token: String,
     value: Option<String>,
@@ -113,7 +113,7 @@ impl ResumeUrl {
     fn new(context: &Context, token: String, value: Option<String>) -> Self {
         Self {
             config: Arc::clone(context.config()),
-            root: context.root().to_owned(),
+            origin: context.origin().to_owned(),
             path: PATH.to_owned(),
             token,
             value,
@@ -174,18 +174,18 @@ impl ResumeUrl {
         T: TakesResume,
     {
         let context = Context::expect("laravel::workflow::ResumeUrl::respond()");
-        let Destination { root, path } =
+        let Destination { origin, path } =
             context
                 .routes()
-                .destination(HandlerId::of(handler), parameters.into_params(), context.root())?;
-        self.root = root;
+                .destination(HandlerId::of(handler), parameters.into_params(), context.origin())?;
+        self.origin = origin;
         self.path = path;
 
         Ok(self)
     }
 
     fn check(&self) -> Result<()> {
-        signed::sign_path(&self.config.app, &self.root, &self.path).map(drop)
+        signed::sign_path(&self.config.app, &self.origin, &self.path).map(drop)
     }
 }
 
@@ -203,7 +203,7 @@ impl fmt::Display for ResumeUrl {
         let path = format!("{}{separator}{query}", self.path);
 
         // The constructors checked that the application has a key to sign with...
-        f.write_str(&signed::sign_path(&self.config.app, &self.root, &path).map_err(|_| fmt::Error)?)
+        f.write_str(&signed::sign_path(&self.config.app, &self.origin, &path).map_err(|_| fmt::Error)?)
     }
 }
 

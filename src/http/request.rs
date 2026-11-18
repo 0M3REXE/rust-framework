@@ -429,31 +429,31 @@ impl Request {
 
     /// The URL without the query string, such as `https://example.com/users`.
     pub fn url(&self) -> String {
-        format!("{}{}", self.root(), self.path())
+        format!("{}{}", self.origin(), self.path())
     }
 
     /// The URL with the query string, such as `https://example.com/users?page=2`.
     pub fn full_url(&self) -> String {
         let path_and_query = self.uri().path_and_query().map_or("/", |path| path.as_str());
 
-        format!("{}{path_and_query}", self.root())
+        format!("{}{path_and_query}", self.origin())
     }
 
     /// The scheme and host, with any port, such as `https://example.com`, as a trusted proxy
     /// reports them.
-    pub fn root(&self) -> String {
-        root(self.headers(), self.uri())
+    pub fn origin(&self) -> String {
+        origin(self.headers(), self.uri())
     }
 
     /// The host the request was made to, without its port, such as
     /// `example.com`, as a trusted proxy reports it.
     pub fn host(&self) -> String {
-        crate::http::middleware::hosts::host_of(&self.root()).to_owned()
+        crate::http::middleware::hosts::host_of(&self.origin()).to_owned()
     }
 
     /// Whether the request was made over HTTPS, as a trusted proxy reports it.
     pub fn is_secure(&self) -> bool {
-        self.root().starts_with("https://")
+        self.origin().starts_with("https://")
     }
 
     /// The URL with the given query parameters added, replacing any with the same names, for
@@ -517,7 +517,7 @@ impl Request {
     pub(crate) fn validate_signature(&self, ignore: &[String]) -> std::result::Result<(), InvalidSignature> {
         signed::verify(
             &config_of(&self.parts.extensions).app,
-            &self.root(),
+            &self.origin(),
             self.path(),
             self.uri().query(),
             ignore,
@@ -1362,7 +1362,7 @@ fn object(value: impl Serialize) -> Result<Map<String, Value>> {
 /// such as `example.com:@evil.com` would otherwise pass for `example.com` in
 /// [`TrustHosts`](crate::http::middleware::TrustHosts) while every URL built
 /// from it pointed at `evil.com`.
-pub fn root(headers: &HeaderMap, uri: &Uri) -> String {
+pub fn origin(headers: &HeaderMap, uri: &Uri) -> String {
     let forwarded = |name: &str| {
         headers
             .get(name)
@@ -1481,7 +1481,7 @@ mod tests {
         headers.insert(header::HOST, "example.com:@evil.com".parse().unwrap());
         headers.insert("x-forwarded-proto", "javascript".parse().unwrap());
 
-        assert_eq!(root(&headers, &Uri::from_static("/")), "http://localhost");
+        assert_eq!(origin(&headers, &Uri::from_static("/")), "http://localhost");
     }
 
     async fn json_request() -> Request {
@@ -1614,6 +1614,6 @@ mod tests {
         headers.insert("x-forwarded-proto", "https, http".parse().unwrap());
         headers.insert("x-forwarded-host", "example.com, internal".parse().unwrap());
 
-        assert_eq!(root(&headers, &Uri::from_static("/")), "https://example.com");
+        assert_eq!(origin(&headers, &Uri::from_static("/")), "https://example.com");
     }
 }

@@ -113,7 +113,7 @@ pub(crate) struct App {
 }
 
 pub(crate) struct RequestState {
-    root: String,
+    origin: String,
     /// The request's path, without its query or a trailing slash.
     path: String,
     /// The request's query, still percent-encoded and without its `?`.
@@ -132,11 +132,11 @@ pub(crate) struct RequestState {
 
 impl RequestState {
     /// The state of a request, once the kernel has trimmed its path's trailing slash.
-    pub(crate) fn new(request: &axum::extract::Request, root: String) -> Self {
+    pub(crate) fn new(request: &axum::extract::Request, origin: String) -> Self {
         let headers = request.headers();
 
         Self {
-            root,
+            origin,
             path: request.uri().path().to_owned(),
             query: request.uri().query().unwrap_or_default().to_owned(),
             referer: headers
@@ -489,18 +489,21 @@ impl Context {
         }
     }
 
-    pub(crate) fn root(&self) -> &str {
+    pub(crate) fn origin(&self) -> &str {
         self.state
             .request
             .as_ref()
-            .map_or(&self.state.app.config.app.url, |request| &request.root)
+            .map_or(&self.state.app.config.app.url, |request| &request.origin)
     }
 
     /// The current page's URL without its query, and its query, or `None` outside a request.
     pub(crate) fn page(&self) -> Option<(String, &str)> {
         let request = self.state.request.as_ref()?;
 
-        Some((crate::routing::url::join(&request.root, &request.path), &request.query))
+        Some((
+            crate::routing::url::join(&request.origin, &request.path),
+            &request.query,
+        ))
     }
 
     pub(crate) fn head_config(&self) -> &HeadConfig {
@@ -601,7 +604,7 @@ impl App {
 impl fmt::Debug for Context {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Context")
-            .field("root", &self.root())
+            .field("origin", &self.origin())
             .field("referer", &self.referer())
             .finish_non_exhaustive()
     }
