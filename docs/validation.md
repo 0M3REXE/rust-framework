@@ -3,6 +3,7 @@
 - [Introduction](#introduction)
 - [Validation quickstart](#validation-quickstart)
     - [Defining the input](#typed-input)
+    - [Handling the request](#handling-the-request)
     - [Optional fields](#optional-fields)
     - [Fields a request may leave out](#fields-a-request-may-leave-out)
     - [Stopping on a field's first failure](#bail)
@@ -12,7 +13,6 @@
 - [Authorization and rules from the request](#request-hooks)
     - [Authorizing the request](#authorizing-the-request)
     - [Adding rules from the request](#adding-rules-from-the-request)
-    - [Reading the request with the input](#reading-the-request-with-the-input)
 - [Validating in a handler](#validating-in-a-handler)
     - [Adding rules in the handler](#adding-rules-in-the-handler)
     - [Adding errors after validation](#adding-errors-after-validation)
@@ -63,10 +63,9 @@ pub fn routes(route: &mut Router) {
 <a name="typed-input"></a>
 ### Defining the input
 
-Next, in the module that holds your post handlers, describe the form's input as a struct. Mark the struct with `#[laravel::form(fills = Post)]`, which derives `Deserialize` and `Validate` for it and lets you save it to a `Post`, and put each field's rules in a `#[validate(...)]` attribute. Then take a `Valid<T>` argument as the last argument of your `store` handler:
+Next, in the module that holds your post handlers, describe the form's input as a struct. Mark the struct with `#[laravel::form(fills = Post)]`, which derives `Deserialize` and `Validate` for it and lets you save it to a `Post`. Then put each field's rules in a `#[validate(...)]` attribute:
 
 ```rust
-use laravel::model::create;
 use laravel::prelude::*;
 
 use crate::models::Post;
@@ -79,6 +78,24 @@ pub struct StorePost {
     #[validate(required)]
     body: String,
 }
+```
+
+Laravel checks each field's rules in the order you write them. To learn more about the rules you may use, check out the [available rules](#rules).
+
+`#[validate(anyone)]` says that anyone who can reach the route may submit the form. Every type you validate from a request must say who may submit it. So a handler that validates a type without `anyone`, `authenticated`, or an [`authorize` function](#authorizing-the-request) doesn't compile. To keep the focus on the rules, the rule examples later on this page leave this attribute out, but your own types need it.
+
+A `String` field accepts only text, and a number field such as `u32` accepts only numbers that fit it, so you don't need rules for the type.
+
+<a name="handling-the-request"></a>
+### Handling the request
+
+Now take a `Valid<T>` argument in your `store` handler. It must be the handler's last argument, because it reads the request's body:
+
+```rust
+use laravel::model::create;
+use laravel::prelude::*;
+
+use crate::models::Post;
 
 pub async fn store(Valid(form): Valid<StorePost>) -> laravel::Result<Redirect> {
     let post = create!(Post { ..form }).await?;
@@ -87,14 +104,27 @@ pub async fn store(Valid(form): Valid<StorePost>) -> laravel::Result<Redirect> {
 }
 ```
 
-Your `store` handler only runs when the input fits the struct and passes every rule. If it doesn't, Laravel sends the user back to the form with the errors, and your handler never runs. Laravel checks each field's rules in the order you write them. To learn more about the rules you may use, check out the [available rules](#rules).
+Your `store` handler only runs when the input fits the struct and passes every rule. If it doesn't, Laravel sends the user back to the form with the errors, and your handler never runs.
 
 <a name="saving-the-input-to-a-model"></a>
 `fills = Post` makes `StorePost` a fill struct for the `Post` model. Each of its fields fills the `Post` column of the same name, and `..form` at the end of `create!` copies the fields into the new post. A fill struct also lists the only columns a request may write. Laravel ignores any submitted field that the struct doesn't declare, so a user can't add `is_admin=1` to the form and change a column you never showed them. To learn more, check out the models guide's section on [fill structs](models.md#fill-structs).
 
-`#[validate(anyone)]` says that anyone who can reach the route may submit the form. Every type you validate from a request must say who may submit it. So a handler that validates a type without `anyone`, `authenticated`, or an [`authorize` function](#authorizing-the-request) doesn't compile. To keep the focus on the rules, the rule examples later on this page leave this attribute out, but your own types need it.
+<a name="reading-the-request-with-the-input"></a>
+`Valid<T>` and `Request` both read the request's body, so a handler can't take both. If your handler needs the request too, take a `ValidRequest<T>` as its last argument instead. It validates `T` as `Valid<T>` does, and its `into_parts` method returns the input and the request. For example, if your `posts` table has an `ip_address` column for moderating spam, this handler records the address each post came from:
 
-A `String` field accepts only text, and a number field such as `u32` accepts only numbers that fit it, so you don't need rules for the type.
+```rust
+use laravel::validation::ValidRequest;
+
+pub async fn store(input: ValidRequest<StorePost>) -> laravel::Result<Redirect> {
+    let (form, request) = input.into_parts();
+
+    let post = create!(Post { ip_address: request.ip().to_string(), ..form }).await?;
+
+    Ok(Redirect::route(show, post.id))
+}
+```
+
+If you only need to read the input, you don't need `into_parts`. You may read the input's fields through the `ValidRequest` itself, as in `input.title`, and its `request` method returns the request.
 
 <a name="optional-fields"></a>
 ### Optional fields
@@ -382,55 +412,39 @@ pub struct UpdatePost {
 }
 ```
 
-On a route such as `PUT /posts/{post}`, Laravel finds the post and checks `PostPolicy::update` for the current user. A denial gets the policy's response, such as a `403` with its message. The handler may take `post: Post` for the same post without another query. For a method without a record, leave out the arguments, as in `authorize(PostPolicy::create)`. To learn more, check out the authorization guide's section on [authorizing a form](authorization.md#authorizing-a-form).
-
-A type with `#[validate(authorize(..))]` can't have a `rules` function. When it needs one, implement `ValidatesRequest` yourself and call `request.authorize(..)` in `authorize`.
+On a route such as `PUT /posts/{post}`, Laravel finds the post and checks `PostPolicy::update` for the current user. A denial gets the policy's response, such as a `403` with its message. For a method without a record, leave out the arguments, as in `authorize(PostPolicy::create)`. To learn more, check out the authorization guide's section on [authorizing a form](authorization.md#authorizing-a-form).
 
 <a name="adding-rules-from-the-request"></a>
 ### Adding rules from the request
 
-`rules` receives the request and the rules declared on the struct, and returns the rules to validate with. Always build on the `rules` argument. If you start from `Rules::new()` instead, Laravel drops the rules declared on the struct.
-
-To read a route parameter in `rules`, use [`route_as`](routing.md#accessing-the-current-route). A parameter that doesn't parse, such as `/teams/omega` for an `i64`, returns a `404`:
+Sometimes a rule needs a record that the URL names. For example, say customers order a product at `POST /products/{product}/orders`, and each `Product` has a `stock` column. An order shouldn't ask for more than the product has in stock. To find the product in your `rules` function, call `request.model` with the route parameter's name:
 
 ```rust
-async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
-    let team: i64 = request.route_as("team")?;
-
-    Ok(rules.field("name", [Rule::unique(Team::name).ignore(team)]))
-}
-```
-
-For this common case, you may write the shorter `unique(Team::name, ignore = route("team"))` attribute instead, as the [ignoring a row](#ignoring-a-row) section shows.
-
-<a name="reading-the-request-with-the-input"></a>
-### Reading the request with the input
-
-`Valid<T>` and `Request` both read the request body, so a handler can't take both. When a handler needs the request too, take a `ValidRequest<T>` as its last argument instead. It validates `T` as `Valid<T>` does. You may read the input's fields through it, and its `request` method returns the request:
-
-```rust
-use laravel::auth::Auth;
 use laravel::prelude::*;
-use laravel::validation::ValidRequest;
+use laravel::validation::{Rule, Rules, ValidatesRequest};
 
-pub async fn login(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Result<Redirect> {
-    let ip = login.request().ip();
+use crate::models::Product;
 
-    // Count the attempt for this email address and IP address...
+#[laravel::form]
+pub struct StoreOrder {
+    #[validate(required, min_value = 1)]
+    quantity: u32,
+}
 
-    auth.attempt(&login.email, &login.password).await?;
+impl ValidatesRequest for StoreOrder {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        Ok(request.authenticated().await?)
+    }
 
-    Ok(Redirect::route(dashboard::show, ()))
+    async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        let product: Product = request.model("product").await?;
+
+        Ok(rules.field("quantity", [Rule::max_value(product.stock)]))
+    }
 }
 ```
 
-To learn more about limiting failed logins by email address and IP address, check out the rate limiting guide's section on [counting only some attempts](rate-limiting.md#counting-only-some-attempts).
-
-If you need to own the input's fields, such as to move them into a model, split the `ValidRequest` with `into_parts`, which returns the input and the request:
-
-```rust
-let (form, request) = login.into_parts();
-```
+If no product has the ID in the URL, the request gets a `404`. Laravel finds the product once per request, so your handler may also take a `product: Product` argument without another query.
 
 <a name="validating-in-a-handler"></a>
 ## Validating in a handler
