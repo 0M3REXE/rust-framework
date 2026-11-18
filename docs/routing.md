@@ -40,6 +40,16 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
+A closure may also ask for what it needs through its arguments, and Laravel provides them when the request comes in. For example, a closure that takes a `User` receives the user whose ID is in the URI, so a request to `/users/1` returns the name of user 1. If no user has that ID, Laravel responds with a `404` page instead:
+
+```rust
+use crate::models::User;
+
+pub fn routes(route: &mut Router) {
+    route.get("/users/{user}", async |user: User| user.name);
+}
+```
+
 Closures are handy for a quick page, but as your application grows, a route file full of them gets hard to read, since every page's logic sits in one place. So most routes point at a [handler](handlers.md) instead: an async function in its own module under `src/http/handlers`. The route file stays a short list of URIs, and each handler holds the code for one page. A handler's arguments are extractors, such as the [request](requests.md), a [service](container.md), or [route parameters](#route-parameters), and it returns a [response](responses.md):
 
 ```rust
