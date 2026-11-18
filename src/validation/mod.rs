@@ -1309,7 +1309,7 @@ where
 /// }
 ///
 /// async fn login(login: ValidRequest<Login>) -> String {
-///     format!("{}|{}", login.email, login.request().ip().map(|ip| ip.to_string()).unwrap_or_default())
+///     format!("{}|{}", login.email, login.request().ip())
 /// }
 /// ```
 #[derive(Debug)]

@@ -1,6 +1,6 @@
 use std::error::Error as StdError;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use axum::body::Body;
@@ -552,13 +552,16 @@ impl Request {
 
     /// The client's IP address, as a [trusted proxy](crate::http::MiddlewareConfig::trust_proxies)
     /// reports it, or else the peer the server is talking to. An IPv4 address is IPv4, even when
-    /// a server listening on `::` sees it as IPv6, such as `::ffff:203.0.113.5`. `None` when the
-    /// server doesn't know the peer, as for a request built by hand.
-    pub fn ip(&self) -> Option<std::net::IpAddr> {
-        self.extension::<TrustedClient>().map(|client| client.0).or_else(|| {
-            self.extension::<ConnectInfo<SocketAddr>>()
-                .map(|info| info.0.ip().to_canonical())
-        })
+    /// a server listening on `::` sees it as IPv6, such as `::ffff:203.0.113.5`. `0.0.0.0` when
+    /// the server doesn't know the peer, as for a request built by hand.
+    pub fn ip(&self) -> IpAddr {
+        self.extension::<TrustedClient>()
+            .map(|client| client.0)
+            .or_else(|| {
+                self.extension::<ConnectInfo<SocketAddr>>()
+                    .map(|info| info.0.ip().to_canonical())
+            })
+            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
     }
 
     /// A cookie's value, as the browser sent it. On routes in the `web` group, values are already

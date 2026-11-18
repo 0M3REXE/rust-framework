@@ -110,12 +110,9 @@ impl Throttle {
                 Some(id) => {
                     let _ = write!(key, "|user:{id}");
                 }
-                None => match request.ip() {
-                    Some(ip) => {
-                        let _ = write!(key, "|ip:{ip}");
-                    }
-                    None => key.push_str("|ip:unknown"),
-                },
+                None => {
+                    let _ = write!(key, "|ip:{}", request.ip());
+                }
             },
         }
 
