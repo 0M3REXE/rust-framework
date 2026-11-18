@@ -181,7 +181,7 @@ use laravel::rate_limit::TooManyAttempts;
 <a name="limiting-your-own-code"></a>
 ## Limiting your own code
 
-Not everything you want to limit is a whole route. For example, you might let each user send 5 messages a minute from a handler that does other work too, or limit how fast a job calls an outside API. For these, call the functions in `laravel::rate_limit` yourself. Each one takes a key and a `Limit`. The key is any string you choose that names what you're counting, such as `messages:` followed by the user's ID.
+Not everything you want to limit is a whole route. For example, you might let each user send 5 messages a minute from a handler that does other work too, or limit how fast a job calls an outside API. For these, call the functions in `laravel::rate_limit` yourself. Each one takes a key, which is any string you choose that names what you're counting, such as `messages:` followed by the user's ID. Each key keeps one count, so to count the same thing against two limits, such as a limit per minute and a limit per day, use a different key for each limit.
 
 `attempt` counts one attempt and tells you whether it's within the limit. It returns two nested results. The outer one reports a problem reaching the cache, and the inner one is `Ok` with a `Quota` when the attempt is allowed, or `Err` with a `TooManyAttempts` when it isn't. In a handler, `??` unwraps both, so an attempt over the limit becomes the same `429` response that `Throttle` sends:
 
@@ -232,7 +232,7 @@ pub async fn login(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
         return Err(error);
     }
 
-    rate_limit::clear(&key, limit).await?;
+    rate_limit::clear(&key).await?;
 
     Ok(Redirect::intended(dashboard::show, ()))
 }
@@ -293,6 +293,7 @@ async fn messages_are_throttled(app: Application) {
         .assert_error::<TooManyAttempts>();
 
     app.travel(2.minutes());
+
     app.post("/messages").await.assert_ok();
 }
 ```
