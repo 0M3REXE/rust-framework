@@ -235,6 +235,10 @@ enum Kind {
     DateEquals(String),
     After(String),
     AfterOrEqual(String),
+    AfterToday,
+    TodayOrAfter,
+    BeforeToday,
+    TodayOrBefore,
     Before(String),
     BeforeOrEqual(String),
 
@@ -636,6 +640,53 @@ impl Rule {
     /// ```
     pub fn after_or_equal(field: impl Into<String>) -> Self {
         Self(Kind::AfterOrEqual(field.into()))
+    }
+
+    /// Require a date after today. Today is the current date in UTC, as
+    /// [`laravel::time::today`](crate::time::today) returns it. A timestamp accepted by
+    /// [`Rule::datetime`] compares by its date in UTC. A value that's neither fails with the
+    /// `date` message.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("starts_on", [Rule::after_today()]);
+    /// ```
+    #[must_use]
+    pub const fn after_today() -> Self {
+        Self(Kind::AfterToday)
+    }
+
+    /// Require today's date or a later one, compared as [`Rule::after_today`] compares.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("starts_on", [Rule::today_or_after()]);
+    /// ```
+    #[must_use]
+    pub const fn today_or_after() -> Self {
+        Self(Kind::TodayOrAfter)
+    }
+
+    /// Require a date before today, compared as [`Rule::after_today`] compares.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("born_on", [Rule::before_today()]);
+    /// ```
+    #[must_use]
+    pub const fn before_today() -> Self {
+        Self(Kind::BeforeToday)
+    }
+
+    /// Require today's date or an earlier one, compared as [`Rule::after_today`] compares.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("paid_on", [Rule::today_or_before()]);
+    /// ```
+    #[must_use]
+    pub const fn today_or_before() -> Self {
+        Self(Kind::TodayOrBefore)
     }
 
     /// Require a date or timestamp before another submitted field of the same kind.
@@ -1611,6 +1662,10 @@ impl Kind {
             Self::DateEquals(other) => dates::compare(field, other, "date_equals", Ordering::is_eq),
             Self::After(other) => dates::compare(field, other, "after", Ordering::is_gt),
             Self::AfterOrEqual(other) => dates::compare(field, other, "after_or_equal", Ordering::is_ge),
+            Self::AfterToday => dates::against_today(field, "after_today", Ordering::is_gt),
+            Self::TodayOrAfter => dates::against_today(field, "today_or_after", Ordering::is_ge),
+            Self::BeforeToday => dates::against_today(field, "before_today", Ordering::is_lt),
+            Self::TodayOrBefore => dates::against_today(field, "today_or_before", Ordering::is_le),
             Self::Before(other) => dates::compare(field, other, "before", Ordering::is_lt),
             Self::BeforeOrEqual(other) => dates::compare(field, other, "before_or_equal", Ordering::is_le),
 
@@ -1723,6 +1778,10 @@ impl Kind {
             | Self::DateEquals(_)
             | Self::After(_)
             | Self::AfterOrEqual(_)
+            | Self::AfterToday
+            | Self::TodayOrAfter
+            | Self::BeforeToday
+            | Self::TodayOrBefore
             | Self::Before(_)
             | Self::BeforeOrEqual(_)
             | Self::MinItems(_)
