@@ -25,6 +25,8 @@ pub(super) struct Target<'a> {
     pub(super) field: &'a syn::Field,
     /// The checked value's type, without `Option`.
     pub(super) ty: &'a Type,
+    /// The Rust names of the struct's fields, which rules that name another field may reference.
+    pub(super) fields: &'a [String],
 }
 
 impl Target<'_> {

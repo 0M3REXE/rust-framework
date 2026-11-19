@@ -51,8 +51,10 @@
 //!
 //! Rules that name another field, such as `required_if`, `gte`, and `after`, resolve it relative to
 //! the object that declares the rule, so in a list of objects they stay within the same entry.
-//! Dotted names reach into children, and wildcards don't expand. Use the primary serde name. Declared
-//! aliases of fields in the same struct also resolve, and the primary name wins. `required_if` does
+//! Dotted names reach into children, and wildcards don't expand. In `#[validate(...)]`, name fields
+//! by their Rust names: the derive resolves each name to the field's input name, after serde renames,
+//! and a name that isn't a field of the struct doesn't compile. [`Rules`] built by hand name fields
+//! by their input names. `required_if` does
 //! nothing when the referenced field is missing, while other value conditions treat a missing
 //! reference as null. Numeric and date comparisons fail when the reference is missing, null, or
 //! malformed.
@@ -208,9 +210,14 @@ pub mod __private {
     pub trait ValidatedChildren {
         fn nested(&self, rules: Rules, name: &'static str) -> Rules;
         fn each(&self, rules: Rules, name: &'static str, nullable_items: bool) -> Rules;
+        fn input_path(&self, path: &str) -> String;
     }
 
     impl<T: Validate> ValidatedChildren for Children<T> {
+        fn input_path(&self, path: &str) -> String {
+            T::__input_path(path)
+        }
+
         fn nested(&self, rules: Rules, name: &'static str) -> Rules {
             rules.nested::<T>(name)
         }
@@ -228,9 +235,14 @@ pub mod __private {
     pub trait UnvalidatedChildren {
         fn nested(&self, rules: Rules, name: &'static str) -> Rules;
         fn each(&self, rules: Rules, name: &'static str, nullable_items: bool) -> Rules;
+        fn input_path(&self, path: &str) -> String;
     }
 
     impl<T> UnvalidatedChildren for &Children<T> {
+        fn input_path(&self, path: &str) -> String {
+            path.to_owned()
+        }
+
         fn nested(&self, rules: Rules, _: &'static str) -> Rules {
             rules
         }
@@ -273,6 +285,15 @@ pub trait Validate {
     fn lenient() -> bool {
         false
     }
+
+    /// The input path of a path of Rust field names, such as `shippingAddress.postalCode` for
+    /// `shipping_address.postal_code` in a type with `#[serde(rename_all = "camelCase")]`. The derive
+    /// uses it to resolve the fields its rules name. A segment it doesn't know stays as written.
+    #[doc(hidden)]
+    #[must_use]
+    fn __input_path(path: &str) -> String {
+        path.to_owned()
+    }
 }
 
 impl<T: Validate> Validate for Box<T> {
@@ -286,6 +307,10 @@ impl<T: Validate> Validate for Box<T> {
 
     fn lenient() -> bool {
         T::lenient()
+    }
+
+    fn __input_path(path: &str) -> String {
+        T::__input_path(path)
     }
 }
 

@@ -1078,3 +1078,37 @@ async fn typed_fields_check_their_format_without_a_rule() {
         })
     );
 }
+
+#[derive(Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[expect(dead_code, reason = "the test checks only the declared rules")]
+struct ShippingAddress {
+    country_code: String,
+    #[validate(required_if("country_code", "US"))]
+    postal_code: Option<String>,
+}
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+#[serde(rename_all = "camelCase")]
+#[expect(dead_code, reason = "the test checks only the declared rules")]
+struct CheckoutForm {
+    shipping_address: ShippingAddress,
+    #[validate(required_if("shipping_address.country_code", "US"))]
+    phone_number: Option<String>,
+}
+
+#[tokio::test]
+async fn field_references_name_rust_fields_and_reach_renamed_input() {
+    let input = json!({ "shippingAddress": { "countryCode": "US" } });
+
+    assert_eq!(
+        errors(CheckoutForm::declared_rules(), input).await,
+        json!({
+            "shippingAddress.postalCode": [
+                "The shipping address.postal code field is required when shipping address.country code is US."
+            ],
+            "phoneNumber": ["The phone number field is required when shipping address.country code is US."],
+        })
+    );
+}
