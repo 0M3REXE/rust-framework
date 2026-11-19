@@ -33,7 +33,6 @@
 - [Custom messages and labels](#custom-messages-and-labels)
 - [Custom rules](#custom-rules)
     - [Asynchronous checks](#async-rules)
-    - [Writing rules by hand](#writing-rules-by-hand)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -1396,15 +1395,6 @@ pub struct StoreTickets {
 
 The `invalid` message only replaces the message for a value that doesn't fit the field's type. Failures of the rules you declare, such as `required` or `max_length`, keep their own messages.
 
-When you [write rules by hand](#writing-rules-by-hand), set labels and messages on `Rules`:
-
-```rust
-Rules::new()
-    .field("email", [Rule::required(), Rule::string(), Rule::email()])
-    .label("email", "email address")
-    .message("email", "required", "Please enter your :attribute.")
-```
-
 <a name="custom-rules"></a>
 ## Custom rules
 
@@ -1431,18 +1421,50 @@ pub struct StoreArticle {
 }
 ```
 
-A custom rule is any Rust expression, such as `Slug`, `my_package::Slug`, or `Slug::new().max_length(50)`. When you write rules by hand, wrap it with `Rule::custom(Slug)`.
+A custom rule is any Rust expression, such as `Slug`, `my_package::Slug`, or `Slug::new().max_length(50)`. To add one in code, such as in a [`rules` function](#adding-rules-from-the-request), wrap it with `Rule::custom(Slug)`.
 
 `Field` gives the rule what it needs to check:
 
 - `value` is the submitted value, or `None` when the field is missing.
 - `name` is the field's path, such as `items.7.slug`.
-- `get("other")` reads another field of the same struct.
-- `input` is the whole request's input.
+- `get("other")` reads another field of the same struct, or `None` when the request didn't send it. In a list of addresses, `get("country")` reads the same address's country. Use "dot" notation to reach into a nested object, as in `get("shipping.country")`.
+- `input` is the whole request's input, for reading a field outside the current object, such as a top-level field from inside a list entry.
 
-Return `Ok(())` to accept the value, or `Err(field.reject(message))` to reject it. The message may use `:attribute` and the other field placeholders. To fill in placeholders of your own, pass a `Message`, as in `Message::new("The :attribute must start with :prefix.").with("prefix", "+44")`.
+Both `get` and `input` name fields as the request sends them, such as `"shippingCountry"` for a struct with `#[serde(rename_all = "camelCase")]`, and return the submitted values as JSON. For example, this rule reads the country of the address it checks:
 
-To let users replace your rule's message, give the rule a name. Then `messages(...)` can name it, as for a built-in rule:
+```rust
+impl ValidationRule for PostalCode {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let country = field.get("country").and_then(|value| value.as_str());
+
+        // Check the postal code's format for the country...
+
+        Ok(())
+    }
+}
+```
+
+Return `Ok(())` to accept the value, or `Err(field.reject(message))` to reject it. Laravel fills in these placeholders in your rule's message:
+
+| Placeholder | Value |
+| --- | --- |
+| `:attribute` | The field's label, or its name in words, so `postal_code` reads "postal code" |
+| `:Attribute`, `:ATTRIBUTE` | The same name with its first letter capitalized, or in capitals |
+| `:index`, `:position` | For an item in a list, its index from 0, or its position from 1 |
+
+To add placeholders of your own, build a `Message` and give each placeholder a value with `with`. For example, the `PostalCode` rule might name the country whose format the postal code doesn't match:
+
+```rust
+use laravel::validation::Message;
+
+return Err(field.reject(
+    Message::new("The :attribute doesn't match the format for :country.").with("country", country),
+));
+```
+
+So for a Canadian address, the message reads "The postal code doesn't match the format for CA."
+
+To let users replace your rule's message, give the rule a name. Then `messages(...)` can name it, as for a built-in rule, and the replacement may use your placeholders too:
 
 ```rust
 #[validate(required, slug = Slug, messages(slug = "Choose a valid :attribute."))]
@@ -1489,29 +1511,7 @@ pub struct Register {
 }
 ```
 
-Put cheap rules first and add `bail`, so input that's already invalid never reaches the query. An error returned with `?`, such as a database outage, stops validation and reaches your exception handler, rather than showing up as a field error. When the value itself is what you look up, use the built-in [`unique` and `exists`](#database-records) rules instead.
-
-<a name="writing-rules-by-hand"></a>
-### Writing rules by hand
-
-When `#[validate(...)]` attributes can't describe your type, derive only `Deserialize`, and implement `Validate` yourself. `declared_rules` returns the rules for each field, using dots for nested fields, such as `address.city`:
-
-```rust
-use laravel::validation::{Rule, Rules, Validate};
-
-impl Validate for StorePost {
-    fn declared_rules() -> Rules {
-        Rules::new()
-            .field("title", [Rule::required(), Rule::string(), Rule::max_length(255)])
-            .field("subtitle", [Rule::string(), Rule::max_length(255)])
-            .nullable("subtitle")
-    }
-}
-```
-
-A hand-written `Validate` doesn't infer rules from field types, so add `Rule::string()` and `.nullable(..)` yourself. To validate a request with the type, implement `ValidatesRequest` too. Each attribute in [Available rules](#rules) has a `Rule` constructor of the same name.
-
-To check a JSON object that didn't come from a request, pass its `serde_json::Map` to `rules.validate(&input).await`. It returns the same `ValidationError` as `request.validate()`.
+Put cheap rules first and add `bail`, so input that's already invalid never reaches the query. An error returned with `?`, such as a database outage, stops validation and reaches your exception handler, rather than showing up as a field error.
 
 <a name="testing"></a>
 ## Testing
