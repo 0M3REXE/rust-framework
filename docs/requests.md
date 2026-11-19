@@ -153,16 +153,15 @@ for value in request.headers().get_all("accept") {
 <a name="content-negotiation"></a>
 ## Content negotiation
 
-Sometimes one URL serves several kinds of clients, such as a browser that wants an HTML page and a script that wants JSON. These methods tell you what kind of response the client wants:
+Sometimes one URL serves several kinds of clients, such as a browser that wants an HTML page and a script that wants JSON. Each client lists the types of response it can handle in its `Accept` header, and the request offers a few methods for reading that list.
+
+To check whether the client accepts a type at all, use `accepts`. For example, before you offer a CSV export of a report, you might check that the client can receive CSV:
 
 ```rust
-request.expects_json(); // An `api` route, a client that asked for JSON, or an AJAX request
-request.wants_json();   // The client's preferred type is JSON
-request.ajax();         // An `X-Requested-With: XMLHttpRequest` request
-request.prefetch();     // The browser is prefetching the page
+if request.accepts(&["text/csv"]) {
+    // Offer the CSV export...
+}
 ```
-
-Laravel's [error handling](errors.md) uses `expects_json` to choose between a JSON error and an HTML error page. So clients of your `api` routes get JSON errors even when they don't send an `Accept` header.
 
 To respond in whichever format the client prefers, pass the types you offer to `prefers`. It follows the order and quality values in the client's `Accept` header, and returns `None` when the client accepts none of your types. For example, this handler serves a documentation page as Markdown to AI agents that ask for Markdown, and as HTML to browsers:
 
@@ -180,11 +179,29 @@ pub async fn show(request: Request) -> Response {
 }
 ```
 
-To check whether the client accepts a type at all, such as before you offer a CSV export, use `accepts`:
+If you only need to know whether the client wants JSON, use `wants_json`. It returns `true` when the type the client prefers most is JSON, such as for an API client that sends `Accept: application/json`. For example, this handler returns the posts as JSON to API clients, and as a page to everyone else:
 
 ```rust
-if request.accepts(&["text/csv"]) {
-    // ...
+use laravel::prelude::*;
+
+use crate::models::Post;
+
+pub async fn index(request: Request) -> laravel::Result<Response> {
+    let posts = Post::all().await?;
+
+    if request.wants_json() {
+        return Ok(Json(posts).into_response());
+    }
+
+    Ok(view("posts.index", data! { posts }).into_response())
+}
+```
+
+Browsers and some frontend libraries, including Inertia, can load a page before the user clicks a link to it, so the page appears instantly when they do. These requests carry a `Sec-Purpose: prefetch` or `Purpose: prefetch` header, and `prefetch` returns `true` for them. The user may never see a prefetched page, so skip side effects such as counting a page view:
+
+```rust
+if !request.prefetch() {
+    // Count the page view...
 }
 ```
 
