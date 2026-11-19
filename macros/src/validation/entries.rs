@@ -446,5 +446,8 @@ fn format_check(ty: &Type) -> Option<(&'static str, TokenStream)> {
     let constructor = format_ident!("{rule}");
     let arguments = (rule == "uuid").then(|| quote!(::std::option::Option::<u8>::None));
 
-    Some((rule, quote!(::laravel::validation::Rule::#constructor(#arguments))))
+    Some((
+        rule,
+        quote!(::laravel::validation::Rule::#constructor(#arguments).__implied_by_type()),
+    ))
 }

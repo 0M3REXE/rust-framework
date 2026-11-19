@@ -23,6 +23,9 @@ pub(super) struct Presentation {
 pub struct Message {
     template: Template,
     replacements: Vec<(&'static str, String)>,
+    /// Whether a field's type made the check, so the field's `invalid` message words it unless the
+    /// field overrides this rule's message.
+    from_type: bool,
 }
 
 /// A literal template, or a built-in rule whose template is chosen when rendering.
@@ -47,7 +50,15 @@ impl Message {
         Self {
             template,
             replacements: Vec::new(),
+            from_type: false,
         }
+    }
+
+    /// Mark a message as one a field's type produced, such as `integer` for a `u32` field.
+    #[must_use]
+    pub(crate) const fn implied_by_type(mut self) -> Self {
+        self.from_type = true;
+        self
     }
 
     /// Supply a placeholder without its leading colon. The first value wins for repeated names.
@@ -71,6 +82,7 @@ impl Message {
             Template::Rule(rule) => presentation
                 .messages
                 .get(*rule)
+                .or_else(|| self.from_type.then(|| presentation.messages.get("invalid")).flatten())
                 .map_or_else(|| default(rule), String::as_str),
         });
         render(template, path, presentation, &self.replacements)

@@ -1112,3 +1112,56 @@ async fn field_references_name_rust_fields_and_reach_renamed_input() {
         })
     );
 }
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+#[expect(dead_code, reason = "the test checks only the validation errors")]
+struct Tickets {
+    #[validate(messages(invalid = "Enter a whole number of tickets."))]
+    quantity: u32,
+    #[validate(messages(invalid = "That event ID isn't valid."))]
+    event_id: laravel::str::Uuid,
+    #[validate(messages(invalid = "Choose at least one seat."))]
+    seats: std::num::NonZeroU32,
+    #[validate(uuid = 7, messages(invalid = "Not this one."))]
+    order_id: laravel::str::Uuid,
+    #[validate(messages(invalid = "Generic.", ip = "Enter an IP address."))]
+    address: std::net::IpAddr,
+}
+
+#[tokio::test]
+async fn invalid_messages_cover_every_check_a_field_gets_from_its_type() {
+    let response = app_with_tickets()
+        .post("/api/tickets")
+        .json(json!({
+            "quantity": "two",
+            "event_id": "nope",
+            "seats": "0",
+            "order_id": "018f6b9e-4c3a-4b2d-9e1f-0a1b2c3d4e5f",
+            "address": "nowhere",
+        }))
+        .await;
+
+    response.assert_status(422);
+    assert_eq!(
+        response.json()["errors"],
+        json!({
+            "quantity": ["Enter a whole number of tickets."],
+            "event_id": ["That event ID isn't valid."],
+            "seats": ["Choose at least one seat."],
+            "order_id": ["The order id field must be a valid UUID."],
+            "address": ["Enter an IP address."],
+        })
+    );
+}
+
+fn app_with_tickets() -> Application {
+    Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut Router| {
+                route.post("/tickets", async |Valid(_): Valid<Tickets>| "ok");
+            });
+        })
+        .create()
+}

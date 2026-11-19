@@ -173,6 +173,9 @@ enum Kind {
     String,
     StringType,
     Password,
+    /// A rule the field's type implies, such as `uuid` for a `Uuid` field, whose message the
+    /// field's `invalid` message may word.
+    FromType(Box<Kind>),
     MinLength(usize),
     MaxLength(usize),
     Ascii,
@@ -1449,6 +1452,15 @@ impl Rule {
         Self(Kind::Password)
     }
 
+    /// The derive's form of a rule that a field's type implies, such as `uuid` for a `Uuid` field.
+    /// The field's `invalid` message words the rule's failure, unless the field overrides the rule's
+    /// own message.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __implied_by_type(self) -> Self {
+        Self(Kind::FromType(Box::new(self.0)))
+    }
+
     pub(super) const fn is_bail(&self) -> bool {
         matches!(self.0, Kind::Bail)
     }
@@ -1531,6 +1543,13 @@ impl Kind {
                 };
                 return rule.rule.validate(&field).await;
             }
+            Self::FromType(rule) => {
+                let field = Field {
+                    from_type: true,
+                    ..*field
+                };
+                return Box::pin(rule.validate(&field)).await;
+            }
 
             Self::Required => presence::expect(field, "required", filled),
             Self::Filled => presence::filled_when_present(field),
@@ -1596,7 +1615,7 @@ impl Kind {
             }
 
             Self::String => (!field.value.is_some_and(Value::is_string)).then(|| Message::rule("string")),
-            Self::StringType => text::string_type(field),
+            Self::StringType => text::string_type(field).map(Message::implied_by_type),
             Self::Password => text::string_type(field).or_else(|| text::password(field)),
             Self::MinLength(min) => text::min_length(field, *min),
             Self::MaxLength(max) => text::max_length(field, *max),
@@ -1686,6 +1705,7 @@ impl Kind {
     fn implicit(&self) -> bool {
         match self {
             Self::Custom(rule) => rule.rule.implicit(),
+            Self::FromType(rule) => rule.implicit(),
             Self::Required
             | Self::RequiredIf { .. }
             | Self::RequiredWith(_)

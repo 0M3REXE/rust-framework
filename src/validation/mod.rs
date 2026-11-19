@@ -163,6 +163,11 @@ pub use rule_error::RuleError;
 /// unknown field that serde rejects, and `invalid` for other decoding failures.
 /// Rule errors take precedence over decoding errors for the same field.
 ///
+/// `messages(invalid = ..)` also words every check the field's type implies, unless the field
+/// overrides that check's own message: the type errors above other than `required`, `prohibited`,
+/// and `max_bytes`, and the format rules the derive infers from types such as `Uuid`, `IpAddr`,
+/// `Date`, and `Timestamp`. A rule the field declares, such as `uuid = 7`, keeps its own message.
+///
 /// A bare `#[validate]` requires the field's type to implement `Validate`,
 /// such as a generic type parameter's:
 ///
@@ -406,6 +411,8 @@ pub struct Field<'a> {
     presentation: &'a Presentation,
     request: Option<&'a Request>,
     message_key: Option<&'a str>,
+    /// Whether the rule being checked is one the field's type implies, as for a `Uuid` field.
+    from_type: bool,
 }
 
 impl<'a> Field<'a> {
@@ -454,7 +461,14 @@ impl<'a> Field<'a> {
     }
 
     fn message(&self, message: &Message) -> String {
-        message.render(self.name, self.presentation, None)
+        if self.from_type {
+            message
+                .clone()
+                .implied_by_type()
+                .render(self.name, self.presentation, None)
+        } else {
+            message.render(self.name, self.presentation, None)
+        }
     }
 
     /// Returns another field's submitted value, or `None` when it's missing.
@@ -941,6 +955,7 @@ impl Rules {
                 presentation: &definition.presentation,
                 request,
                 message_key: None,
+                from_type: false,
             };
             if value.is_none() && definition.sometimes {
                 continue;
@@ -1010,6 +1025,7 @@ impl Rules {
                             presentation: &definition.item_presentation,
                             request,
                             message_key: None,
+                            from_type: false,
                         };
                         validate_rules(rules, definition.nullable_items, &item, validation).await?;
                     }
