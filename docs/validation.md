@@ -1157,13 +1157,14 @@ Use `Option<UploadedFile>` for an optional file. For an `<input type="file" mult
 | --- | --- |
 | `file` | An uploaded file |
 | `image` | A JPEG, PNG, GIF, BMP, or WebP image |
-| `mimes("pdf", "zip")` | A file in one of these formats, named by extension |
-| `mime_types("video/*")` | A file of one of these MIME types. `video/*` accepts any video |
+| `mimes("pdf", "video/*")` | A file of one of these types, named by extension, such as `pdf`, or by MIME type, such as `video/*` for any video |
 | `extensions("csv")` | A file whose name has one of these extensions |
 | `min_kilobytes = 10` | A file of at least 10 kilobytes |
 | `max_kilobytes = 2048` | A file of at most 2,048 kilobytes |
 
-`image`, `mimes`, and `mime_types` check the file's contents, not the name the user gave it, so a renamed text file fails `image`. SVG fails `image`, because an SVG can carry scripts. Formats without a signature, such as CSV, fail these rules, so check them with `extensions`, which trusts the file's name.
+`image` and `mimes` check the file's contents, not the name the user gave it, so a renamed text file fails `image`. SVG fails `image`, because an SVG can carry scripts.
+
+A text format such as CSV has nothing in its contents that identifies it, so `mimes("csv")` rejects every CSV file. Check those files with `extensions` instead. It only looks at the end of the file's name, such as `.csv`, so it can't tell whether a file named `contacts.csv` really is a CSV.
 
 The [`LimitUploads`](middleware.md#body-size) middleware rejects a form that's too large before validation reads it, so set its limit above your largest `max_kilobytes`.
 
