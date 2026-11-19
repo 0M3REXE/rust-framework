@@ -883,7 +883,7 @@ The date comparison rules, such as `after` and `today_or_after`, only understand
 | `regex = r"\A[A-Z]{3}\z"` | Text that matches the pattern |
 | `not_regex = r"(?i)admin"` | Text that doesn't match the pattern |
 
-These rules check text without changing it. `email` and `url` only check the format, without looking up the domain or requesting the URL. If you need that, write an [asynchronous rule](#async-rules). For example, this form checks a contact's email address, an optional website, and a callback URL that must use HTTPS:
+For example, this form checks a contact's email address, an optional website, and a callback URL that must use HTTPS:
 
 ```rust
 #[laravel::form]
@@ -897,7 +897,21 @@ pub struct UpdateContact {
 }
 ```
 
-Most of the time, you don't need the `ip`, `uuid`, or `ulid` rules. Declare the field with the type it holds instead, such as `std::net::IpAddr`, `Ipv4Addr`, or `Ipv6Addr` for an IP address, or `laravel::str::Uuid` or `laravel::str::Ulid` for an ID. Laravel checks the value's format as the matching rule would, and shows the rule's error message when the format is wrong. Your handler then receives the parsed value. Use the rules on `String` fields, or to require a UUID version, as in `uuid = 7`.
+Most of the time, you don't need the `ip`, `uuid`, or `ulid` rules. Declare the field with the type it holds instead, such as `std::net::IpAddr`, `Ipv4Addr`, or `Ipv6Addr` for an IP address, or `laravel::str::Uuid` or `laravel::str::Ulid` for an ID. Laravel checks the value's format as the matching rule would, and shows the rule's error message when the format is wrong. Your handler then receives the parsed value:
+
+```rust
+use std::net::IpAddr;
+
+use laravel::str::Uuid;
+
+#[laravel::form]
+pub struct StoreDevice {
+    device_id: Uuid,
+    address: IpAddr,
+}
+```
+
+Use the rules on `String` fields, or to require a UUID version, as in `uuid = 7`.
 
 <a name="regular-expressions"></a>
 #### Regular expressions
