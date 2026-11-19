@@ -449,7 +449,7 @@ If no product has the ID in the URL, the request gets a `404`. Laravel finds the
 <a name="validating-in-a-handler"></a>
 ## Validating in a handler
 
-Most handlers take `Valid<T>`. If you'd like to decide what happens when validation fails, take the `Request` instead and call `request.validate::<T>()`. If you use `?` on its result, a failure gets the same response it would get with `Valid<T>`:
+Most handlers take `Valid<T>`. If you'd like to decide what happens when validation fails, take the `Request` instead and call `request.validate::<T>()`. If you use `?` on its result, Laravel redirects a browser back to the form with the errors and the user's input, and gives an API client a `422` JSON response that lists the errors:
 
 ```rust
 use laravel::prelude::*;
@@ -493,7 +493,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
 <a name="adding-rules-in-the-handler"></a>
 ### Adding rules in the handler
 
-Sometimes a rule needs a value that only the handler has, such as the ID of a record the handler loaded. `request.validate_with` runs the type's rules plus the rules you add in its closure. `Valid<T>` validates before your handler runs, so it can't use the handler's values:
+Sometimes a rule needs a value that only the handler has, such as the ID of a record the handler loaded. `request.validate_with` runs the type's rules plus the rules you add in its closure:
 
 ```rust
 use laravel::prelude::*;
@@ -519,9 +519,9 @@ pub async fn rename(Params(team): Params<i64>, request: Request) -> laravel::Res
 }
 ```
 
-The closure receives the type's rules and returns them. `field` adds to the field's rules, so `required` and `max_length` run first. `validate_with` runs `authorize` and responds to failures as `validate` does.
+The closure receives the type's rules and returns them. `field` adds to the field's rules, so `required` and `max_length` run first. Before it validates, `validate_with` also runs the type's `authorize` function. If validation fails, Laravel redirects a browser back to the form with the errors and the user's input, and gives an API client a `422` JSON response that lists the errors.
 
-`Rule::unique` returns a builder, so its rule has a different type from the others. To list it with other rules, use a tuple instead of an array:
+`Rule::unique` and `Rule::exists` return builders, so you may add options such as `ignore` and `filter` to them. A builder has a different type from the other rules, so to list one with other rules, use a tuple instead of an array:
 
 ```rust
 rules.field("name", (Rule::max_length(100), Rule::unique(Team::name).ignore(team)))
@@ -530,23 +530,38 @@ rules.field("name", (Rule::max_length(100), Rule::unique(Team::name).ignore(team
 <a name="adding-errors-after-validation"></a>
 ### Adding errors after validation
 
-Sometimes you'll need a check the rules can't express, such as making sure a booking doesn't start in the past. To reject the input from your handler, return errors with `invalid!`. The user gets the same response as a failed validation: a redirect back with the errors and old input, or a `422` for a JSON client:
+Rules check one field at a time, so they can't express every piece of your application's business logic. For example, whether a hotel room is free depends on both of the dates a guest picked and on the bookings already in your database.
+
+For checks like that, validate what the rules can, then do the rest in your handler. If the input fails your check, return an error for the field with `invalid!`. The user gets the same response as a failed validation: a redirect back to the form with the errors and the user's input, or a `422` JSON response for an API client:
 
 ```rust
 use laravel::prelude::*;
-use laravel::time::{self, civil::Date};
+use laravel::time::civil::Date;
 use laravel::validation::invalid;
+
+use crate::models::{Booking, Room};
 
 #[laravel::form]
 #[validate(authenticated)]
 pub struct StoreBooking {
+    #[validate(required, exists(Room::id))]
+    room_id: i64,
     #[validate(required, date, label = "arrival date")]
     starts_on: Date,
+    #[validate(required, date, after("starts_on"), label = "departure date")]
+    ends_on: Date,
 }
 
 pub async fn store(Valid(form): Valid<StoreBooking>) -> laravel::Result<Redirect> {
-    if form.starts_on < time::today() {
-        invalid!(starts_on => "The arrival date can't be in the past.");
+    let taken = Booking::query()
+        .filter(Booking::room_id.eq(form.room_id))
+        .filter(Booking::starts_on.lt(form.ends_on))
+        .filter(Booking::ends_on.gt(form.starts_on))
+        .exists()
+        .await?;
+
+    if taken {
+        invalid!(starts_on => "The room is already booked for some of those dates.");
     }
 
     // Store the booking...
@@ -555,7 +570,7 @@ pub async fn store(Valid(form): Valid<StoreBooking>) -> laravel::Result<Redirect
 }
 ```
 
-`invalid!` returns from your handler, as `return Err(..)` would. To add an error to a nested field, quote the field's path. To give a field several messages, pass a list:
+To add an error to a nested field with `invalid!`, write the field's path in "dot" notation, in quotes, such as `"items.0.quantity"`. To give a field several messages, pass a list:
 
 ```rust
 invalid!(
@@ -564,15 +579,43 @@ invalid!(
 );
 ```
 
-If you'd like to collect errors as you go and decide at the end, build an `InvalidInput` with `add`, and return it if it isn't empty. To send the user somewhere other than back, such as to their cart, flash the errors and the input yourself in a handler that takes the `Request`:
+If you'd like to collect errors as you go, build an `InvalidInput` and call `add` with a field's name and a message for each problem you find. When you return the errors from a handler, Laravel redirects the user back to the form with every error you added, or gives an API client a `422` JSON response that lists them.
+
+For example, this handler checks each item of an order against the stock of its product:
 
 ```rust
 use laravel::validation::InvalidInput;
 
-let mut errors = InvalidInput::new();
-errors.add("coupon", "This coupon has expired.");
+use crate::models::Product;
 
-return Ok(Redirect::to("/cart").with_errors(errors).with_input(request.all()));
+pub async fn store(Valid(order): Valid<StoreOrder>) -> laravel::Result<Redirect> {
+    let mut errors = InvalidInput::new();
+
+    for (index, item) in order.items.iter().enumerate() {
+        let product = Product::find_or_fail(item.product_id).await?;
+
+        if i64::from(item.quantity) > product.stock {
+            errors.add(
+                format!("items.{index}.quantity"),
+                format!("Only {} are left in stock.", product.stock),
+            );
+        }
+    }
+
+    if !errors.is_empty() {
+        return Err(errors.into());
+    }
+
+    // Store the order...
+
+    Ok(Redirect::route(orders::index, ()))
+}
+```
+
+To send the user somewhere other than back to the form, such as to their cart, redirect with the errors yourself:
+
+```rust
+return Ok(Redirect::route(cart::show, ()).with_errors(errors));
 ```
 
 If the page has [several forms](#pages-with-several-forms), pass the form's name to `errors.for_form("login")`.
@@ -616,12 +659,32 @@ pub async fn index(Valid(filters): Valid<IssueFilters>) -> laravel::Result<Respo
 
 `/issues?priority=bogus&assignee=7` reaches the handler with `priority` as `None` and `assignee` as `Some(7)`. Every field of a lenient input must be an `Option` or a `Sometimes`, or have `#[serde(default)]`, so it has a value when it's left out. A `Sometimes` field that fails is `Missing`. Authorization still runs, so `authenticated` and `authorize(..)` reject a request as usual.
 
+The handler passes the filters back to the page, so the page can show which ones are applied. Inertia sends props to the browser as JSON, so `IssueFilters` and `Priority` also derive `Serialize`.
+
 <a name="rules"></a>
 ## Available rules
 
-Each rule has a `#[validate(...)]` attribute and a `Rule` constructor with the same name, so `max_length = 100` is `Rule::max_length(100)`. An attribute's list of values is an array in the constructor, as in `one_of("draft", "published")` and `Rule::one_of(["draft", "published"])`. The tables below list the attributes, and `Rule`'s Rustdoc lists the few constructors whose names or arguments differ.
+The sections below list every rule Laravel includes, grouped by the kind of value each rule checks. Each section's table shows the rules as you'd write them in a field's `#[validate(...)]` attribute, which is where you'll usually put them:
 
-Unless a rule says otherwise, it skips a field that's missing, blank, or `null`.
+```rust
+#[laravel::form]
+pub struct StorePost {
+    #[validate(required, max_length = 100)]
+    title: String,
+    #[validate(required, one_of("draft", "published"))]
+    status: String,
+}
+```
+
+When you add rules in code instead, such as in a [`rules` function](#adding-rules-from-the-request), each rule has a `Rule` constructor with the same name. A rule that takes several values, such as `one_of`, takes them as an array:
+
+```rust
+rules
+    .field("title", [Rule::required(), Rule::max_length(100)])
+    .field("status", [Rule::required(), Rule::one_of(["draft", "published"])])
+```
+
+Most rules skip a field that's missing, blank, or `null`, so add `required` to a field that must have a value.
 
 <a name="text-and-choices"></a>
 ### Text and choices
@@ -636,10 +699,10 @@ Unless a rule says otherwise, it skips a field that's missing, blank, or `null`.
 | `confirmed` | The same as the `<name>_confirmation` field, such as `password_confirmation` |
 | `same("email")` | The same as another field |
 | `different("username")` | Different from another field |
-| `alpha` | Letters only |
-| `alpha_num` | Letters and numbers |
-| `alpha_dash` | Letters, numbers, dashes, and underscores |
-| `ascii` | ASCII characters only |
+| `alpha` | Letters only, from any language, such as `José` |
+| `alpha_num` | Letters from any language, and numbers |
+| `alpha_dash` | Letters from any language, numbers, dashes, and underscores |
+| `ascii` | ASCII characters only. Add it to `alpha_dash` for a username such as `jane_doe` |
 | `lowercase` | Already lowercase |
 | `uppercase` | Already uppercase |
 | `starts_with("+1", "+44")` | Starts with one of the prefixes |
@@ -651,9 +714,7 @@ Unless a rule says otherwise, it skips a field that's missing, blank, or `null`.
 | `min_digits = 4` | At least 4 digits |
 | `max_digits = 6` | At most 6 digits |
 
-Lengths count characters, not bytes, and limits are inclusive. `alpha`, `alpha_num`, and `alpha_dash` accept letters from any language, so add `ascii` when a username should use only ASCII. To check each item of a list against choices, use `each(one_of(...))`, as [Validating lists](#validating-lists) shows.
-
-Put `confirmed` on the original field, such as `password`. You don't need to declare the `password_confirmation` field on your struct unless your handler reads it.
+Lengths count characters, not bytes, and limits are inclusive.
 
 <a name="numeric-bounds"></a>
 ### Numbers
@@ -729,6 +790,10 @@ For money and other exact amounts, use `laravel::numeric::Decimal` rather than `
 | `before("ends_on")` | Before another field's date or time |
 | `before_or_equal("ends_on")` | On or before another field's date or time |
 | `date_equals("starts_on")` | The same as another field's date or time |
+| `after_today` | A date after today |
+| `today_or_after` | Today or a later date |
+| `before_today` | A date before today |
+| `today_or_before` | Today or an earlier date |
 
 An HTML `<input type="date">` submits a date such as `2024-02-29`, which `date` checks. Declare the field as a [`laravel::time::civil::Date`](time.md) to receive a typed date:
 
@@ -737,16 +802,16 @@ use laravel::time::civil::Date;
 
 #[laravel::form]
 pub struct StoreBooking {
-    #[validate(required, date, label = "arrival date")]
+    #[validate(required, date, today_or_after, label = "arrival date")]
     starts_on: Date,
     #[validate(required, date, after_or_equal("starts_on"), label = "departure date")]
     ends_on: Date,
 }
 ```
 
-The comparison rules always name another field, never a literal date such as `"tomorrow"`. To check a date against today, compare it in your handler, and return an error with [`invalid!`](#adding-errors-after-validation).
+In this example, a guest may book a stay that starts today or later, and ends on or after the day it starts. Laravel compares dates with today's date in UTC, the time zone its clock uses, so today may already be tomorrow for a user in another part of the world.
 
-`timezone` accepts a name from the IANA time zone database, such as `America/Chicago` or `UTC`. To get the time zone itself, declare the field as a `String` and pass it to `laravel::time::tz::TimeZone::get(&form.timezone)`.
+`timezone` accepts a name from the IANA time zone database, such as `America/Chicago` or `UTC`. Declare the field as a `String`, and pass it to `in_tz` when you'd like to show a time in the user's time zone. For example, `laravel::now().in_tz(&form.timezone)?` returns the current time in that zone, as a `ZonedDateTime`. To learn more, check out the dates and time guide's section on [timezones](time.md#timezones).
 
 <a name="date-times"></a>
 #### Date-times
