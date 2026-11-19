@@ -964,7 +964,7 @@ pub struct Register {
 <a name="database-records"></a>
 ### Database records
 
-`unique` checks that no row of a table already has the submitted value, such as an email address that's taken. `exists` checks that a row does, such as a category the user picked. Pass the model's column:
+`unique` checks that no row of a table already has the submitted value, such as an email address that's already taken. `exists` checks that some row of a table has the submitted value, such as the ID of a category the user picked. Pass each rule the column of the [model](models.md) to check:
 
 ```rust
 use crate::models::{Category, Post, Tag};
@@ -980,7 +980,7 @@ pub struct StorePost {
 }
 ```
 
-The rules query the model's table on the model's [database connection](database.md), so they need a database driver feature, such as `database-postgres`. The field's type must match the column's type, so a `String` field with `exists(Category::id)` doesn't compile.
+The rules query the model's table on the model's [database connection](database.md). The field's type must match the column's type, so a `String` field with `exists(Category::id)` doesn't compile.
 
 For a table without a model, pass the table's name and then the column's name, as in `exists("categories", "id")`. Without a column name, the rule uses the field's Rust name, so `unique("posts")` on `slug` checks `posts.slug`. A table name always queries the default connection.
 
