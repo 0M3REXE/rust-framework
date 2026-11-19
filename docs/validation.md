@@ -1350,7 +1350,9 @@ pub struct StoreUser {
 }
 ```
 
-A missing email now reads "Please enter your email address.", and an invalid one reads "The email address field must be a valid email address." Labels change only the message, not the field's key in `errors`. Rules that name another field, such as `after("starts_on")`, use that field's label too.
+A missing email now reads "Please enter your email address.", and an invalid one reads "The email address field must be a valid email address." Labels change only the message, not the field's key in `errors`.
+
+When a rule's message mentions another field, it uses that field's label too. For example, if `starts_on` has the label "arrival date", and `ends_on` has the label "departure date", the `after("starts_on")` rule on `ends_on` fails with "The departure date field must be a date after arrival date."
 
 For a list, put the list's settings on the field and the items' settings inside `each(...)`:
 
@@ -1378,7 +1380,21 @@ Messages may use these placeholders:
 | `:format` | The formats of `date_format` |
 | `:index`, `:position` | The list item's index, from 0, or its position, from 1 |
 
-You may also replace the messages for a field's type, without declaring a rule. `messages(integer = "Enter a whole number.")` replaces the message for a `u32` field that receives `"two"`. The type messages are `integer`, `numeric`, `boolean`, `string`, `array`, and `selected` for an enum choice that doesn't exist.
+A field's type checks its value too, even without a rule. For example, a `u32` field rejects `"two"`, and a `Uuid` field rejects text that isn't a UUID. To change the message for that check, set the field's `invalid` message:
+
+```rust
+use laravel::str::Uuid;
+
+#[laravel::form]
+pub struct StoreTickets {
+    #[validate(messages(invalid = "Enter a whole number of tickets."))]
+    quantity: u32,
+    #[validate(messages(invalid = "That event ID isn't valid."))]
+    event_id: Uuid,
+}
+```
+
+The `invalid` message only replaces the message for a value that doesn't fit the field's type. Failures of the rules you declare, such as `required` or `max_length`, keep their own messages.
 
 When you [write rules by hand](#writing-rules-by-hand), set labels and messages on `Rules`:
 
