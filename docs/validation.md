@@ -30,7 +30,6 @@
 - [Nested objects](#nested-objects)
 - [Validating lists](#validating-lists)
     - [Contains and distinct](#contains-and-distinct)
-    - [Collection keys](#collection-keys)
 - [Custom messages and labels](#custom-messages-and-labels)
 - [Custom rules](#custom-rules)
     - [Asynchronous checks](#async-rules)
@@ -1205,22 +1204,64 @@ pub struct StoreShipment {
 
 Each `required` and `prohibited` rule has `present` and `missing` forms too, which ask whether a field was submitted at all, rather than whether it's empty: `present_if`, `present_unless`, `present_with`, `present_with_all`, `missing_if`, `missing_unless`, `missing_with`, and `missing_with_all`.
 
-A field name refers to a field of the same struct, so in a list of addresses, `"country"` means the same address's country. Dotted names reach into nested objects, as in `"address.country"`. Use the field's submitted name, after any serde rename.
+The field a conditional rule names belongs to the same struct as the rule. So when a form sends a list of addresses, each address checks its own country. In this example, an address in the US must have a state, while an address in Canada doesn't need one:
 
-Text values must match exactly. A boolean or number value also matches its form spelling, so `required_if("enabled", true)` matches a checkbox's `"on"`, and `required_if("count", 2)` matches `"2"`.
+```rust
+#[laravel::form]
+pub struct StoreShipments {
+    #[validate(required)]
+    addresses: Vec<Address>,
+}
 
-A conditional rule doesn't remove a field. A field that isn't an `Option` must still decode when its condition doesn't apply.
+#[laravel::form]
+pub struct Address {
+    #[validate(required)]
+    country: String,
+    #[validate(required_if("country", "US"))]
+    state: Option<String>,
+}
+```
 
-<a name="nested-objects"></a>
-## Nested objects
-
-Sometimes a form groups related fields, such as the shipping and billing addresses of a checkout form. Declare each group as its own struct marked `#[laravel::form]`. A field of that struct's type then applies the struct's rules to the group's fields:
+To check a field inside a nested struct, name it with "dot" notation. For example, this order requires a phone number when its shipping address is in the US:
 
 ```rust
 #[laravel::form]
 pub struct StoreOrder {
     shipping: Address,
-    #[validate(required)]
+    #[validate(required_if("shipping.country", "US"))]
+    phone: Option<String>,
+}
+```
+
+A conditional rule names the other field by its Rust name, even when the request sends it under another name. For example, a JavaScript client might send `shippingCountry` and `phoneNumber`, which `#[serde(rename_all = "camelCase")]` maps to the struct's `shipping_country` and `phone_number` fields. The rule still names `shipping_country`, and if you mistype the name, your application won't compile:
+
+```rust
+#[laravel::form]
+#[serde(rename_all = "camelCase")]
+pub struct StoreOrder {
+    shipping_country: String,
+    #[validate(required_if("shipping_country", "US"))]
+    phone_number: Option<String>,
+}
+```
+
+Rules you add in code, such as in a [`rules` function](#adding-rules-from-the-request), work on the request's input directly, so they name fields as the request sends them, such as `"phoneNumber"`.
+
+The value a rule compares with must match exactly, so `required_if("country", "US")` doesn't apply when the request sends `"us"`.
+
+Booleans and numbers are more forgiving. HTML forms send every value as text, so a checked checkbox arrives as `"on"` rather than `true`. Laravel accounts for this, so `required_if("enabled", true)` applies whether a JSON client sends `true` or a form sends `"on"`. In the same way, `required_if("count", 2)` matches both `2` and `"2"`.
+
+<a name="nested-objects"></a>
+## Nested objects
+
+Sometimes a request nests related fields inside an object, such as the shipping and billing addresses of a checkout. A JSON client sends each address as an object, as in `{"shipping": {"city": "Chicago"}}`, and an HTML form names the address's fields with brackets, as in `<input name="shipping[city]">`. Laravel reads both into the same shape.
+
+To validate a nested object, declare it as its own struct marked `#[laravel::form]`, such as an `Address` struct. A field of that type, such as `shipping: Address`, then checks the nested object with the `Address` struct's rules:
+
+```rust
+#[laravel::form]
+pub struct StoreOrder {
+    shipping: Address,
     billing: Option<Address>,
 }
 
@@ -1236,7 +1277,9 @@ pub struct Address {
 }
 ```
 
-Errors use dotted paths, such as `shipping.city` and `billing.postal_code`. A form submits nested fields with brackets, as in `shipping[city]`. The field's own rules, such as `required` on `billing`, run before the child's rules. Only the top-level type says who may submit it.
+If the shipping address is missing its city, Laravel reports the error under `shipping.city`, so your form can show it next to the right input. The `billing` field is an `Option`, so a customer may leave out the billing address, such as to be billed at the shipping address. When the request does include a billing address, Laravel checks it with the same `Address` rules.
+
+Only `StoreOrder` needs to say who may submit the form, such as with `#[validate(anyone)]`. The `Address` struct doesn't, because Laravel only checks it as part of an order.
 
 <a name="validating-lists"></a>
 ## Validating lists
@@ -1263,7 +1306,7 @@ pub struct OrderItem {
 }
 ```
 
-Rules outside `each(...)` apply to the list itself, so `required` rejects an empty list. Errors use paths such as `items.2.quantity` and `tags.3`. Forms submit lists with brackets, as in `tags[]=rust` or `items[0][quantity]=2`, and JSON clients send arrays.
+Rules outside `each(...)` apply to the list itself, so `required` rejects an empty list. Laravel reports an item's errors in "dot" notation, with the item's position in the list, such as `items.2.quantity` for the quantity of the third item, or `tags.3` for the fourth tag. Forms submit lists with brackets, as in `tags[]=rust` or `items[0][quantity]=2`, and JSON clients send arrays.
 
 | Attribute | Passes when the list |
 | --- | --- |
@@ -1288,23 +1331,6 @@ pub struct UpdateRoles {
     roles: Vec<String>,
 }
 ```
-
-<a name="collection-keys"></a>
-### Collection keys
-
-For a map of settings, `allowed_keys` rejects keys you don't expect, and `required_keys` requires some keys to exist:
-
-```rust
-use std::collections::BTreeMap;
-
-#[laravel::form]
-pub struct UpdatePreferences {
-    #[validate(required, allowed_keys("theme", "locale"), required_keys("theme"))]
-    preferences: BTreeMap<String, String>,
-}
-```
-
-`{"preferences": {"theme": "dark"}}` passes. An `admin` key fails `allowed_keys`, and sending only `locale` fails `required_keys`. `required_keys` doesn't require the field itself, so add `required` for that.
 
 <a name="custom-messages-and-labels"></a>
 ## Custom messages and labels
