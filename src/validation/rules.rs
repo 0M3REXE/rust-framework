@@ -254,7 +254,6 @@ enum Kind {
     File,
     Image,
     Mimes(Vec<String>),
-    MimeTypes(Vec<String>),
     Extensions(Vec<String>),
     MinKilobytes(usize),
     MaxKilobytes(usize),
@@ -1086,22 +1085,18 @@ impl Rule {
         Self(Kind::Image)
     }
 
-    /// Require an uploaded file whose content is one of these formats, named by extension, such as
-    /// `pdf` or `zip`, ignoring case. `jpg` and `jpeg` name the same format. The rule reads the file's content, not its name, so it can't recognize formats
+    /// Require an uploaded file whose content is one of these types. Name each type by its
+    /// extension, such as `pdf` or `zip`, or by its MIME type, such as `application/pdf`, or a
+    /// family of MIME types, such as `video/*`. Names ignore case, and `jpg` and `jpeg` name the
+    /// same format. The rule reads the file's content, not its name, so it can't recognize formats
     /// without a signature, such as plain text or CSV. Use [`Rule::extensions`] for those.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
-    /// let rules = Rules::new().field("invoice", [Rule::required(), Rule::mimes(["pdf", "png"])]);
+    /// let rules = Rules::new().field("attachment", [Rule::required(), Rule::mimes(["pdf", "image/*"])]);
     /// ```
-    pub fn mimes(extensions: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self(Kind::Mimes(extensions.into_iter().map(Into::into).collect()))
-    }
-
-    /// Require an uploaded file whose content is one of these MIME types, such as `application/pdf`,
-    /// or any type in a family, such as `video/*`. Like [`Rule::mimes`], it reads the file's content.
-    pub fn mime_types(types: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self(Kind::MimeTypes(types.into_iter().map(Into::into).collect()))
+    pub fn mimes(types: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self(Kind::Mimes(types.into_iter().map(Into::into).collect()))
     }
 
     /// Require an uploaded file whose name on the user's computer has one of these extensions,
@@ -1681,7 +1676,6 @@ impl Kind {
             Self::File => files::file(field)?,
             Self::Image => files::image(field)?,
             Self::Mimes(extensions) => files::mimes(field, extensions)?,
-            Self::MimeTypes(types) => files::mime_types(field, types)?,
             Self::Extensions(extensions) => files::extensions(field, extensions)?,
             Self::MinKilobytes(min) => files::min_kilobytes(field, *min)?,
             Self::MaxKilobytes(max) => files::max_kilobytes(field, *max)?,
@@ -1795,7 +1789,6 @@ impl Kind {
             | Self::File
             | Self::Image
             | Self::Mimes(_)
-            | Self::MimeTypes(_)
             | Self::Extensions(_)
             | Self::MinKilobytes(_)
             | Self::MaxKilobytes(_) => false,

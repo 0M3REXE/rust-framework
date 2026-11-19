@@ -139,7 +139,6 @@ pub(super) const BUILTINS: &[Builtin] = {
         rule("file", Bare),
         rule("image", Bare),
         rule("mimes", Choices),
-        rule("mime_types", Choices),
         rule("extensions", Choices),
         rule("min_kilobytes", Count),
         rule("max_kilobytes", Count),
