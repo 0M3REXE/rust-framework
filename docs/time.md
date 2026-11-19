@@ -204,7 +204,7 @@ To build a date from its parts, such as a meeting a user booked for 2:30 PM thei
 let meeting = civil::date(2026, 10, 5).at(14, 30, 0, 0).in_tz("America/Chicago")?;
 ```
 
-Request [input](requests.md#typed-input-values) deserializes into these types like any other value. For a form, declare the [`date`](validation.md#calendar-dates) rule on a `civil::Date` field, or [`datetime`](validation.md#date-times) on a `Timestamp` field. For other formats, use [`date_format`](validation.md#date-formats) on a `String` field, then parse it with `civil::Date::strptime("%d/%m/%Y", &input)?`.
+Request [input](requests.md#typed-input-values) deserializes into these types like any other value. In a [validated form](validation.md#calendar-dates), a `civil::Date` field checks that the value is a real calendar date, and a `Timestamp` field checks that it's a [timestamp with a UTC offset](validation.md#date-times). For other formats, use [`date_format`](validation.md#date-formats) on a `String` field, then parse it with `civil::Date::strptime("%d/%m/%Y", &input)?`.
 
 <a name="storing-and-serializing-dates"></a>
 ## Storing dates

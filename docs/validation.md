@@ -546,9 +546,9 @@ use crate::models::{Booking, Room};
 pub struct StoreBooking {
     #[validate(required, exists(Room::id))]
     room_id: i64,
-    #[validate(required, date, label = "arrival date")]
+    #[validate(required, label = "arrival date")]
     starts_on: Date,
-    #[validate(required, date, after("starts_on"), label = "departure date")]
+    #[validate(required, after("starts_on"), label = "departure date")]
     ends_on: Date,
 }
 
@@ -795,16 +795,16 @@ For money and other exact amounts, use `laravel::numeric::Decimal` rather than `
 | `before_today` | A date before today |
 | `today_or_before` | Today or an earlier date |
 
-An HTML `<input type="date">` submits a date such as `2024-02-29`, which `date` checks. Declare the field as a [`laravel::time::civil::Date`](time.md) to receive a typed date:
+An HTML `<input type="date">` submits a date such as `2024-02-29`. Declare the field as a [`laravel::time::civil::Date`](time.md), and Laravel checks that the value is a real calendar date, as the `date` rule does. Your handler then receives a typed date:
 
 ```rust
 use laravel::time::civil::Date;
 
 #[laravel::form]
 pub struct StoreBooking {
-    #[validate(required, date, today_or_after, label = "arrival date")]
+    #[validate(required, today_or_after, label = "arrival date")]
     starts_on: Date,
-    #[validate(required, date, after_or_equal("starts_on"), label = "departure date")]
+    #[validate(required, after_or_equal("starts_on"), label = "departure date")]
     ends_on: Date,
 }
 ```
@@ -816,16 +816,16 @@ In this example, a guest may book a stay that starts today or later, and ends on
 <a name="date-times"></a>
 #### Date-times
 
-`datetime` requires an RFC 3339 timestamp with seconds and a UTC offset, such as `2024-02-29T09:30:00Z` or `2024-02-29T09:30:00-05:00`. Declare the field as a [`laravel::time::Timestamp`](time.md) to receive the instant. Comparison rules compare timestamps as instants, whatever their offsets:
+`datetime` requires an RFC 3339 timestamp with seconds and a UTC offset, such as `2024-02-29T09:30:00Z` or `2024-02-29T09:30:00-05:00`. A [`laravel::time::Timestamp`](time.md) field checks this format on its own, as the `datetime` rule does, and your handler receives the moment in time the value describes. When a rule such as `after` compares two timestamps, it compares the moments they describe, not the clock times as written. For example, `2024-02-29T09:30:00-05:00` is after `2024-02-29T10:00:00Z`, because 9:30 in New York is 14:30 in UTC:
 
 ```rust
 use laravel::time::Timestamp;
 
 #[laravel::form]
 pub struct StoreAppointment {
-    #[validate(required, datetime, label = "start time")]
+    #[validate(required, label = "start time")]
     starts_at: Timestamp,
-    #[validate(bail, required, datetime, after("starts_at"), label = "end time")]
+    #[validate(required, after("starts_at"), label = "end time")]
     ends_at: Timestamp,
 }
 ```
@@ -836,9 +836,9 @@ pub struct StoreAppointment {
 <a name="date-formats"></a>
 #### Date formats
 
-`date_format` checks text against one or more [strftime formats](https://docs.rs/jiff/latest/jiff/fmt/strtime/index.html), such as `%d/%m/%Y`. The text must be a real date in exactly that format, so `%d/%m/%Y` rejects both `29/02/2023` and `1/02/2024`.
+The `date` and `datetime` rules accept only the standard formats that a browser's date inputs and most APIs send, such as `2024-02-29`. Sometimes dates arrive in another format, such as a birthday that users type as `29/02/2024` into a plain text input. For those fields, use `date_format` instead, with the format you expect, written as a [strftime format](https://docs.rs/jiff/latest/jiff/fmt/strtime/index.html) such as `%d/%m/%Y`. The text must be a real date in exactly that format, so `%d/%m/%Y` rejects both `29/02/2023` and `1/02/2024`.
 
-`date_format` doesn't change how the field decodes, so declare it as a `String` and parse it after validation:
+Since the text isn't in a standard format, declare the field as a `String`, and parse it into a date after validation:
 
 ```rust
 use laravel::time::civil::Date;
@@ -860,7 +860,7 @@ pub async fn update(Valid(form): Valid<UpdateProfile>) -> laravel::Result<Redire
 }
 ```
 
-Use `date_format` instead of `date` or `datetime`, not alongside them. The date comparison rules expect `date` or `datetime` values, so they don't work with other formats.
+The date comparison rules, such as `after` and `today_or_after`, only understand the standard formats. So to compare a date that arrives in another format, parse it in your handler and compare it there.
 
 <a name="formats"></a>
 ### Formats
@@ -897,7 +897,7 @@ pub struct UpdateContact {
 }
 ```
 
-You may decode a checked value into a typed field. IP addresses decode into `std::net::IpAddr`, `Ipv4Addr`, or `Ipv6Addr`. For UUIDs and ULIDs, declare a `laravel::str::Uuid` or `laravel::str::Ulid` field.
+Most of the time, you don't need the `ip`, `uuid`, or `ulid` rules. Declare the field with the type it holds instead, such as `std::net::IpAddr`, `Ipv4Addr`, or `Ipv6Addr` for an IP address, or `laravel::str::Uuid` or `laravel::str::Ulid` for an ID. Laravel checks the value's format as the matching rule would, and shows the rule's error message when the format is wrong. Your handler then receives the parsed value. Use the rules on `String` fields, or to require a UUID version, as in `uuid = 7`.
 
 <a name="regular-expressions"></a>
 #### Regular expressions
