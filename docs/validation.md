@@ -1024,9 +1024,9 @@ pub async fn update(mut team: Team, Valid(input): Valid<UpdateTeam>) -> laravel:
 }
 ```
 
-The rule finds the team as a `team: Team` handler argument would, so it also works for a team route that uses a slug. With a table name, the rule can't tell which model `{team}` names, so name it: `unique("teams", "name", ignore = route::<Team>("team"))`.
+The rule finds the team as a `team: Team` handler argument would, so it also works for a team route that uses a slug.
 
-`ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded.
+`ignore = user` reads the user from the session, so it needs a route with a session or a [request guard](authentication.md). When the ID comes from somewhere else, add the rule with `Rule::unique(..).ignore(id)` in a [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler).
 
 <a name="filtering-rows"></a>
 #### Filtering rows
