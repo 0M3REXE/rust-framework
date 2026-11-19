@@ -143,7 +143,7 @@ pub async fn show(request: Request, session: Session) -> String {
 }
 ```
 
-To link to the current page with one query parameter changed, such as a sort order, see [Requests](requests.md#request-path-host-and-method). To redirect the user to the page they came from, return [`Redirect::back()`](responses.md#redirecting-back).
+To link to the current page with one query parameter changed, such as a sort order, see [Requests](requests.md#request-path-host-and-method). To redirect the user to the page they came from, return [`Redirect::back()`](responses.md#redirects).
 
 <a name="signed-urls"></a>
 ## Signed URLs
