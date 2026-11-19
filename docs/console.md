@@ -85,7 +85,7 @@ Every command, not only `serve`, writes to your application's [log channels](log
 <a name="serving-the-application-yourself"></a>
 ### Serving the application yourself
 
-To serve your application from your own `main`, such as alongside other services in one process, call `serve`. It still reads `.env` for your configuration. Unlike `run`, it doesn't load `.env` into the process environment or [install the logger](logging.md#installing-the-logger-yourself):
+To serve your application from your own `main`, such as alongside other services in one process, call `serve`. It still reads `.env` for your configuration. Unlike `run`, it doesn't load `.env` into the process environment or [install the logger](logging.md):
 
 ```rust
 #[tokio::main]
