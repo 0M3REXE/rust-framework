@@ -1031,3 +1031,50 @@ pub(crate) async fn errors(rules: impl Borrow<Rules>, input: impl Borrow<Value>)
         Err(error) => serde_json::to_value(error.invalid().errors()).unwrap(),
     }
 }
+
+#[derive(Deserialize, Validate)]
+#[validate(anyone)]
+#[expect(dead_code, reason = "the test checks only the declared rules")]
+struct TypedFormats {
+    address: std::net::IpAddr,
+    v4: Option<std::net::Ipv4Addr>,
+    v6: std::net::Ipv6Addr,
+    id: laravel::str::Uuid,
+    #[validate(uuid = 7)]
+    v7: laravel::str::Uuid,
+    key: laravel::str::Ulid,
+    starts_on: laravel::time::civil::Date,
+    starts_at: laravel::time::Timestamp,
+    #[validate(each(required))]
+    ids: Vec<laravel::str::Uuid>,
+}
+
+#[tokio::test]
+async fn typed_fields_check_their_format_without_a_rule() {
+    let input = json!({
+        "address": "nowhere",
+        "v4": "::1",
+        "v6": "10.0.0.1",
+        "id": "nope",
+        "v7": "018f6b9e-4c3a-4b2d-9e1f-0a1b2c3d4e5f",
+        "key": "nope",
+        "starts_on": "2024-13-01",
+        "starts_at": "tomorrow",
+        "ids": ["nope"],
+    });
+
+    assert_eq!(
+        errors(TypedFormats::declared_rules(), input).await,
+        json!({
+            "address": ["The address field must be a valid IP address."],
+            "v4": ["The v4 field must be a valid IPv4 address."],
+            "v6": ["The v6 field must be a valid IPv6 address."],
+            "id": ["The id field must be a valid UUID."],
+            "v7": ["The v7 field must be a valid UUID."],
+            "key": ["The key field must be a valid ULID."],
+            "starts_on": ["The starts on field must be a valid date."],
+            "starts_at": ["The starts at field must be a valid date."],
+            "ids.0": ["The ids.0 field must be a valid UUID."],
+        })
+    );
+}
