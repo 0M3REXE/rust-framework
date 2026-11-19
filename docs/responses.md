@@ -495,7 +495,21 @@ pub async fn deploy() -> Streamed {
 }
 ```
 
-`sender.send` fails once the client disconnects, so `?` stops the closure cleanly. If the closure returns any other error, Laravel [reports](errors.md#reporting-errors) it and closes the response abruptly, so the client can tell the stream was cut short. Streamed responses use `text/plain` by default; call `content_type` to send another type, such as `.content_type("text/markdown")`.
+`sender.send` fails once the client disconnects, so `?` stops the closure cleanly. If the closure returns any other error, Laravel [reports](errors.md#reporting-errors) it and closes the response abruptly, so the client can tell the stream was cut short.
+
+Streamed responses use `text/plain` by default. To send another content type, chain `content_type` onto the response:
+
+```rust
+pub async fn answer() -> Streamed {
+    Streamed::channel(async |sender| {
+        sender.send("# Summary\n\n").await?;
+        sender.send("Here is the streamed Markdown reply.").await?;
+
+        Ok(())
+    })
+    .content_type("text/markdown")
+}
+```
 
 > [!NOTE]
 > Laravel saves the session after your handler returns and before it sends the response body. Make any [session](session.md) changes in the handler before returning the streamed response, not inside the producer closure.
@@ -517,7 +531,7 @@ On the frontend, you may consume a streamed response with the `useStream` hook f
 npm install @laravel/stream-react
 ```
 
-`useStream` sends a `POST` request, so register the route with `route.post` in `src/routes/web.rs`, such as `route.post("/deploy", deploys::deploy)`. The hook reads the CSRF token from the `XSRF-TOKEN` cookie that the `web` group sets. Call `send` to start the request, and `data` updates as each chunk arrives:
+`useStream` sends a `POST` request, so register the route with `route.post` in `src/routes/web.rs`, such as `route.post("/deploy", deploys::deploy)`. The hook reads the CSRF token from the `XSRF-TOKEN` cookie that the `web` group sets. Once you invoke `send`, the hook automatically appends each incoming chunk to `data`:
 
 ```tsx
 import { useStream } from "@laravel/stream-react";
@@ -542,7 +556,7 @@ export default function Deploy() {
 
 When you need to return a large list as JSON, such as every user in your database, loading the entire list into memory at once can be slow and expensive. Instead, return a `JsonStream`, which serializes and sends each item as it arrives.
 
-Use `JsonStream::try_new` with a stream that can fail, such as a model query's `cursor`, which reads one row at a time from the database. By default, `JsonStream` sends a JSON array; call `key` to wrap the array in an object:
+Use `JsonStream::try_new` with a stream that can fail, such as a model query's `cursor`, which reads one row at a time from the database. By default, `JsonStream` sends the items as a JSON array:
 
 ```rust
 use laravel::http::JsonStream;
@@ -550,44 +564,112 @@ use laravel::http::JsonStream;
 use crate::models::User;
 
 pub async fn users() -> JsonStream {
+    JsonStream::try_new(User::query().cursor()) // [{"id":1,...},...]
+}
+```
+
+If you'd rather wrap the array in a JSON object under a top-level key, chain `key` onto the stream:
+
+```rust
+pub async fn users() -> JsonStream {
     JsonStream::try_new(User::query().cursor()).key("users") // {"users":[{"id":1,...},...]}
 }
 ```
 
 If the query fails part way, Laravel [reports](errors.md#reporting-errors) the error and ends the response abruptly, so the client sees incomplete JSON rather than a list that looks finished. If your stream can't fail, use `JsonStream::new` instead.
 
-On the frontend, the `useJsonStream` hook from `@laravel/stream-react` or `@laravel/stream-vue` reads the streamed response and parses the JSON once the stream finishes.
+On the frontend, the `useJsonStream` hook from `@laravel/stream-react` or `@laravel/stream-vue` reads the streamed response and parses the JSON once the stream finishes:
+
+```tsx
+import { useJsonStream } from "@laravel/stream-react";
+
+type User = {
+    id: number;
+    name: string;
+    email: string;
+};
+
+export default function Users() {
+    const { data, send } = useJsonStream<{ users: User[] }>("/users");
+
+    return (
+        <div>
+            <ul>
+                {data?.users.map((user) => (
+                    <li key={user.id}>{user.name}</li>
+                ))}
+            </ul>
+            <button onClick={() => send({})}>Load Users</button>
+        </div>
+    );
+}
+```
 
 <a name="event-streams"></a>
 ### Event streams
 
-When you want to push updates to a page as things happen on the server, such as adding new tasks to a list in real time, return an `EventStream` to send server-sent events. Each `Event` has a name that the browser listens for with its `EventSource` API, along with data that may be text, `Html`, `Json`, or a view that Laravel renders as the event is sent:
+When you want to push updates to a page as things happen on the server, such as live job progress or new tasks added to a list, return an `EventStream` to send server-sent events (`text/event-stream`). Each item you yield may be text, `Json`, `Html`, or a view, and Laravel sends it as an `update` event by default:
+
+```rust
+use laravel::http::sse::EventStream;
+use laravel::prelude::*;
+use laravel::stream::{self, StreamExt};
+use serde_json::json;
+
+pub async fn progress() -> EventStream {
+    let updates = stream::iter([25, 50, 75, 100])
+        .map(|percent| Json(json!({ "percent": percent })));
+
+    EventStream::new(updates)
+}
+```
+
+If you'd like to give an event a custom name that the browser can listen for separately, wrap its data in an `Event`:
 
 ```rust
 use laravel::http::sse::{Event, EventStream};
 use laravel::prelude::*;
 use laravel::stream::{self, StreamExt};
+use serde_json::json;
 
 pub async fn tasks() -> EventStream {
     let tasks = stream::iter(["Write the docs", "Ship it"]);
 
-    EventStream::new(tasks.map(|task| {
-        let row = view("tasks.index", data! { task }).fragment("row");
-
-        Event::new("task-added", row)
+    EventStream::new(tasks.map(|title| {
+        Event::new("task-added", Json(json!({ "title": title })))
     }))
 }
 ```
 
-If you yield data directly instead of wrapping it in an `Event`, Laravel sends it as an `update` event, which the `useEventStream` hook in `@laravel/stream-react` and `@laravel/stream-vue` listens for by default:
+On the frontend, the `useEventStream` hook from `@laravel/stream-react` or `@laravel/stream-vue` listens for `update` events and updates `message` as each one arrives:
 
-```rust
-EventStream::new(
-    stream::iter(1..=3).map(|done| Json(json!({ "done": done }))),
-)
+```tsx
+import { useEventStream } from "@laravel/stream-react";
+
+export default function Progress() {
+    const { message } = useEventStream("/progress");
+
+    return <div>{message}</div>;
+}
 ```
 
-When the stream runs out of events, Laravel sends a final `update` event containing `</stream>` so the `@laravel/stream` hooks know the stream has finished. You may customize that final event with `end_with`, or omit it with `without_end_event`:
+When the stream runs out of events, Laravel sends a final `update` event containing `</stream>` so the `@laravel/stream` hooks know the stream has finished. If you consume the stream manually with the browser's `EventSource` API, close the connection when `</stream>` arrives so the browser doesn't reconnect automatically:
+
+```js
+const source = new EventSource("/progress");
+
+source.addEventListener("update", (event) => {
+    if (event.data === "</stream>") {
+        source.close();
+
+        return;
+    }
+
+    console.log(event.data);
+});
+```
+
+You may customize the final event with `end_with`, or omit it with `without_end_event`:
 
 ```rust
 EventStream::new(events).end_with(Event::new("done", "complete"));
@@ -596,9 +678,6 @@ EventStream::new(events).without_end_event();
 ```
 
 While no events arrive, Laravel sends a comment every 15 seconds so proxies don't close the connection.
-
-> [!NOTE]
-> If you consume an event stream with a plain `EventSource`, close it when the end event arrives. Otherwise, the browser will automatically reconnect as if the connection had dropped.
 
 <a name="responses-of-your-own"></a>
 ## Responses of your own
