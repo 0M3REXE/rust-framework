@@ -239,7 +239,7 @@ Your views also receive every error in an `errors` map, keyed by field, so `erro
 {% endif %}
 ```
 
-To see a complete form that shows its errors, check out the templates guide's section on [forms and CSRF](templates.md#forms-and-csrf).
+To see a complete form that shows its errors, check out the templates guide's section on [validation errors and old input](templates.md#validation-errors-and-old-input).
 
 If you need old input in a handler, [`request.old::<String>("title")`](requests.md#old-input) returns the submitted value as the type you name. It accepts dotted paths, such as `author.name`, and returns `None` when the field wasn't submitted or isn't that type.
 
