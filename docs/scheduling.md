@@ -212,7 +212,7 @@ schedule.command("emails:send").every_minute().without_overlapping();
 
 `without_overlapping` helps most with tasks whose run time varies, when you can't predict how long a run will take. It holds a lock in your [cache](cache.md) while the task runs. Each `schedule:run` is its own process, so the lock needs a store that every process shares, such as `database` or `redis`. The default `memory` store keeps the lock inside one process, where the next minute's `schedule:run` can't see it.
 
-If your default store isn't shared, choose another for the scheduler with `use_cache`, which applies to every task in the schedule. The `database` store needs its [lock table](cache.md#the-database-lock-table):
+If your default store isn't shared, choose another for the scheduler with `use_cache`, which applies to every task in the schedule. The `database` store needs its [lock table](cache.md#the-database-store):
 
 ```rust
 #[schedule::tasks]
