@@ -7,12 +7,16 @@
 - [Rendering pages](#rendering-pages)
     - [Props](#props)
     - [Deferred props](#deferred-props)
+    - [Load when visible](#load-when-visible)
     - [Lazy and other props](#lazy-deferred-and-other-props)
 - [Shared data](#shared-data)
+- [Links and prefetching](#links-and-prefetching)
+    - [Prefetching](#prefetching)
 - [Forms](#forms)
     - [Validation errors](#validation-errors)
     - [Flash data](#flash-data)
     - [Redirects](#redirects)
+- [Polling](#polling)
 - [Live props](#live-props)
     - [Set up the client](#set-up-the-client)
     - [Listen on one channel](#listen-on-one-channel)
@@ -68,7 +72,7 @@ export default function Show({ post }: { post: Post }) {
 Inertia support is built into Laravel via the `inertia` Cargo feature, which is enabled by default. New Laravel applications come pre-configured with React, TypeScript, Tailwind, and Vite Plus, and register the Inertia middleware for you, so you can start [rendering pages](#rendering-pages) right away.
 
 > [!NOTE]
-> This guide covers how Inertia integrates with Laravel and its most common features. For complete details on client-side features like links, manual visits, polling, and prefetching, check out the [Inertia documentation](https://inertiajs.com/docs/v3).
+> This guide covers how Inertia integrates with Laravel and its most common features. For complete details on client-side features such as persistent layouts, manual visits, scroll management, and Vue or Svelte adapters, check out the [Inertia documentation](https://inertiajs.com/docs/v3).
 
 <a name="the-inertia-middleware"></a>
 ## The Inertia middleware
@@ -282,6 +286,54 @@ posts => inertia::defer(async move || {
 .rescue(),
 ```
 
+<a name="load-when-visible"></a>
+### Load when visible
+
+Sometimes a section further down the page, such as comments or related items, doesn't need to be loaded unless the user actually scrolls to it. Pair `inertia::optional` on the server with Inertia's `<WhenVisible>` component on the frontend:
+
+```rust
+use laravel::inertia::{self, Response, props};
+use laravel::prelude::*;
+
+use crate::models::{Comment, Post};
+
+pub async fn show(post: Post) -> laravel::Result<Response> {
+    let post_id = post.id;
+
+    inertia::render("Posts/Show", props! {
+        post,
+        comments => inertia::optional(async move || {
+            Comment::query().filter(Comment::post_id.eq(post_id)).get().await
+        }),
+    })
+}
+```
+
+On the frontend, `<WhenVisible>` watches the element with an `IntersectionObserver` and automatically requests the `comments` prop once it enters the viewport:
+
+```tsx
+import { WhenVisible } from "@inertiajs/react";
+
+export default function Show({ post, comments }: { post: Post; comments?: Comment[] }) {
+    return (
+        <article>
+            <h1>{post.title}</h1>
+            <p>{post.body}</p>
+
+            <WhenVisible data="comments" fallback={<div>Loading comments...</div>}>
+                <ul>
+                    {comments?.map((comment) => (
+                        <li key={comment.id}>{comment.body}</li>
+                    ))}
+                </ul>
+            </WhenVisible>
+        </article>
+    );
+}
+```
+
+You may pass a pixel `buffer` prop, such as `buffer={500}`, to start loading the data before the user scrolls all the way to the element.
+
 <a name="lazy-deferred-and-other-props"></a>
 ### Lazy and other props
 
@@ -338,6 +390,52 @@ async fn share(&self, request: &Request) -> laravel::Result<Props> {
 ```
 
 Because `share` reads the authenticated user before your handler runs, always redirect after logging a user in or out so the next page receives the updated user.
+
+<a name="links-and-prefetching"></a>
+## Links and prefetching
+
+To navigate between pages without triggering a full browser reload, use Inertia's `<Link>` component in place of standard `<a>` tags:
+
+```tsx
+import { Link } from "@inertiajs/react";
+
+export default function Navigation() {
+    return (
+        <nav>
+            <Link href="/dashboard">Dashboard</Link>
+            <Link href="/posts">Posts</Link>
+            <Link href="/logout" method="post" as="button">
+                Log out
+            </Link>
+        </nav>
+    );
+}
+```
+
+When a link uses a method other than `GET` (such as `POST` or `DELETE`), pass `as="button"` so Inertia renders a `<button>` element instead of an anchor tag.
+
+<a name="prefetching"></a>
+### Prefetching
+
+To make navigation feel instantaneous, add the `prefetch` prop to any `<Link>`. By default, Inertia prefetches the destination page's data when the user hovers over the link for more than 75 milliseconds and caches the response briefly so clicking the link renders immediately:
+
+```tsx
+import { Link } from "@inertiajs/react";
+
+<Link href="/dashboard" prefetch>
+    Dashboard
+</Link>
+```
+
+To prefetch a page as soon as the link mounts rather than waiting for hover, pass `prefetch="mount"`. You may also customize how long the prefetched response is cached with `cacheFor`:
+
+```tsx
+<Link href="/dashboard" prefetch="mount" cacheFor="1m">
+    Dashboard
+</Link>
+```
+
+Because a user might hover over a link without clicking it, you can check [`request.prefetch()`](requests.md#content-negotiation) in your Rust handler to skip side effects such as incrementing a page view counter.
 
 <a name="forms"></a>
 ## Forms
@@ -527,6 +625,42 @@ use laravel::inertia::{self, HttpResponse};
 
 pub async fn billing() -> laravel::Result<HttpResponse> {
     inertia::location("https://billing.stripe.com/p/session/test_123")
+}
+```
+
+<a name="polling"></a>
+## Polling
+
+When a page needs to stay up to date on a regular interval without setting up WebSockets, use Inertia's `usePoll` hook. Pass the polling interval in milliseconds, and Inertia automatically reloads the page on that schedule and stops polling when the component unmounts:
+
+```tsx
+import { usePoll } from "@inertiajs/react";
+
+export default function Dashboard({ stats }: { stats: Stats }) {
+    usePoll(5000);
+
+    return <div>Active users: {stats.activeUsers}</div>;
+}
+```
+
+To refresh only specific props on each poll, pass partial reload options as the second argument. You may also destructure `start` and `stop` to control polling manually:
+
+```tsx
+import { usePoll } from "@inertiajs/react";
+
+export default function Notifications({ notifications }: { notifications: Notification[] }) {
+    const { start, stop } = usePoll(
+        5000,
+        { only: ["notifications"] },
+        { autoStart: false },
+    );
+
+    return (
+        <div>
+            <button onClick={start}>Start polling</button>
+            <button onClick={stop}>Stop polling</button>
+        </div>
+    );
 }
 ```
 
