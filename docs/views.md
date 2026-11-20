@@ -218,7 +218,7 @@ Sometimes a request only needs one section of a page, such as updating a search 
 {% endblock %}
 ```
 
-Call `fragment_if` on the `View` to render only the `results` block when a condition is true:
+Call `fragment` on the `View` to render only the `results` block:
 
 ```rust
 use laravel::prelude::*;
@@ -226,6 +226,17 @@ use laravel::view::View;
 
 use crate::models::User;
 
+pub async fn results(request: Request) -> laravel::Result<View> {
+    let search = request.query("q").unwrap_or_default();
+    let users = User::query().filter(User::name.contains(&search)).get().await?;
+
+    Ok(view("users.index", data! { users }).fragment("results"))
+}
+```
+
+If a single handler serves both full page loads and partial updates, call `fragment_if` to render only the block when a condition is true:
+
+```rust
 pub async fn index(request: Request) -> laravel::Result<View> {
     let search = request.query("q").unwrap_or_default();
     let users = User::query().filter(User::name.contains(&search)).get().await?;
@@ -236,14 +247,14 @@ pub async fn index(request: Request) -> laravel::Result<View> {
 }
 ```
 
-Now `/users?q=Alice` renders the full page, while `/users?q=Alice&fragment=results` renders only the `results` block for your JavaScript to swap into `#results`. When a handler always returns a single block, call `.fragment("results")` instead.
+Now `/users?q=Alice` renders the full page, while `/users?q=Alice&fragment=results` renders only the `results` block for your JavaScript to swap into `#results`.
 
 <a name="reloading-views"></a>
 ## Reloading and deploying views
 
 In [debug mode](configuration.md#debug-mode), Laravel reloads templates from disk on every render so your edits appear immediately when you refresh the browser. Outside debug mode, Laravel compiles each view the first time it is rendered and caches it until the application restarts.
 
-Because your application reads views from `resources/views` at runtime rather than baking them into the binary, include `resources/views` alongside your compiled binary under your application's [base path](configuration.md#the-base-path) when deploying.
+Because your application reads views from `resources/views` at runtime rather than baking them into the binary, include `resources/views` alongside your compiled binary under your application's [base path](configuration.md#the-base-path) when deploying to your own servers. If you deploy to [Laravel Cloud](https://laravel.com/cloud), this is handled for you automatically.
 
 <a name="views-from-packages"></a>
 ## Views from packages
