@@ -394,8 +394,9 @@ async fn serve_file(request: axum::extract::Request, disk: &str, public: bool, t
             Some(limit) => Body::new(http_body_util::Limited::new(request.into_body(), limit)),
             None => request.into_body(),
         };
-        let stream = body.into_data_stream().map(|item| item.map_err(crate::Error::from));
-        disk.write_stream(&key, Box::pin(stream)).await.map_err(upload_error)?;
+        disk.write_stream(&key, body.into_data_stream())
+            .await
+            .map_err(upload_error)?;
         Ok(StatusCode::NO_CONTENT.into_response())
     } else {
         let mut response = disk.response(&key)?.serve(&method, request.headers()).await?;

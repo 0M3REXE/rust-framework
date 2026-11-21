@@ -186,7 +186,7 @@ let imports = storage::build(LocalDisk::new("/var/imports"))?;
 let orders = imports.get("orders.csv").await?;
 ```
 
-On-demand disks have no HTTP mount and cannot generate URLs, though they can still serve [downloads](#downloading-files).
+On-demand local disks are not registered as HTTP mounts and cannot generate URLs, though they can still serve [downloads](#downloading-files). On-demand S3 disks can generate both public and temporary URLs as usual.
 
 <a name="retrieving-files"></a>
 ## Retrieving files
@@ -195,13 +195,34 @@ Use `storage::get` to read a file's bytes, or `storage::json` to deserialize a J
 
 ```rust
 use laravel::storage;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Settings {
+    theme: String,
+    notifications: bool,
+}
 
 let contents = storage::get("reports/monthly.csv").await?;
 
-let settings: serde_json::Value = storage::json("settings.json").await?;
+let settings: Settings = storage::json("settings.json").await?;
 ```
 
-Because `get` and `json` buffer the entire file in memory, they reject files larger than 8 MiB with `storage::TooLarge`. For larger files, raise the limit with `get_with_limit(path, bytes)` or [stream the file](#streaming-large-files) instead.
+Because `get` and `json` buffer the entire file in memory, they reject files larger than 8 MiB with `storage::TooLarge`. For larger files, raise the limit with `get_with_limit` or stream the file in chunks with `read_stream`:
+
+```rust
+use laravel::storage;
+use laravel::stream::TryStreamExt;
+
+let contents = storage::get_with_limit("exports/orders.csv", 32 * 1024 * 1024)
+    .await?;
+
+let mut file = storage::read_stream("exports/orders.csv").await?;
+
+while let Some(chunk) = file.stream.try_next().await? {
+    // Process each chunk of bytes...
+}
+```
 
 Check whether a file exists with `storage::exists` or `storage::missing`:
 
@@ -264,7 +285,7 @@ On the `public` disk, this returns `https://example.com/storage/avatars/1.png`. 
 <a name="temporary-urls"></a>
 ### Temporary URLs
 
-To grant time-limited access to a private file, generate a signed temporary URL. Anyone holding the URL can download the file until it expires, so verify authorization before issuing one:
+To grant time-limited access to a private file, generate a signed temporary URL:
 
 ```rust
 use laravel::prelude::*;
@@ -292,8 +313,14 @@ Use `size`, `last_modified`, and `mime_type` to inspect individual attributes, o
 use laravel::storage;
 
 let bytes = storage::size("reports/monthly.csv").await?;
-
 let modified = storage::last_modified("reports/monthly.csv").await?;
+let mime_type = storage::mime_type("reports/monthly.csv").await?;
+
+let metadata = storage::metadata("reports/monthly.csv").await?;
+
+let size = metadata.size;
+let content_type = metadata.content_type;
+let last_modified = metadata.last_modified;
 ```
 
 Because MIME types are inferred from the filename or reported by the storage backend rather than inspecting file bytes, do not rely on `mime_type` for security validation.
@@ -324,16 +351,13 @@ storage::put("avatars/1.png", avatar.bytes()).await?;
 ```rust
 use laravel::http::client;
 use laravel::storage;
-use laravel::stream::TryStreamExt;
 
 let export = client::get("https://partner.example.com/exports/orders.csv")
     .stream()
     .await?;
 
-let chunks = export.chunks().map_err(laravel::Error::from);
-
 storage::disk("s3")?
-    .write_stream("exports/orders.csv", Box::pin(chunks))
+    .write_stream("exports/orders.csv", export.chunks())
     .await?;
 ```
 
@@ -342,7 +366,7 @@ To stream a file out of storage in chunks, call `read_stream`. Its `stream` fiel
 <a name="copying-and-moving-files"></a>
 ### Copying and moving files
 
-Use `copy` and `move_to` to copy or move files within a single disk, or `copy_to_disk` and `move_to_disk` to transfer files across disks (chaining `.to(..)` to rename the destination path):
+Use `copy` and `move_to` to copy or move files within a single disk, or `copy_to_disk` and `move_to_disk` to transfer files across disks (`copy_to_disk_as` and `move_to_disk_as` store the file at a different path on the destination disk):
 
 ```rust
 use laravel::storage;
@@ -354,10 +378,7 @@ let s3 = storage::disk("s3")?;
 
 local.copy_to_disk(&s3, "reports/annual.pdf").await?;
 
-local
-    .move_to_disk(&s3, "reports/annual.pdf")
-    .to("archive/annual.pdf")
-    .await?;
+local.move_to_disk_as(&s3, "reports/annual.pdf", "archive/annual.pdf").await?;
 ```
 
 Moving a file across disks copies it first and deletes the original only if the copy succeeds.
@@ -436,7 +457,7 @@ use laravel::stream::TryStreamExt;
 let reports: Vec<String> = storage::files("reports")?.try_collect().await?;
 ```
 
-Use `make_directory` to create a directory and `delete_directory` to delete a directory along with all of its contents:
+Use `make_directory` to create a directory along with any missing parent directories; if the directory already exists, it succeeds without error. Use `delete_directory` to delete a directory along with all of its contents:
 
 ```rust
 storage::make_directory("reports/2026").await?;

@@ -11,7 +11,7 @@ mod upload;
 pub mod web;
 
 use self::disk::{Backend, Store};
-pub use self::disk::{ByteStream, Contents, Disk, EntryStream, Metadata, ReadFile, Transfer};
+pub use self::disk::{ByteStream, Contents, Disk, EntryStream, Metadata, ReadFile};
 pub use self::error::{InvalidPath, NotFound, TooLarge};
 use self::local::{Fake, Local};
 pub use self::testing::{FakeDisk, fake};
@@ -271,8 +271,6 @@ default_disk_operation! {
     fn get_with_limit(path: &str, limit: u64) -> Result<bytes::Bytes>;
     /// Open a file on the default disk for streaming. See [`Disk::read_stream`].
     fn read_stream(path: &str) -> Result<ReadFile>;
-    /// Write a stream to `path` on the default disk. See [`Disk::write_stream`].
-    fn write_stream(path: &str, stream: ByteStream) -> Result<()>;
     /// Whether a file exists on the default disk. See [`Disk::exists`].
     fn exists(path: &str) -> Result<bool>;
     /// Whether a file is missing from the default disk. See [`Disk::missing`].
@@ -310,6 +308,23 @@ default_disk_operation! {
     /// A signed request that uploads a file to the default disk until `expiration`. See
     /// [`Disk::temporary_upload_url`].
     fn temporary_upload_url(path: &str, expiration: impl Into<crate::time::Moment>) -> Result<SignedRequest>;
+}
+
+/// Write a stream to `path` on the default disk. See [`Disk::write_stream`].
+///
+/// # Errors
+///
+/// Fails when the default disk can't be resolved, and otherwise as [`Disk::write_stream`] does.
+///
+/// # Panics
+///
+/// Panics outside an application context.
+pub async fn write_stream<S, E>(path: &str, stream: S) -> Result<()>
+where
+    S: crate::stream::Stream<Item = std::result::Result<Bytes, E>> + Send + 'static,
+    E: Into<crate::Error> + 'static,
+{
+    default_disk()?.write_stream(path, stream).await
 }
 
 macro_rules! default_disk_listing {

@@ -30,8 +30,9 @@
 //! leave an unfinished upload in the bucket, which a bucket lifecycle rule can remove.
 //!
 //! Moving a file within a local disk renames it and keeps its metadata. Other transfers copy the
-//! bytes and may not keep all of it. A disk from [`build`] isn't mounted, so it can't generate
-//! file URLs, but a handler can return its [download responses](Disk::download).
+//! bytes and may not keep all of it. A local disk from [`build`] isn't mounted, so it can't
+//! generate file URLs, though a handler can still return its [download responses](Disk::download).
+//! An S3 disk from [`build`] generates public and temporary URLs as usual.
 //!
 //! # Read-through disks
 //!
@@ -77,7 +78,7 @@ pub(crate) use laravel_http::storage::*;
 #[doc(inline)]
 pub use laravel_http::storage::{
     ByteStream, Bytes, Contents, Disk, EntryStream, FakeDisk, FileResponse, InvalidPath, Metadata, NotFound, ReadFile,
-    SignedRequest, StorageManager, TooLarge, Transfer, all_directories, all_files, build, copy, default_disk, delete,
+    SignedRequest, StorageManager, TooLarge, all_directories, all_files, build, copy, default_disk, delete,
     delete_directory, directories, directory_exists, disk, download, exists, fake, files, get, get_with_limit, json,
     last_modified, make_directory, manager, metadata, mime_type, missing, move_to, put, put_file, put_file_as,
     read_stream, response, size, temporary_upload_url, temporary_url, url, write_stream,

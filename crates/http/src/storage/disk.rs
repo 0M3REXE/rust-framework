@@ -1,8 +1,8 @@
 use super::{error, local::Local};
 use crate::Result;
 use crate::config::filesystems::Promotion;
+use crate::stream::{Stream, StreamExt, TryStreamExt};
 use bytes::{Bytes, BytesMut};
-use futures_util::{Stream, StreamExt};
 use std::{fmt, pin::Pin, sync::Arc, time::SystemTime};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
@@ -163,7 +163,7 @@ impl Disk {
                         Ok((file, upload))
                     })
                     .await??;
-                    if let Err(error) = primary.write_stream(path, super::local::stream_file(upload)).await {
+                    if let Err(error) = primary.write_boxed(path, super::local::stream_file(upload)).await {
                         if *promotion == Promotion::Required {
                             return Err(error);
                         }
@@ -180,6 +180,11 @@ impl Disk {
         })
     }
 
+    async fn write_boxed(&self, path: &str, stream: ByteStream) -> Result<()> {
+        let path = normalize(path, false)?;
+        self.write_store().write(&path, stream).await
+    }
+
     /// Write a stream to `path`, replacing any file there. A local disk replaces the file only after
     /// the whole stream is written. A read-through disk writes to its primary.
     ///
@@ -191,9 +196,12 @@ impl Disk {
     /// # Panics
     ///
     /// On a local disk, panics outside an application context.
-    pub async fn write_stream(&self, path: &str, stream: ByteStream) -> Result<()> {
-        let path = normalize(path, false)?;
-        self.write_store().write(&path, stream).await
+    pub async fn write_stream<S, E>(&self, path: &str, stream: S) -> Result<()>
+    where
+        S: Stream<Item = std::result::Result<Bytes, E>> + Send + 'static,
+        E: Into<crate::Error> + 'static,
+    {
+        self.write_boxed(path, Box::pin(stream.map_err(Into::into))).await
     }
 
     /// Write `contents` to `path`, replacing any file there.
@@ -208,7 +216,7 @@ impl Disk {
     /// On a local disk, panics outside an application context.
     pub async fn put(&self, path: &str, contents: impl Contents) -> Result<()> {
         let contents = contents.into_bytes();
-        self.write_stream(path, Box::pin(futures_util::stream::once(async { Ok(contents) })))
+        self.write_boxed(path, Box::pin(futures_util::stream::once(async { Ok(contents) })))
             .await
     }
 
@@ -258,7 +266,7 @@ impl Disk {
             format!("{directory}/{name}")
         };
         let source = tokio::fs::File::open(file.path()).await?;
-        self.write_stream(&path, super::local::stream_file(source.into_std().await))
+        self.write_boxed(&path, super::local::stream_file(source.into_std().await))
             .await?;
         Ok(path)
     }
@@ -448,10 +456,10 @@ impl Disk {
             if primary.exists(path).await? {
                 Box::pin(primary.copy(path, destination)).await
             } else {
-                fallback.copy_to_disk(primary, path).to(destination).await
+                fallback.copy_to_disk_as(primary, path, destination).await
             }
         } else {
-            self.copy_to_disk(self, path).to(destination).await
+            self.copy_to_disk_as(self, path, destination).await
         }
     }
     /// Move a file to `destination` on this disk, replacing any file there. A local disk renames
@@ -478,18 +486,18 @@ impl Disk {
             if primary.exists(&path).await? {
                 Box::pin(primary.move_to(&path, &destination)).await?;
             } else {
-                fallback.copy_to_disk(primary, &path).to(&destination).await?;
+                fallback.copy_to_disk_as(primary, &path, &destination).await?;
             }
             if fallback.exists(&path).await? {
                 fallback.delete(&path).await?;
             }
             Ok(())
         } else {
-            self.move_to_disk(self, path).to(destination).await
+            self.move_to_disk_as(self, path, destination).await
         }
     }
-    /// Copy a file to another disk, such as another S3 bucket. Await the returned [`Transfer`] to
-    /// copy the file to the same path, or call [`to`](Transfer::to) to choose the destination path.
+    /// Copy a file to the same path on another disk, such as another S3 bucket. Use
+    /// [`copy_to_disk_as`](Self::copy_to_disk_as) to store it at a different path.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -499,23 +507,102 @@ impl Disk {
     /// local.copy_to_disk(&storage::disk("s3")?, "reports/monthly.csv").await?;
     /// # Ok(()) }
     /// ```
-    pub fn copy_to_disk(&self, destination: &Disk, path: &str) -> Transfer {
-        Transfer {
-            source: self.clone(),
-            destination: destination.clone(),
-            path: path.into(),
-            delete: false,
-        }
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`copy_to_disk_as`](Self::copy_to_disk_as) does.
+    ///
+    /// # Panics
+    ///
+    /// On a local disk, panics outside an application context.
+    pub async fn copy_to_disk(&self, destination: &Disk, path: &str) -> Result<()> {
+        self.copy_to_disk_as(destination, path, path).await
     }
-    /// Move a file to another disk, as [`copy_to_disk`](Self::copy_to_disk) does, then delete the
-    /// original. Another process may see the file on both disks before the original is deleted.
-    pub fn move_to_disk(&self, destination: &Disk, path: &str) -> Transfer {
-        Transfer {
-            source: self.clone(),
-            destination: destination.clone(),
-            path: path.into(),
-            delete: true,
+    /// Copy a file to `destination_path` on another disk. Between S3 disks, S3 copies the object
+    /// itself when it can. Other transfers stream the bytes.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`InvalidPath`](super::InvalidPath) for an invalid path, or for a transfer onto
+    /// the file itself, which includes S3 disks with the same bucket name and key, even on other
+    /// endpoints. Also fails when the file can't be read or written.
+    ///
+    /// # Panics
+    ///
+    /// On a local disk, panics outside an application context.
+    pub async fn copy_to_disk_as(&self, destination: &Disk, path: &str, destination_path: &str) -> Result<()> {
+        self.transfer(destination, path, destination_path, false).await
+    }
+    /// Move a file to the same path on another disk, then delete the original. Use
+    /// [`move_to_disk_as`](Self::move_to_disk_as) to store it at a different path. Another process
+    /// may see the file on both disks before the original is deleted.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`move_to_disk_as`](Self::move_to_disk_as) does.
+    ///
+    /// # Panics
+    ///
+    /// On a local disk, panics outside an application context.
+    pub async fn move_to_disk(&self, destination: &Disk, path: &str) -> Result<()> {
+        self.move_to_disk_as(destination, path, path).await
+    }
+    /// Move a file to `destination_path` on another disk, then delete the original. A move within
+    /// one local root renames the file, and between S3 disks, S3 copies the object itself when it
+    /// can. Other transfers stream the bytes. Another process may see the file on both disks before
+    /// the original is deleted.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`copy_to_disk_as`](Self::copy_to_disk_as) does, or when the original can't be
+    /// deleted.
+    ///
+    /// # Panics
+    ///
+    /// On a local disk, panics outside an application context.
+    pub async fn move_to_disk_as(&self, destination: &Disk, path: &str, destination_path: &str) -> Result<()> {
+        self.transfer(destination, path, destination_path, true).await
+    }
+    async fn transfer(&self, destination: &Disk, path: &str, destination_path: &str, delete: bool) -> Result<()> {
+        let path = normalize(path, false)?;
+        let destination_path = normalize(destination_path, false)?;
+        let source_store = self.read_store(&path).await?;
+        let destination_store = destination.write_store();
+        if source_store
+            .same_object(&path, destination_store, &destination_path)
+            .await?
+            || (delete
+                && self
+                    .deletes_destination(&path, destination_store, &destination_path)
+                    .await?)
+        {
+            return Err(error::invalid_path(
+                &destination_path,
+                "can't transfer a file onto itself",
+            ));
         }
+        #[cfg(feature = "s3")]
+        if let (Backend::Store(Store::S3(source)), Store::S3(target)) = (&*self.0, destination_store)
+            && target.copy_from(source, &path, &destination_path).await?
+        {
+            if delete {
+                self.delete(&path).await?;
+            }
+            return Ok(());
+        }
+        if delete
+            && let (Backend::Store(Store::Local(source)), Store::Local(target)) = (&*self.0, destination_store)
+            && source.same_root(target).await?
+            && source.rename(&path, &destination_path).await?
+        {
+            return Ok(());
+        }
+        let read = self.read_stream(&path).await?;
+        destination.write_boxed(&destination_path, read.stream).await?;
+        if delete {
+            self.delete(&path).await?;
+        }
+        Ok(())
     }
 
     /// The files directly in the directory at `path`, relative to the disk's root. An empty `path` lists the root.
@@ -549,9 +636,10 @@ impl Disk {
             Store::S3(s3) => s3.clone().list(path, recursive, directories),
         }
     }
-    /// Create a directory and any missing parents. A read-through disk creates it on its primary.
-    /// S3 has no directories, only shared path prefixes, so an S3 disk writes an empty object
-    /// named after the directory with a trailing `/`.
+    /// Create a directory and any missing parent directories. Succeeds without error if the
+    /// directory already exists. A read-through disk creates it on its primary. S3 has no
+    /// directories, only shared path prefixes, so an S3 disk writes an empty object named after
+    /// the directory with a trailing `/`.
     ///
     /// # Errors
     ///
@@ -773,83 +861,6 @@ impl Store {
             #[cfg(feature = "s3")]
             _ => Ok(false),
         }
-    }
-}
-
-/// A copy or move to another disk, which [`Disk::copy_to_disk`] and [`Disk::move_to_disk`] return.
-/// Await it to keep the file's path, or call [`to`](Self::to) to choose another.
-///
-/// Awaiting it fails as [`to`](Self::to) does.
-#[derive(Debug)]
-#[must_use = "a transfer does nothing until it's awaited"]
-pub struct Transfer {
-    source: Disk,
-    destination: Disk,
-    path: String,
-    delete: bool,
-}
-
-impl std::future::IntoFuture for Transfer {
-    type Output = Result<()>;
-    type IntoFuture = futures_util::future::BoxFuture<'static, Self::Output>;
-
-    fn into_future(self) -> Self::IntoFuture {
-        let path = self.path.clone();
-        Box::pin(async move { self.to(&path).await })
-    }
-}
-
-impl Transfer {
-    /// Copy or move the file to `destination` on the other disk. Between S3 disks, S3 copies the
-    /// object itself when it can, and a move within one local root renames the file. Other
-    /// transfers stream the bytes.
-    ///
-    /// # Errors
-    ///
-    /// Fails with [`InvalidPath`](super::InvalidPath) for an invalid path, or for a transfer onto
-    /// the file itself, which includes S3 disks with the same bucket name and key, even on other
-    /// endpoints. Also fails when the file can't be read or written, or a moved original can't be
-    /// deleted.
-    ///
-    /// # Panics
-    ///
-    /// On a local disk, panics outside an application context.
-    pub async fn to(self, destination: &str) -> Result<()> {
-        let path = normalize(&self.path, false)?;
-        let destination = normalize(destination, false)?;
-        let source_store = self.source.read_store(&path).await?;
-        let destination_store = self.destination.write_store();
-        if source_store.same_object(&path, destination_store, &destination).await?
-            || (self.delete
-                && self
-                    .source
-                    .deletes_destination(&path, destination_store, &destination)
-                    .await?)
-        {
-            return Err(error::invalid_path(&destination, "can't transfer a file onto itself"));
-        }
-        #[cfg(feature = "s3")]
-        if let (Backend::Store(Store::S3(source)), Store::S3(target)) = (&*self.source.0, destination_store)
-            && target.copy_from(source, &path, &destination).await?
-        {
-            if self.delete {
-                self.source.delete(&path).await?;
-            }
-            return Ok(());
-        }
-        if self.delete
-            && let (Backend::Store(Store::Local(source)), Store::Local(target)) = (&*self.source.0, destination_store)
-            && source.same_root(target).await?
-            && source.rename(&path, &destination).await?
-        {
-            return Ok(());
-        }
-        let read = self.source.read_stream(&path).await?;
-        self.destination.write_stream(&destination, read.stream).await?;
-        if self.delete {
-            self.source.delete(&path).await?;
-        }
-        Ok(())
     }
 }
 

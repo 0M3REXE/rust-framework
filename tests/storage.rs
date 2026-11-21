@@ -74,6 +74,7 @@ async fn local_files_metadata_json_limits_and_directories(_app: laravel::Applica
     files.sort();
     assert_eq!(files, ["hello.txt", "reports/one.json"]);
     disk.make_directory("empty/child").await.unwrap();
+    disk.make_directory("empty/child").await.unwrap();
     let mut directories = disk.all_directories("").try_collect::<Vec<_>>().await.unwrap();
     directories.sort();
     assert_eq!(directories, ["empty", "empty/child", "reports"]);
@@ -99,15 +100,39 @@ async fn opened_stream_keeps_original_file_and_its_metadata(_app: laravel::Appli
 }
 
 #[laravel::test(app = crate::storage::application)]
+async fn write_stream_accepts_client_chunks_and_read_streams(_app: laravel::Application) {
+    laravel::storage::fake("local").unwrap();
+    let _http = laravel::http::client::fake().with(
+        "https://example.com/export.csv",
+        laravel::http::client::response().body("a,b\n1,2\n"),
+    );
+
+    let response = laravel::http::client::get("https://example.com/export.csv")
+        .stream()
+        .await
+        .unwrap();
+    laravel::storage::write_stream("exports/orders.csv", response.chunks())
+        .await
+        .unwrap();
+    assert_eq!(laravel::storage::get("exports/orders.csv").await.unwrap(), "a,b\n1,2\n");
+
+    let file = laravel::storage::read_stream("exports/orders.csv").await.unwrap();
+    laravel::storage::write_stream("exports/copy.csv", file.stream)
+        .await
+        .unwrap();
+    assert_eq!(laravel::storage::get("exports/copy.csv").await.unwrap(), "a,b\n1,2\n");
+}
+
+#[laravel::test(app = crate::storage::application)]
 async fn failed_and_cancelled_writes_leave_old_file_and_clean_temporary_files(_app: laravel::Application) {
     let (root, manager) = fixture();
     let disk = manager.disk("primary").unwrap();
     disk.put("file.txt", "original").await.unwrap();
     let chunks = futures_util::stream::iter([
         Ok(Bytes::from_static(b"partial")),
-        Err(std::io::Error::other("source failed").into()),
+        Err(std::io::Error::other("source failed")),
     ]);
-    assert!(disk.write_stream("file.txt", Box::pin(chunks)).await.is_err());
+    assert!(disk.write_stream("file.txt", chunks).await.is_err());
     assert_eq!(disk.get("file.txt").await.unwrap(), "original");
 
     let (started, waiting) = tokio::sync::oneshot::channel();
@@ -118,7 +143,7 @@ async fn failed_and_cancelled_writes_leave_old_file_and_clean_temporary_files(_a
             let _ = started.send(());
             std::future::pending::<()>().await;
         };
-        writer.write_stream("file.txt", Box::pin(stream)).await
+        writer.write_stream::<_, laravel::Error>("file.txt", stream).await
     });
     waiting.await.unwrap();
     assert_eq!(disk.files("").try_collect::<Vec<_>>().await.unwrap(), ["file.txt"]);
@@ -166,11 +191,11 @@ fn cancelling_at_write_await_boundaries_never_publishes_partial_contents() {
                     .await
                     .unwrap();
                 let chunks = futures_util::stream::iter([
-                    Ok(Bytes::from_static(b"first-")),
+                    Ok::<_, std::io::Error>(Bytes::from_static(b"first-")),
                     Ok(Bytes::from_static(b"second-")),
                     Ok(Bytes::from_static(b"last")),
                 ]);
-                let mut write = Box::pin(app.scope(async || disk.write_stream("file.txt", Box::pin(chunks)).await));
+                let mut write = Box::pin(app.scope(async || disk.write_stream("file.txt", chunks).await));
                 for poll in 0..polls {
                     if let std::task::Poll::Ready(result) = futures_util::poll!(&mut write) {
                         result.unwrap();
@@ -378,22 +403,21 @@ async fn copies_and_moves_stream_across_disks_without_promoting_the_source(_app:
     through.copy("source", "copy").await.unwrap();
     assert_eq!(primary.get("copy").await.unwrap(), "contents");
     assert!(primary.missing("source").await.unwrap());
-    fallback.move_to_disk(&primary, "source").to("moved").await.unwrap();
+    fallback.move_to_disk_as(&primary, "source", "moved").await.unwrap();
     assert!(fallback.missing("source").await.unwrap());
     assert_eq!(primary.get("moved").await.unwrap(), "contents");
     primary.put("blocked", "file").await.unwrap();
     fallback.put("source", "keep me").await.unwrap();
     assert!(
         fallback
-            .move_to_disk(&primary, "source")
-            .to("blocked/child")
+            .move_to_disk_as(&primary, "source", "blocked/child")
             .await
             .is_err()
     );
     assert_eq!(fallback.get("source").await.unwrap(), "keep me");
     assert!(primary.move_to("moved", "./moved").await.is_err());
     assert_eq!(primary.get("moved").await.unwrap(), "contents");
-    assert!(through.move_to_disk(&primary, "source").to("source").await.is_err());
+    assert!(through.move_to_disk(&primary, "source").await.is_err());
     assert_eq!(fallback.get("source").await.unwrap(), "keep me");
     through.move_to("source", "renamed").await.unwrap();
     assert_eq!(primary.get("renamed").await.unwrap(), "keep me");
@@ -504,12 +528,7 @@ async fn local_confinement_rejects_symlink_escapes_and_identity_aliases(_app: la
     .unwrap();
     assert!(disk.copy("real/file.txt", "hardlink").await.is_err());
     let alias = manager.build(LocalDisk::new(root.path().join("primary"))).unwrap();
-    assert!(
-        disk.move_to_disk(&alias, "real/file.txt")
-            .to("real/file.txt")
-            .await
-            .is_err()
-    );
+    assert!(disk.move_to_disk(&alias, "real/file.txt").await.is_err());
     assert_eq!(disk.get("real/file.txt").await.unwrap(), "safe");
     for path in [
         "../outside",
@@ -741,7 +760,7 @@ mod s3_protocol {
         let destination = other.disk(&manager, "target");
         assert_eq!(source.metadata("file").await.unwrap().size, 7);
         assert!(source.get("missing").await.unwrap_err().is::<NotFound>());
-        source.move_to_disk(&destination, "file").to("file").await.unwrap();
+        source.move_to_disk(&destination, "file").await.unwrap();
         let files = destination.all_files("").try_collect::<Vec<_>>().await.unwrap();
         assert_eq!(files, ["first.txt", "second.txt"]);
         let recording = server.recording.lock().unwrap();
@@ -878,7 +897,7 @@ mod s3_protocol {
                 let _ = started.send(());
                 std::future::pending::<()>().await;
             };
-            disk.write_stream("large", Box::pin(stream)).await
+            disk.write_stream::<_, laravel::Error>("large", stream).await
         });
         waiting.await.unwrap();
         task.abort();

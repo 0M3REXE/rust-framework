@@ -79,7 +79,7 @@ async fn buckets_stream_transfer_paginate_and_sign_without_acls() {
     source
         .write_stream(
             "nested/a + résumé.bin",
-            Box::pin(stream::iter(chunks.clone().into_iter().map(Ok))),
+            stream::iter(chunks.clone().into_iter().map(Ok::<_, std::io::Error>)),
         )
         .await
         .unwrap();
@@ -88,8 +88,7 @@ async fn buckets_stream_transfer_paginate_and_sign_without_acls() {
         8 * 1024 * 1024 + 13
     );
     source
-        .copy_to_disk(&destination, "nested/a + résumé.bin")
-        .to("copied.bin")
+        .copy_to_disk_as(&destination, "nested/a + résumé.bin", "copied.bin")
         .await
         .unwrap();
     assert!(source.exists("nested/a + résumé.bin").await.unwrap());
@@ -115,8 +114,7 @@ async fn buckets_stream_transfer_paginate_and_sign_without_acls() {
         .assert_header("content-range", "bytes 8388608-8388620/8388621");
     assert_eq!(response.text(), "distinct tail");
     source
-        .move_to_disk(&destination, "nested/a + résumé.bin")
-        .to("moved.bin")
+        .move_to_disk_as(&destination, "nested/a + résumé.bin", "moved.bin")
         .await
         .unwrap();
     assert!(!source.exists("nested/a + résumé.bin").await.unwrap());
@@ -172,9 +170,9 @@ async fn buckets_stream_transfer_paginate_and_sign_without_acls() {
 
     let failed = stream::iter([
         Ok(Bytes::from(vec![b'z'; 8 * 1024 * 1024])),
-        Err(std::io::Error::other("source failed").into()),
+        Err(std::io::Error::other("source failed")),
     ]);
-    assert!(source.write_stream("interrupted", Box::pin(failed)).await.is_err());
+    assert!(source.write_stream("interrupted", failed).await.is_err());
     assert!(!source.exists("interrupted").await.unwrap());
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {

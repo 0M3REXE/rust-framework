@@ -464,17 +464,14 @@ For large downloads or streaming APIs (such as AI chat completions), call `strea
 ```rust
 use laravel::http::client;
 use laravel::storage;
-use laravel::stream::TryStreamExt;
 
 let response = client::get("https://example.com/exports/orders.csv")
     .ensure_successful()
     .stream()
     .await?;
 
-let chunks = response.chunks().map_err(laravel::Error::from);
-
 storage::disk("local")?
-    .write_stream("exports/orders.csv", Box::pin(chunks))
+    .write_stream("exports/orders.csv", response.chunks())
     .await?;
 ```
 
