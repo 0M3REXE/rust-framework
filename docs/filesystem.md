@@ -62,7 +62,7 @@ mod filesystems;
 <a name="the-public-disk"></a>
 ### The public disk
 
-The `public` disk stores files intended to be publicly accessible, such as user avatars. Laravel serves its files directly at `/storage`, so a file stored at `avatars/1.png` is served at `https://example.com/storage/avatars/1.png` with no symbolic link required.
+The `public` disk stores files intended to be publicly accessible, such as user avatars. Laravel serves its files directly at `/storage`, so a file stored at `avatars/1.png` is served at `https://example.com/storage/avatars/1.png`.
 
 Custom local disks are not served over HTTP until you assign a mount path. With only a mount path, files can only be downloaded via [temporary URLs](#temporary-urls). Chain `.public()` to allow direct public downloads as well:
 
@@ -77,6 +77,8 @@ filesystems.add_disk(
     LocalDisk::new("storage/app/documents").mount("/documents"),
 );
 ```
+
+With this configuration, a file stored at `banners/hero.png` on the `images` disk is served publicly at `https://example.com/images/banners/hero.png`, while files on the `documents` disk are only accessible under `/documents` via signed [temporary URLs](#temporary-urls).
 
 If one of your application routes matches the same path as a disk mount, your route takes precedence.
 
@@ -111,15 +113,22 @@ AWS_URL=https://cdn.example.com
 
 `AWS_URL` sets the base URL for [public file URLs](#file-urls), such as a CDN domain. Your bucket's policy controls whether files are publicly readable; Laravel never alters object ACLs, so generating a public URL for a private bucket does not expose the file.
 
-To configure an additional S3 bucket, add an `S3Disk` in `src/config/filesystems.rs`:
+To configure an additional S3 bucket, add an `S3Disk` in `src/config/filesystems.rs`. You may chain `credentials`, `endpoint`, `path_style`, and `public_url` to customize the disk:
 
 ```rust
 use laravel::config::filesystems::S3Disk;
 
-let mut documents = S3Disk::new("acme-documents", "eu-west-1");
-documents.public_url = Some("https://documents.example.com".into());
-
-filesystems.add_disk("documents", documents);
+filesystems.add_disk(
+    "documents",
+    S3Disk::new("acme-documents", "eu-west-1")
+        .credentials(
+            env.get::<String>("DOCS_AWS_ACCESS_KEY_ID").unwrap_or_default(),
+            env.get::<String>("DOCS_AWS_SECRET_ACCESS_KEY").unwrap_or_default(),
+        )
+        .endpoint("https://objects.example.com")
+        .path_style()
+        .public_url("https://documents.example.com"),
+);
 ```
 
 <a name="read-through-disks"></a>

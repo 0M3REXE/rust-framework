@@ -158,10 +158,11 @@ impl std::fmt::Debug for S3Credentials {
 /// ```
 /// use laravel::config::filesystems::S3Disk;
 ///
-/// let mut documents = S3Disk::new("acme-documents", "eu-west-1");
-/// documents.public_url = Some("https://documents.example.com".into());
+/// let documents = S3Disk::new("acme-documents", "eu-west-1")
+///     .public_url("https://documents.example.com");
 /// ```
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct S3Disk {
     /// The bucket's name, from `AWS_BUCKET`. Looking up the disk fails when it's empty.
     pub bucket: String,
@@ -215,6 +216,35 @@ impl S3Disk {
             credentials: None,
             public_url: None,
         }
+    }
+
+    /// Sends requests to another S3-compatible endpoint, such as Cloudflare R2 or MinIO.
+    pub fn endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        self.endpoint = Some(endpoint.into());
+        self
+    }
+
+    /// Puts the bucket name in the URL path rather than the host, as MinIO and some other
+    /// S3-compatible services require.
+    pub fn path_style(mut self) -> Self {
+        self.path_style = true;
+        self
+    }
+
+    /// Signs requests with this access key, instead of the AWS SDK's default credential chain.
+    pub fn credentials(mut self, access_key: impl Into<String>, secret_key: impl Into<String>) -> Self {
+        self.credentials = Some(S3Credentials {
+            access_key: access_key.into(),
+            secret_key: secret_key.into(),
+            session_token: None,
+        });
+        self
+    }
+
+    /// Sets the base URL for public file URLs, such as a CDN domain.
+    pub fn public_url(mut self, url: impl Into<String>) -> Self {
+        self.public_url = Some(url.into());
+        self
     }
 }
 
@@ -287,5 +317,30 @@ impl From<S3Disk> for DiskConfig {
 impl From<ReadThroughDisk> for DiskConfig {
     fn from(value: ReadThroughDisk) -> Self {
         Self::ReadThrough(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::S3Disk;
+
+    #[test]
+    fn s3_disk_builders_set_all_options() {
+        let disk = S3Disk::new("acme-documents", "eu-west-1")
+            .endpoint("https://objects.example.com")
+            .path_style()
+            .credentials("key-id", "secret-key")
+            .public_url("https://documents.example.com");
+
+        assert_eq!(disk.bucket, "acme-documents");
+        assert_eq!(disk.region, "eu-west-1");
+        assert_eq!(disk.endpoint.as_deref(), Some("https://objects.example.com"));
+        assert!(disk.path_style);
+        assert_eq!(disk.public_url.as_deref(), Some("https://documents.example.com"));
+
+        let credentials = disk.credentials.expect("credentials should be set");
+        assert_eq!(credentials.access_key, "key-id");
+        assert_eq!(credentials.secret_key, "secret-key");
+        assert_eq!(credentials.session_token, None);
     }
 }
