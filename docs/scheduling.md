@@ -31,7 +31,7 @@ Laravel's scheduler lets you define your schedule in your application's code, ne
 <a name="defining-schedules"></a>
 ## Defining schedules
 
-The skeleton defines its schedule in the `schedule` function in `src/console/mod.rs`. Laravel finds the `#[schedule::tasks]` function in your application on its own, so you don't register it anywhere. To get started, this schedule calls an async function every day at midnight to clear a table:
+New applications define their schedule in the `schedule` function in `src/console/mod.rs`. Laravel discovers the `#[schedule::tasks]` function automatically without manual registration. To get started, this schedule calls an async function every day at midnight to clear a table:
 
 ```rust
 use laravel::db;
@@ -60,7 +60,7 @@ Besides callbacks, you may schedule your own [console commands](console.md#writi
 schedule.command("emails:send Taylor --force").daily_at("08:00");
 ```
 
-When your code computes an argument, such as a value from configuration, pass it with `args` instead. `args` adds its values after the command line's own arguments, exactly as given, so spaces, quotes, and `$` need no escaping. `exec` runs another program and takes its arguments the same way:
+When your code computes an argument, such as a value from configuration, pass it with `args` instead. `args` appends values after the command line's arguments verbatim so spaces, quotes, and `$` need no escaping. `exec` runs external programs and accepts arguments with `args` as well:
 
 ```rust
 use laravel::config::Config;
