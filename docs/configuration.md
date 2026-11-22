@@ -71,7 +71,7 @@ if matches!(environment, Environment::Local | Environment::Staging) {
 
 Environment variables cover most settings, but some need code, such as an extra cache store or a second database connection. For those, write a configuration file in `src/config/`. Your application already includes configuration files for the database and CORS, so you may edit those too.
 
-A configuration file is a function marked `#[config::section]` that receives the environment and returns one of the framework's sections. For example, your application's `src/config/database.rs` defines its database connection. To add a second connection for a reporting database, add it before `apply_env`:
+A configuration file is a function marked `#[config::section]` that receives the environment and returns one of the framework's sections. For example, to add a second database connection for a reporting database in `src/config/database.rs`, start from `Database::from_env(env)` and register the extra connection:
 
 ```rust
 // src/config/database.rs
@@ -82,16 +82,16 @@ use laravel::config::{self, Env};
 fn database(env: &Env) -> Database {
     let mut database = Database::from_env(env);
 
-    database
-        .add_connection("postgres", ConnectionConfig::new("postgres://postgres@127.0.0.1/laravel"))
-        .add_connection("reporting", ConnectionConfig::new("postgres://reports@10.0.0.5/reporting"))
-        .apply_env(env);
+    database.add_connection(
+        "reporting",
+        ConnectionConfig::new(env.get("REPORTING_DATABASE_URL").unwrap_or_default()),
+    );
 
     database
 }
 ```
 
-`Database::from_env` fills in every other setting from the environment, and `apply_env` lets `DATABASE_URL` override the default connection. The [database guide](database.md#configuration) covers connections in detail.
+`Database::from_env` reads your default connection from `DB_CONNECTION`, `DATABASE_URL`, and `DB_MAX_CONNECTIONS`. The [database guide](database.md#configuration) covers connections in detail.
 
 When you create a new configuration file, such as `src/config/cache.rs`, add a `mod` line for it to `src/config/mod.rs`:
 

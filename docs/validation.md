@@ -772,7 +772,7 @@ pub struct StoreProduct {
 }
 ```
 
-For money and other exact amounts, use `laravel::numeric::Decimal` rather than `f64`. `Valid<T>` decodes form text and JSON numbers into a `Decimal` without rounding them, and [databases](database.md#dates-timestamps-and-decimals) store it exactly. An `f64` field receives an approximate value.
+For money and other exact amounts, use `laravel::numeric::Decimal` rather than `f64`. `Valid<T>` decodes form text and JSON numbers into a `Decimal` without rounding them, and [databases](database.md#decimals) store it exactly. An `f64` field receives an approximate value.
 
 <a name="calendar-dates"></a>
 ### Dates and times

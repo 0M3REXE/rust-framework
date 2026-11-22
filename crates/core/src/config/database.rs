@@ -291,6 +291,58 @@ impl ConnectionConfig {
 
         self
     }
+
+    /// Sets the maximum number of open connections in the pool, instead of 10.
+    ///
+    /// ```
+    /// use laravel::config::database::ConnectionConfig;
+    ///
+    /// let connection = ConnectionConfig::new("postgres://app@10.0.0.5/reporting").max_connections(20);
+    ///
+    /// assert_eq!(connection.max_connections, 20);
+    /// ```
+    #[must_use]
+    pub const fn max_connections(mut self, max: u32) -> Self {
+        self.max_connections = max;
+
+        self
+    }
+
+    /// Routes write queries to `endpoint` instead of the connection's primary source.
+    #[must_use]
+    pub fn write(mut self, endpoint: Endpoint) -> Self {
+        self.write = Some(endpoint);
+
+        self
+    }
+
+    /// Routes read queries to `endpoint`, such as a pool of read replicas.
+    ///
+    /// ```
+    /// use laravel::config::database::{ConnectionConfig, Endpoint};
+    ///
+    /// let connection = ConnectionConfig::new("postgres://app@primary/app")
+    ///     .read(Endpoint::hosts(["replica-1", "replica-2"]))
+    ///     .sticky(true);
+    ///
+    /// assert!(connection.read.is_some());
+    /// assert!(connection.sticky);
+    /// ```
+    #[must_use]
+    pub fn read(mut self, endpoint: Endpoint) -> Self {
+        self.read = Some(endpoint);
+
+        self
+    }
+
+    /// Routes subsequent reads in the same request, command, or scope to the writer once it has
+    /// written to this connection.
+    #[must_use]
+    pub const fn sticky(mut self, sticky: bool) -> Self {
+        self.sticky = sticky;
+
+        self
+    }
 }
 
 impl fmt::Debug for ConnectionConfig {

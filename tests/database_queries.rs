@@ -247,7 +247,35 @@ async fn query_errors_preserve_native_classification_and_binding_privacy() -> la
         .expect_err("duplicate key fails");
     assert!(error.is::<sqlx::Error>());
     assert!(db::is_unique_violation(&error));
+    assert!(!db::is_foreign_key_violation(&error));
+    assert!(!db::is_check_violation(&error));
     assert!(!db::is_lost_connection(&error));
+
+    connection
+        .query("CREATE TABLE posts (user_id INTEGER REFERENCES users(id), rating INTEGER CHECK (rating > 0))")
+        .statement()
+        .await?;
+    let fk_error = connection
+        .query("INSERT INTO posts VALUES (?, ?)")
+        .bind(999)
+        .bind(5)
+        .insert()
+        .await
+        .expect_err("missing parent row fails");
+    assert!(db::is_foreign_key_violation(&fk_error));
+    assert!(!db::is_unique_violation(&fk_error));
+    assert!(!db::is_check_violation(&fk_error));
+
+    let check_error = connection
+        .query("INSERT INTO posts VALUES (?, ?)")
+        .bind(4)
+        .bind(0)
+        .insert()
+        .await
+        .expect_err("zero rating fails check constraint");
+    assert!(db::is_check_violation(&check_error));
+    assert!(!db::is_foreign_key_violation(&check_error));
+    assert!(!db::is_unique_violation(&check_error));
     assert_eq!(
         error.to_string(),
         "UNIQUE constraint failed: users.id (Connection: on-demand, Driver: SQLite, SQL: INSERT INTO users VALUES (?, ?))"

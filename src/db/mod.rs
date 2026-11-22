@@ -51,9 +51,9 @@ pub use laravel_database::db::{
     IntoUpdates, Json, JsonElement, Literal, Migrations, MultipleRecordsFound, Newtype, Nullable, Order, OrderColumn,
     Query, QueryError, QueryInfo, Raw, RecordNotFound, ResultSet, Search, Selection, Source, Sql, Transaction, Value,
     Values, Vector, after_commit, all, any, begin, col, connection, connection_for, default_connection,
-    default_connection_for, excluded, exists, expr, is_lost_connection, is_unique_violation, listen, manager, query,
-    random, raw, schema, search, seeder, sqlx, sub, table, transaction, transaction_with_attempts, using_connection,
-    vector,
+    default_connection_for, excluded, exists, expr, is_check_violation, is_foreign_key_violation, is_lost_connection,
+    is_unique_violation, listen, manager, query, random, raw, schema, search, seeder, sqlx, sub, table, transaction,
+    transaction_with_attempts, using_connection, vector,
 };
 /// A struct whose fields are columns of a model's table. The model layer defines it, and it's named here beside
 /// its derive.

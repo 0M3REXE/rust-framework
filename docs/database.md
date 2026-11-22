@@ -14,7 +14,8 @@
     - [Returning inserted IDs and rows](#typed-and-bulk-returning-writes)
     - [JSON columns](#json-collections-and-identifiers)
     - [Enums, UUIDs, and IP addresses](#enums-and-ip-addresses)
-    - [Dates, timestamps, and decimals](#dates-timestamps-and-decimals)
+    - [Dates and timestamps](#dates-and-timestamps)
+    - [Decimals](#decimals)
     - [Streaming results](#scalars-streaming-and-multiple-results)
     - [Handling errors](#metadata-errors-and-escaping)
 - [Transactions](#transactions)
@@ -32,9 +33,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel supports PostgreSQL, MySQL, MariaDB, and SQLite, and gives you three ways to work with them: raw SQL through the `db::query!` macro, the [query builder](queries.md), and [models](models.md). All three share the connections, transactions, and read replicas this guide describes.
+Almost every modern web application interacts with a database. Built on [SQLx](https://github.com/launchbadge/sqlx), Laravel provides first-party support for PostgreSQL, MySQL, MariaDB, and SQLite, whether you are working with raw SQL via `db::query!`, the fluent [query builder](queries.md), or [models](models.md).
 
-Most of your application's queries will go through models and the query builder. This guide covers setting up your connections, and the raw SQL you'll write when a query is easier to say in SQL. Laravel builds its connections on [SQLx](https://github.com/launchbadge/sqlx). To create and change tables, write [migrations](migrations.md).
+Most of your application's queries will go through models and the query builder. This guide walks through configuring your database connections, working with transactions and read replicas, and writing raw SQL when a query is clearest in SQL itself. To create and modify tables, see [migrations](migrations.md).
 
 <a name="configuration"></a>
 ## Configuration
@@ -51,7 +52,7 @@ Laravel selects the driver from the URL scheme: `postgres://`, `mysql://`, `mari
 <a name="drivers"></a>
 ### Drivers
 
-Each driver is a Cargo feature on `laravel-rust`, and no driver is enabled by default. New applications enable `database-postgres`. To add a driver, list its feature in `Cargo.toml`:
+Each database driver is enabled via a Cargo feature on `laravel-rust` so your application only compiles the drivers it uses. New applications enable `database-postgres` in `Cargo.toml`. To switch drivers or add another database engine, update the feature list in `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -69,19 +70,19 @@ Without a driver feature, the `laravel::db` module doesn't exist, and the databa
 <a name="sqlite"></a>
 ### SQLite
 
-SQLite keeps the entire database in a single file with no separate server to run, making it convenient for local development and small applications. To use it instead of PostgreSQL, replace `database-postgres` with `database-sqlite` in `Cargo.toml`, then point both variables at the file:
+SQLite keeps the entire database in a single file with no separate server to run, making it convenient for local development and small applications. To use it instead of PostgreSQL, replace `database-postgres` with `database-sqlite` in `Cargo.toml`, then configure your `.env` file:
 
 ```ini
 DB_CONNECTION=sqlite
 DATABASE_URL=sqlite://storage/app/database.sqlite?mode=rwc
 ```
 
-The path is relative to your application's root directory. `mode=rwc` creates the file on first use, but the directory must already exist. SQLite connections enforce foreign key constraints.
+The path is relative to your application's root directory. `mode=rwc` creates the file on first use, provided the parent directory already exists.
 
 <a name="defining-more-connections"></a>
 ### Defining more connections
 
-When your application talks to more than one database, such as a separate reporting database, give each one a named connection. Add them in `src/config/database.rs`, before the call to `apply_env`, so that `DATABASE_URL` and `DB_MAX_CONNECTIONS` still apply to the default connection:
+When your application talks to more than one database, such as a separate reporting database, register additional named connections in `src/config/database.rs`. Start from `Database::from_env(env)` so your default connection continues to read `DB_CONNECTION`, `DATABASE_URL`, and `DB_MAX_CONNECTIONS` from the environment:
 
 ```rust
 use laravel::config::database::{ConnectionConfig, Database};
@@ -91,13 +92,11 @@ use laravel::config::{self, Env};
 fn database(env: &Env) -> Database {
     let mut database = Database::from_env(env);
 
-    let mut reporting = ConnectionConfig::new("postgres://reports@10.0.0.5/reporting");
-    reporting.max_connections = 20;
-
-    database
-        .add_connection("postgres", ConnectionConfig::new("postgres://postgres@127.0.0.1/laravel"))
-        .add_connection("reporting", reporting)
-        .apply_env(env);
+    database.add_connection(
+        "reporting",
+        ConnectionConfig::new(env.get("REPORTING_DATABASE_URL").unwrap_or_default())
+            .max_connections(20),
+    );
 
     database
 }
@@ -109,7 +108,7 @@ By default, each connection maintains a pool of up to 10 open connections. Under
 DB_MAX_CONNECTIONS=20
 ```
 
-For additional connections, configure `max_connections` directly on `ConnectionConfig`, as shown on `reporting` above. Queries wait up to 30 seconds to acquire a connection from the pool before returning an error. To adjust pool timeouts, call `acquire_timeout`, `idle_timeout`, or `max_lifetime` on `ConnectionConfig`, such as `.acquire_timeout(5.seconds())`.
+For additional connections, chain `max_connections` on `ConnectionConfig`, as shown on `reporting` above. Queries wait up to 30 seconds to acquire a connection from the pool before returning an error. To adjust pool timeouts, call `acquire_timeout`, `idle_timeout`, or `max_lifetime` on `ConnectionConfig`, such as `.acquire_timeout(5.seconds())`.
 
 Laravel opens connection pools lazily on the first query, so an unreachable database does not prevent your application from booting unless your own boot hooks query it.
 
@@ -144,7 +143,7 @@ fn database(env: &Env) -> Database {
 }
 ```
 
-`ConnectionConfig::mysql`, `ConnectionConfig::mariadb`, and `ConnectionConfig::sqlite` accept the same builder options. Leave out `apply_env` here, or `DATABASE_URL` replaces these options with its URL. Without `apply_env`, `DB_MAX_CONNECTIONS` does not apply either, so set `max_connections` on the configuration directly.
+`ConnectionConfig::mysql`, `ConnectionConfig::mariadb`, and `ConnectionConfig::sqlite` accept the same builder options. When replacing the default connection with driver options, chain `max_connections` directly on the `ConnectionConfig` if you need a custom pool size.
 
 <a name="raw-queries"></a>
 ## Running queries
@@ -194,12 +193,28 @@ Most of the time you'll want rows as structs instead, as [Mapping rows to struct
 let count = db::query!("SELECT COUNT(*) FROM users").scalar::<i64>().await?.unwrap_or(0);
 ```
 
-To call a stored procedure that returns several result sets, use `select_result_sets`. It returns each set's rows in order.
+When calling a stored procedure that returns multiple result sets, use `select_result_sets` to collect each set in order and read its `rows`:
+
+```rust
+let account_id = 42;
+
+let sets = db::query!("CALL account_summary({account_id})")
+    .select_result_sets()
+    .await?;
+
+for row in &sets[0].rows {
+    let balance: i64 = row.try_get("balance")?;
+}
+
+for row in &sets[1].rows {
+    let invoice_id: i64 = row.try_get("id")?;
+}
+```
 
 <a name="running-insert-update-and-delete-statements"></a>
 ### Running insert, update, and delete statements
 
-The `insert`, `update`, and `delete` methods run a write. `update` and `delete` return the number of rows they affected:
+Use the `insert`, `update`, and `delete` methods to execute write statements against the database. Both `update` and `delete` return the number of rows affected by the query:
 
 ```rust
 use laravel::db;
@@ -223,7 +238,16 @@ To get the new row's ID back, see [Returning inserted IDs and rows](#typed-and-b
 db::query!("DROP TABLE users").statement().await?;
 ```
 
-To run several statements separated by semicolons, such as a SQL file you load at startup, use `unprepared`. It sends the SQL as written, so it can't bind values, and a query with a capture returns an error.
+To run multiple statements separated by semicolons, use `unprepared`. Because it sends the SQL directly as written without preparing it, it cannot bind values and returns an error if the query contains any captured variables:
+
+```rust
+db::query!(
+    "CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, message TEXT);
+     CREATE INDEX audit_logs_message_index ON audit_logs (message);"
+)
+.unprepared()
+.await?;
+```
 
 <a name="captured-bindings"></a>
 ### Binding values
@@ -318,12 +342,42 @@ struct User {
 }
 ```
 
-To map a column into a struct of your own with one field, such as `struct Email(String)`, derive `db::Newtype` on it. The struct then binds and decodes as the value it wraps, so it works as a `FromRow` field and as a [model column](models.md#column-types-of-your-own). For any other conversion, implement `db::Decode` for the type.
+To map a column into a single-field wrapper struct, derive `db::Newtype`. The struct then binds and decodes as the value it wraps, so it works as a `FromRow` field and as a [model column](models.md#column-types-of-your-own):
+
+```rust
+use laravel::db;
+
+#[derive(Debug, db::Newtype)]
+struct Email(String);
+
+#[derive(Debug, db::FromRow)]
+struct Subscriber {
+    id: i64,
+    email: Email,
+}
+```
+
+For custom conversions, such as parsing an IANA timezone name from a text column into a `TimeZone`, implement `db::Decode`. `index` is the column's zero-based position in the row, which you can pass to `row.try_get` to read the underlying database value:
+
+```rust
+use laravel::db::{AnyRow, Decode};
+use laravel::time::tz::TimeZone;
+
+struct UserTimeZone(TimeZone);
+
+impl Decode for UserTimeZone {
+    fn decode(row: &AnyRow, index: usize) -> laravel::Result<Self> {
+        let name: String = row.try_get(index)?;
+
+        Ok(Self(TimeZone::get(&name)?))
+    }
+}
+```
 
 <a name="typed-and-bulk-returning-writes"></a>
 ### Returning inserted IDs and rows
 
-After an insert, you'll often need the new row's ID, such as to redirect to the page that shows it. `insert_returning_id` returns that ID. On PostgreSQL and SQLite, add a `RETURNING id` clause. On MySQL and MariaDB, leave it off, and Laravel reads the auto-increment ID:
+To retrieve the ID of a newly inserted row, call `insert_returning_id`. Include a `RETURNING id` clause on PostgreSQL and SQLite; on MySQL and MariaDB, omit the clause and Laravel automatically reads the auto-increment ID:
 
 ```rust
 use laravel::db;
@@ -357,7 +411,18 @@ let user = db::query!("UPDATE users SET name = {name} WHERE id = {id} RETURNING 
 | `UPDATE` | `update_returning_as` | `update_returning_all_as` |
 | `DELETE` | `delete_returning_as` | `delete_returning_all_as` |
 
-Without `_as`, the methods return rows that you read with `try_get`. PostgreSQL and SQLite support `RETURNING` on all three statements, and MariaDB on `INSERT` and `DELETE`. MySQL doesn't support it.
+Each method also has a raw variant without the `_as` suffix, such as `insert_returning` or `update_returning_all`, which returns `AnyRow` values you can read with `try_get`:
+
+```rust
+if let Some(row) = db::query!("UPDATE users SET name = {name} WHERE id = {id} RETURNING id, name")
+    .update_returning()
+    .await?
+{
+    let updated_name: String = row.try_get("name")?;
+}
+```
+
+PostgreSQL and SQLite support `RETURNING` on `INSERT`, `UPDATE`, and `DELETE`, MariaDB supports it on `INSERT` and `DELETE`, and MySQL does not support `RETURNING`.
 
 <a name="json-collections-and-identifiers"></a>
 ### JSON columns
@@ -390,7 +455,7 @@ let row = db::query!("SELECT preferences FROM users WHERE id = {id}")
 let preferences: Preferences = row.try_get("preferences")?;
 ```
 
-A `Vec` or other collection captured as `{roles}` binds as a single JSON value, while `{...roles}` spreads it into one parameter per item. For a type you can't derive on, wrap it in `db::Json(value)` to bind it, and read it as `db::Json<T>`. PostgreSQL and MySQL store JSON in native JSON columns, and SQLite stores it as text.
+A `Vec` or other collection captured as `{roles}` binds as a single JSON value, while `{...roles}` spreads it into one parameter per item. PostgreSQL and MySQL store JSON in native JSON columns, and SQLite stores it as text.
 
 <a name="enums-and-ip-addresses"></a>
 ### Enums, UUIDs, and IP addresses
@@ -416,37 +481,70 @@ db::query!("UPDATE posts SET status = {status} WHERE id = {id}")
     .await?;
 ```
 
-This stores `pending_review`. Reading a string that matches no variant returns an error. For enums whose variants hold data, use `db::Json` instead.
-
-For UUIDs and ULIDs, use `laravel::str::Uuid` and `laravel::str::Ulid`. A `Uuid` binds as a native UUID on PostgreSQL and as text on other databases, and a `Ulid` always binds as text. `IpAddr` binds as text too, so store it in a text column, as the schema builder's `ip_address` column does.
-
-<a name="dates-timestamps-and-decimals"></a>
-### Dates, timestamps, and decimals
-
-Dates and times use the types in [`laravel::time`](time.md), and exact decimals, such as prices, use `laravel::numeric::Decimal`:
+This stores `pending_review`. Reading a string that matches no variant returns an error. For enums whose variants hold data, derive `db::Json` instead and store them in a JSON column such as `table.json("payment_method")` or `table.jsonb("payment_method")`:
 
 ```rust
 use laravel::db;
-use laravel::numeric::Decimal;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, db::Json)]
+enum PaymentMethod {
+    Card { last4: String },
+    BankTransfer,
+}
+
+let id = 42;
+let method = PaymentMethod::Card { last4: "4242".into() };
+
+db::query!("UPDATE orders SET payment_method = {method} WHERE id = {id}")
+    .update()
+    .await?;
+```
+
+For UUIDs and ULIDs, use `laravel::str::Uuid` and `laravel::str::Ulid`. A `Uuid` binds as a native UUID on PostgreSQL and as text on other databases, and a `Ulid` always binds as text. `IpAddr` binds as text too, so store it in a text column, as the schema builder's `ip_address` column does:
+
+```rust
+use std::net::IpAddr;
+
+use laravel::db;
+use laravel::str::{self, Ulid, Uuid};
+
+let id: Uuid = str::uuid();
+let trace_id: Ulid = str::ulid();
+let ip_address: IpAddr = "203.0.113.7".parse()?;
+
+db::query!(
+    "INSERT INTO logins (id, trace_id, ip_address) VALUES ({id}, {trace_id}, {ip_address})"
+)
+.insert()
+.await?;
+```
+
+<a name="dates-and-timestamps"></a>
+### Dates and timestamps
+
+Dates and times use the types in [`laravel::time`](time.md):
+
+```rust
+use laravel::db;
+use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 
 let id = 42;
 let ships_on: Date = "2026-11-20".parse()?;
 let paid_at = laravel::now().timestamp();
-let total: Decimal = "149.99".parse()?;
 
-db::query!("UPDATE orders SET ships_on = {ships_on}, paid_at = {paid_at}, total = {total} WHERE id = {id}")
+db::query!("UPDATE orders SET ships_on = {ships_on}, paid_at = {paid_at} WHERE id = {id}")
     .update()
     .await?;
 
-let order = db::query!("SELECT ships_on, paid_at, total FROM orders WHERE id = {id}")
+let order = db::query!("SELECT ships_on, paid_at FROM orders WHERE id = {id}")
     .select_one()
     .await?
     .or_abort(404)?;
 
 let paid_at: Option<Timestamp> = order.try_get("paid_at")?;
-let total: Decimal = order.try_get("total")?;
 ```
 
 | Rust type | What it holds | PostgreSQL | MySQL | SQLite |
@@ -455,11 +553,39 @@ let total: Decimal = order.try_get("total")?;
 | `time::civil::Time` | A time of day | `TIME` | `TIME` | Text |
 | `time::civil::DateTime` | A date and time, without a timezone | `TIMESTAMP` | `DATETIME` | Text |
 | `time::Timestamp` | An instant | `TIMESTAMPTZ` or `TIMESTAMP` | `TIMESTAMP` or `DATETIME` | Text |
-| `numeric::Decimal` | An exact decimal | `NUMERIC` | `DECIMAL` | `NUMERIC` or text |
 
 Laravel stores times in UTC, so a `Timestamp` field reads the schema builder's `timestamps()` columns on every database, even though some of those columns have no timezone.
 
-Parse decimals from strings, never from floats, so they keep every digit. SQLite has no exact decimal type and stores a `decimal` column's fractions as floating-point numbers, which keep about 15 digits. That's enough for prices, but store larger decimals in a text column on SQLite.
+<a name="decimals"></a>
+### Decimals
+
+For exact decimals such as prices or account balances, use `laravel::numeric::Decimal` rather than floating-point numbers:
+
+```rust
+use laravel::db;
+use laravel::numeric::Decimal;
+use laravel::prelude::*;
+
+let id = 42;
+let subtotal: Decimal = "149.99".parse()?;
+let tax: Decimal = "12.37".parse()?;
+let total = (&subtotal + &tax).round(2);
+
+db::query!("UPDATE orders SET total = {total} WHERE id = {id}")
+    .update()
+    .await?;
+
+let order = db::query!("SELECT total FROM orders WHERE id = {id}")
+    .select_one()
+    .await?
+    .or_abort(404)?;
+
+let total: Decimal = order.try_get("total")?;
+```
+
+`Decimal` supports standard arithmetic (`+`, `-`, `*`, `/`), comparisons, and rounding helpers such as `.round(2)` and `.with_scale(2)`. Borrow operands like `&subtotal + &tax` when you want to reuse them afterward.
+
+`Decimal` maps to `NUMERIC` on PostgreSQL, `DECIMAL` on MySQL, and `NUMERIC` or text on SQLite. Parse decimals from strings rather than floats so they preserve every digit. Because SQLite has no native exact decimal type and stores fractional `NUMERIC` values as floating-point numbers (roughly 15 digits of precision), store higher-precision decimals in a text column on SQLite.
 
 <a name="scalars-streaming-and-multiple-results"></a>
 ### Streaming results
@@ -478,9 +604,10 @@ db::query!("SELECT email FROM subscribers").each(async |row| {
 }).await?;
 ```
 
-`each` keeps a connection from the pool until it finishes, so keep slow work out of the closure. The closure can't change variables outside it. To collect rows, keep a running total, or stop early, use `cursor`, which returns a stream of rows. `cursor_as` maps each row with `db::FromRow`:
+`each` keeps a connection from the pool until it finishes, so keep slow work out of the closure. The closure can't change variables outside it. To collect rows, keep a running total, or stop early, use `cursor`, which returns a stream of rows:
 
 ```rust
+use laravel::db;
 use laravel::stream::TryStreamExt;
 
 let mut cursor = db::query!("SELECT id, email FROM subscribers ORDER BY id").cursor();
@@ -492,6 +619,26 @@ while let Some(row) = cursor.try_next().await? {
     // Send the newsletter...
 
     sent += 1;
+}
+```
+
+To map each streamed row directly into a struct deriving `db::FromRow`, use `cursor_as`:
+
+```rust
+use laravel::db;
+use laravel::stream::TryStreamExt;
+
+#[derive(db::FromRow)]
+struct Subscriber {
+    id: i64,
+    email: String,
+}
+
+let mut cursor = db::query!("SELECT id, email FROM subscribers ORDER BY id")
+    .cursor_as::<Subscriber>();
+
+while let Some(subscriber) = cursor.try_next().await? {
+    tracing::info!(id = subscriber.id, email = %subscriber.email, "Processing subscriber");
 }
 ```
 
@@ -516,6 +663,26 @@ pub async fn subscribe(request: Request) -> laravel::Result<Redirect> {
     }
 
     Ok(Redirect::back())
+}
+```
+
+Laravel provides helpers to classify common database errors across PostgreSQL, MySQL, MariaDB, and SQLite:
+
+| Helper | Matches |
+| --- | --- |
+| `db::is_unique_violation(&error)` | Unique or primary key constraint violation |
+| `db::is_foreign_key_violation(&error)` | Foreign key constraint violation |
+| `db::is_check_violation(&error)` | `CHECK` constraint violation |
+| `db::is_lost_connection(&error)` | Dropped connection, server restart, or failed-over read-only primary |
+
+To inspect a specific constraint name or driver SQLSTATE code, downcast to `db::sqlx::Error`:
+
+```rust
+use laravel::db::sqlx;
+
+if let Some(sqlx::Error::Database(db_error)) = error.downcast_ref::<sqlx::Error>() {
+    let constraint = db_error.constraint();
+    let code = db_error.code();
 }
 ```
 
@@ -701,11 +868,12 @@ As your traffic grows, you may want to send `SELECT` statements to read replicas
 ```rust
 use laravel::config::database::{ConnectionConfig, Endpoint};
 
-let mut postgres = ConnectionConfig::new("postgres://app:password@primary/app");
-postgres.read = Some(Endpoint::hosts(["replica-1", "replica-2"]));
-postgres.sticky = true;
-
-database.add_connection("postgres", postgres);
+database.add_connection(
+    "postgres",
+    ConnectionConfig::new("postgres://app:password@primary/app")
+        .read(Endpoint::hosts(["replica-1", "replica-2"]))
+        .sticky(true),
+);
 ```
 
 `Endpoint::hosts` keeps the URL's credentials, database, and options, and changes only the host. Laravel picks a host at random for each new connection. To connect with other credentials, use `Endpoint::new(url)` instead.

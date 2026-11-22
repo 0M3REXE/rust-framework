@@ -228,7 +228,7 @@ let recent: Vec<Post> = db::table("posts")
     .await?;
 ```
 
-Jiff's types support Serde. A `Timestamp` serializes as RFC 3339 text, such as `"2026-10-05T19:30:00Z"`, so it round-trips through JSON and [Inertia](inertia.md) props. To learn how each database engine stores dates and timestamps, check out [dates, timestamps, and decimals](database.md#dates-timestamps-and-decimals) in the database guide.
+Jiff's types support Serde. A `Timestamp` serializes as RFC 3339 text, such as `"2026-10-05T19:30:00Z"`, so it round-trips through JSON and [Inertia](inertia.md) props. To learn how each database engine stores dates and timestamps, check out [dates and timestamps](database.md#dates-and-timestamps) in the database guide.
 
 <a name="testing"></a>
 ## Testing
