@@ -1,3 +1,5 @@
+use crate::time::Weekday;
+
 use super::Task;
 use super::task::parse_time;
 
@@ -235,14 +237,30 @@ impl Task {
         self.daily().sundays()
     }
 
-    /// Run weekly on a day, at a UTC `HH:MM` time. Day 0 is Sunday and day 6 is Saturday.
-    pub fn weekly_on(&mut self, day: u8, time: impl AsRef<str>) -> &mut Self {
+    /// Run weekly on `day`, at a UTC `HH:MM` time.
+    ///
+    /// ```
+    /// use laravel::schedule::Weekday;
+    ///
+    /// laravel::Application::configure().with_schedule(|schedule, _| {
+    ///     schedule.command("inspire").weekly_on(Weekday::Monday, "08:00");
+    /// });
+    /// ```
+    pub fn weekly_on(&mut self, day: Weekday, time: impl AsRef<str>) -> &mut Self {
         self.days([day]).at(time)
     }
 
-    /// Replace the day-of-week field. Days are 0 to 6, and 7 also represents Sunday.
-    pub fn days(&mut self, days: impl IntoIterator<Item = u8>) -> &mut Self {
-        self.field(DAY_OF_WEEK, list(days))
+    /// Replace the day-of-week field with the given [`Weekday`] values.
+    ///
+    /// ```
+    /// use laravel::schedule::Weekday;
+    ///
+    /// laravel::Application::configure().with_schedule(|schedule, _| {
+    ///     schedule.command("inspire").days([Weekday::Sunday, Weekday::Wednesday]);
+    /// });
+    /// ```
+    pub fn days(&mut self, days: impl IntoIterator<Item = Weekday>) -> &mut Self {
+        self.field(DAY_OF_WEEK, list(days.into_iter().map(cron_weekday)))
     }
 
     /// Run on the first day of each month at midnight.
@@ -299,6 +317,18 @@ impl Task {
     fn field(&mut self, field: usize, value: impl Into<String>) -> &mut Self {
         self.fields[field] = value.into();
         self
+    }
+}
+
+const fn cron_weekday(day: Weekday) -> u8 {
+    match day {
+        Weekday::Sunday => 0,
+        Weekday::Monday => 1,
+        Weekday::Tuesday => 2,
+        Weekday::Wednesday => 3,
+        Weekday::Thursday => 4,
+        Weekday::Friday => 5,
+        Weekday::Saturday => 6,
     }
 }
 

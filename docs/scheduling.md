@@ -49,7 +49,48 @@ async fn prune_recent_users() -> laravel::Result<()> {
 }
 ```
 
-Scheduled callbacks can be async functions or closures returning `()` or `laravel::Result<()>`. They may also accept injected services via `Inject<T>` and [config sections](configuration.md#your-own-config-sections) via `Section<T>`, resolved fresh on each run inside a new [application context](context.md). When your schedule definition itself depends on configuration, the `schedule` function may also accept `&Config` as a second parameter.
+Scheduled callbacks can be async functions or closures returning `()` or `laravel::Result<()>`. They may also accept injected services via `Inject<T>` and [config sections](configuration.md#your-own-config-sections) via `Section<T>`, resolved fresh on each run inside a new [application context](context.md):
+
+```rust
+use laravel::config::Section;
+use laravel::container::Inject;
+use laravel::schedule::{self, Schedule};
+
+use crate::config::billing::Billing;
+use crate::services::BillingService;
+
+#[schedule::tasks]
+fn schedule(schedule: &mut Schedule) {
+    schedule.call(sync_invoices).hourly();
+}
+
+async fn sync_invoices(
+    billing: Inject<BillingService>,
+    config: Section<Billing>,
+) -> laravel::Result<()> {
+    billing.sync_due_invoices(&config.account_id).await?;
+
+    Ok(())
+}
+```
+
+When your schedule definition itself depends on configuration, the `schedule` function may also accept `&Config` as a second parameter:
+
+```rust
+use laravel::config::Config;
+use laravel::schedule::{self, Schedule};
+
+use crate::config::billing::Billing;
+
+#[schedule::tasks]
+fn schedule(schedule: &mut Schedule, config: &Config) {
+    let billing = config.section::<Billing>();
+
+    if billing.sync_enabled {
+        schedule.call(sync_invoices).daily_at(&billing.sync_at);
+    }
+}
+```
 
 <a name="scheduling-commands-and-programs"></a>
 ### Scheduling commands and programs
@@ -69,6 +110,7 @@ use laravel::schedule::{self, Schedule};
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule, config: &Config) {
     schedule.command("backup:run --disk").args([&config.filesystems.default]).daily();
+
     schedule.exec("node").args(["scripts/report.js"]).hourly();
 }
 ```
@@ -87,7 +129,7 @@ Only pass trusted command strings to `shell`, never user input. All scheduled pr
 Because callbacks run inside the `schedule:run` process, a deploy or crash can interrupt long-running work. For tasks that take more than a few seconds, [dispatch a queued job](queues.md#dispatching-jobs) from the callback so a queue worker processes it in the background:
 
 ```rust
-use laravel::schedule::{self, Schedule};
+use laravel::schedule::{self, Schedule, Weekday};
 
 use crate::jobs::SendWeeklyDigest;
 
@@ -99,7 +141,7 @@ fn schedule(schedule: &mut Schedule) {
 
             Ok(())
         })
-        .weekly_on(1, "08:00");
+        .weekly_on(Weekday::Monday, "08:00");
 }
 ```
 
@@ -113,6 +155,9 @@ The `schedule:run` command evaluates your schedule and runs every task due in th
 ```
 
 Due tasks run concurrently, and `schedule:run` waits for all of them to finish before exiting. If a task fails, Laravel reports the error to your [exception handler](errors.md#reporting-errors) and continues running the remaining tasks. The scheduler does not backfill missed minutes after downtime.
+
+> [!NOTE]
+> When deploying on [Laravel Cloud](https://laravel.com/cloud), Cloud can manage and run the scheduler for your application automatically without requiring a manual cron entry.
 
 <a name="running-the-scheduler-locally"></a>
 ### Running the scheduler locally
@@ -135,7 +180,7 @@ cargo run -- schedule:list
 <a name="frequencies-and-constraints"></a>
 ## Frequencies and constraints
 
-By default, scheduled tasks run every minute. You can customize the schedule using any of these frequency methods:
+By default, scheduled tasks run every minute, and all frequencies are evaluated in UTC. You can customize the schedule using any of these frequency methods:
 
 | Method | Schedule |
 | --- | --- |
@@ -147,7 +192,7 @@ By default, scheduled tasks run every minute. You can customize the schedule usi
 | `every_two_hours()`, `every_six_hours()`, and others | Every few hours, counting from midnight |
 | `daily()`, `daily_at("13:00")` | Every day, at midnight or the given time |
 | `twice_daily(1, 13)`, `twice_daily_at(1, 13, 15)` | Every day at the two given hours, at minute zero or the given minute |
-| `weekly()`, `weekly_on(1, "08:00")` | Sunday at midnight, or the given weekday and time |
+| `weekly()`, `weekly_on(Weekday::Monday, "08:00")` | Sunday at midnight, or the given weekday and time |
 | `monthly()`, `monthly_on(4, "15:00")` | The first day at midnight, or the given day and time |
 | `days_of_month([1, 10, 20])` | The given days of the month, at midnight |
 | `twice_monthly(1, 16, "13:00")` | Two days of the month, at the given time |
@@ -155,7 +200,7 @@ By default, scheduled tasks run every minute. You can customize the schedule usi
 | `quarterly()`, `quarterly_on(4, "14:00")` | The first day of January, April, July, and October at midnight, or the given day and time of those months |
 | `yearly()`, `yearly_on(6, 1, "17:00")` | January 1st at midnight, or the given month, day, and time |
 
-You may narrow a frequency to certain days of the week with `weekdays`, `weekends`, or `mondays` through `sundays`. `days([0, 3])` picks days by number, counting Sunday as 0, and `at("13:00")` sets the time of day. This task runs every Monday at 13:00:
+You may narrow a frequency to certain days of the week with `weekdays`, `weekends`, or `mondays` through `sundays`. `days([Weekday::Sunday, Weekday::Wednesday])` picks specific weekdays, and `at("13:00")` sets the time of day. This task runs every Monday at 13:00:
 
 ```rust
 schedule.command("reports:generate").weekly().mondays().at("13:00");
@@ -173,7 +218,9 @@ schedule.command("emails:send").hourly().between("08:00", "17:00");
 Use `environments` to restrict a task to specific [environments](configuration.md#determining-the-current-environment) matching `APP_ENV`:
 
 ```rust
-schedule.command("emails:send").daily().environments(["staging", "production"]);
+schedule.command("emails:send")
+    .daily()
+    .environments(["staging", "production"]);
 ```
 
 Use `when` to run a task only when an async predicate returns `true`, or `skip` to suppress it when the predicate returns `true`. Predicates return `bool` or `laravel::Result<bool>` and may accept `Inject<T>` services and `Section<T>` config sections. When multiple `when` predicates are attached, all of them must return `true`:
@@ -237,7 +284,7 @@ schedule
     .without_overlapping_for(10.minutes());
 ```
 
-Callbacks using `without_overlapping` must specify a `name` so the scheduler can derive a stable lock key; the application refuses to boot if one is missing.
+Callbacks using `without_overlapping` must specify a `name` so the scheduler can derive a stable lock key.
 
 If a crash leaves an overlap lock behind, run `schedule:clear-cache` to clear all overlap locks. Use it only for crash recovery, since it also releases locks held by tasks that are still running:
 
@@ -251,7 +298,10 @@ cargo run -- schedule:clear-cache
 If your application runs `schedule:run` across multiple servers, every server will execute every due task unless coordinated. For example, three servers running the scheduler would each generate your Friday evening report. Chain `on_one_runner` so only one server executes the task for a given minute:
 
 ```rust
-schedule.command("reports:generate").fridays().at("17:00").on_one_runner();
+schedule.command("reports:generate")
+    .fridays()
+    .at("17:00")
+    .on_one_runner();
 ```
 
 The first server to reach the task acquires a cache lock for that minute, causing all other servers to skip it. All servers must share the same cache store as described in [preventing overlap](#preventing-overlap).
@@ -276,11 +326,11 @@ for account in [42, 84] {
 <a name="concurrent-tasks"></a>
 ## Running tasks in order
 
-Due tasks start in the order they are defined and execute concurrently, so they may finish in any order. When subsequent tasks must wait for an earlier task to complete before starting, mark that task `sequential`:
+Due tasks start in the order they are defined and execute concurrently, so they may finish in any order. When subsequent tasks must wait for an earlier task to complete before starting, mark that task `blocking`:
 
 ```rust
 schedule.command("reports:generate").hourly();
-schedule.command("accounts:reconcile").hourly().sequential();
+schedule.command("accounts:reconcile").hourly().blocking();
 schedule.command("statements:send").hourly();
 ```
 
@@ -292,12 +342,10 @@ Here, `statements:send` waits for `accounts:reconcile` to finish, while `account
 Although cron triggers `schedule:run` once per minute, you can schedule tasks to run as frequently as every second:
 
 ```rust
-schedule.command("orders:sync").every_ten_seconds();
+schedule.command("orders:sync").every_second();
 ```
 
 When a sub-minute task is due, `schedule:run` stays active for the remainder of the minute and repeats the task on schedule. Additional constraints still apply at the minute level, so `every_ten_seconds().weekdays()` runs only on weekdays. If a previous iteration is still running when the next interval arrives, the scheduler skips that tick. Keep sub-minute tasks lightweight by [dispatching queued jobs](#scheduling-queued-jobs) for heavy work, and combine them with [`on_one_runner`](#running-on-one-runner) across multiple servers.
-
-Because `schedule:run` remains alive for up to a minute, a process started before a deploy keeps running the previous binary until its minute finishes. Send `SIGTERM` from your deploy script to stop new repeats while allowing in-flight runs to complete.
 
 For recurring work scoped to each web server process, such as flushing in-memory buffers, use a [tick](tasks.md#ticks) instead. Ticks run inside `serve` and do not require cron.
 
@@ -323,7 +371,7 @@ Callbacks have no process stdout or stderr to capture, so use [logging](logging.
 <a name="task-hooks"></a>
 ## Task hooks
 
-Use `before`, `after`, `on_success`, and `on_failure` to execute code before or after a scheduled task runs. A task counts as failed if it returns an error, panics, or exits with a nonzero status code. If a `before` hook fails, the task itself does not run. Post-run hooks receive an `Event<TaskResult>` containing the task's `error`, `exit_code`, `duration`, and `output` file:
+Use `before`, `after`, `on_success`, and `on_failure` to execute code before or after a scheduled task runs. A task counts as failed if it returns an error, panics, or exits with a nonzero status code. If a `before` hook fails, the task itself does not run. Post-run hooks receive an `Event<TaskResult>` with the task's `error`, `exit_code`, `duration`, and `output`:
 
 ```rust
 use laravel::event::Event;
@@ -341,7 +389,29 @@ schedule
     });
 ```
 
-Like scheduled callbacks, hooks may accept `Inject<T>` services and `Section<T>` config sections.
+When a task captures output with `send_output_to` or `append_output_to`, `result.output` contains a `TaskOutput` with `text()` and `bytes()` to read the file into memory, `stream()` to stream chunks to [file storage](filesystem.md) without buffering the whole file, and `path()` to pass the file path directly to an [email attachment](mail.md#attachments):
+
+```rust
+use laravel::event::Event;
+use laravel::schedule::TaskResult;
+use laravel::storage;
+
+schedule
+    .command("reports:generate")
+    .daily()
+    .send_output_to("storage/logs/report.log")
+    .on_success(async |result: Event<TaskResult>| -> laravel::Result<()> {
+        if let Some(output) = &result.output {
+            let stream = output.stream().await?;
+
+            storage::disk("s3")?.write_stream("logs/report.log", stream).await?;
+        }
+
+        Ok(())
+    });
+```
+
+Inside an `after` hook, call `result.succeeded()` to check whether the task finished cleanly. Like scheduled callbacks, hooks may accept `Inject<T>` services and `Section<T>` config sections.
 
 <a name="lifecycle-events"></a>
 ## Events
@@ -355,7 +425,31 @@ The scheduler dispatches [events](events.md) in `laravel::schedule::events` thro
 | `ScheduledTaskSkipped` | A due task is skipped due to a `when` or `skip` predicate, another runner, or an overlap lock. |
 | `ScheduledTaskFailed` | A task, predicate, lock, or hook fails. |
 
-While a task runs, every log entry automatically includes its description under the `scheduled_task` [context](context.md) key.
+Register listeners in `src/app.rs` to monitor task execution or alert on failures:
+
+```rust
+use laravel::Application;
+use laravel::event::Event;
+use laravel::schedule::events::ScheduledTaskFailed;
+
+Application::configure().with_events(|events, _| {
+    events.listen(|event: Event<ScheduledTaskFailed>| async move {
+        tracing::error!(
+            task = %event.result.task.name,
+            error = ?event.result.error,
+            "Scheduled task failed"
+        );
+    });
+});
+```
+
+While a task runs, Laravel automatically stores its name or command line in the [application context](context.md) under the `scheduled_task` key. Every log entry written during the task includes that field automatically, and any queued job dispatched from the task inherits it as well. You can also read the current task name anywhere inside the task or its hooks:
+
+```rust
+use laravel::context;
+
+let task: Option<String> = context::get("scheduled_task");
+```
 
 <a name="scheduling-from-packages"></a>
 ## Scheduling from packages
@@ -380,20 +474,4 @@ Here, `ReportsProvider` is the package's service provider and `GenerateReport` i
 <a name="testing"></a>
 ## Testing
 
-To test scheduled tasks, [travel](testing.md#time-travel) to the minute a task is due and invoke `schedule:run`:
-
-```rust
-use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
-
-#[laravel::test]
-async fn it_prunes_recent_users_at_midnight(app: Application) {
-    app.travel_to("2026-10-06T00:00:00Z".parse::<Timestamp>().unwrap());
-
-    app.command("schedule:run").await.assert_successful();
-
-    // Assert that the old records are gone...
-}
-```
-
-Callbacks and external programs execute normally, while scheduled console commands run in-process during tests. Time travel controls the minute evaluated by `schedule:run`, though sub-minute intervals still wait in real time.
+In most cases, you don't need to run the scheduler itself in your test suite. Instead, test the underlying [console commands](console.md#testing-commands), [queued jobs](queues.md#testing-a-job), and async functions your schedule invokes directly so your tests stay fast and isolated from other scheduled tasks.

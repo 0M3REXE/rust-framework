@@ -10,7 +10,7 @@ use laravel::foundation::{ApplicationBuilder, ServiceProvider, StartupError};
 use laravel::schedule::events::{
     ScheduledTaskFailed, ScheduledTaskFinished, ScheduledTaskSkipped, ScheduledTaskStarting,
 };
-use laravel::schedule::{self, Schedule, TaskResult};
+use laravel::schedule::{self, Schedule, TaskResult, Weekday};
 use laravel::testing::MakesConsoleRequests;
 use laravel::time::Timestamp;
 
@@ -665,7 +665,7 @@ impl ServiceProvider for Package {
                 records.push(format!("package:{}", laravel::config().app.name));
             })
             .name("package")
-            .sequential();
+            .blocking();
     }
 }
 
@@ -681,7 +681,7 @@ fn discovered(schedule: &mut Schedule, config: &Config) {
             }
         })
         .name("discovered")
-        .sequential();
+        .blocking();
 }
 
 #[tokio::test]
@@ -831,7 +831,7 @@ async fn due_selection_and_time_windows_keep_the_starting_minute_after_a_task_cr
                     at(&app, "2026-10-05T09:01:00Z");
                 })
                 .name("advance")
-                .sequential();
+                .blocking();
             schedule
                 .call(|records: Inject<Records>| async move {
                     records.push("snapshot");
@@ -942,7 +942,7 @@ async fn failures_and_panics_do_not_stop_later_tasks_or_completion_hooks() {
                 .call(panicking_task)
                 .name("panic")
                 .without_overlapping()
-                .sequential()
+                .blocking()
                 .after(|result: Event<TaskResult>, records: Inject<Records>| async move {
                     assert!(!result.succeeded());
                     records.push("after-panic");
@@ -956,7 +956,7 @@ async fn failures_and_panics_do_not_stop_later_tasks_or_completion_hooks() {
                 })
                 .name("before-error")
                 .without_overlapping()
-                .sequential()
+                .blocking()
                 .before(|| async { Err(laravel::abort_with(500, "before failed")) })
                 .after(|_: Event<TaskResult>, records: Inject<Records>| async move {
                     records.push("after-before");
@@ -965,7 +965,7 @@ async fn failures_and_panics_do_not_stop_later_tasks_or_completion_hooks() {
                 .call(|| async {})
                 .name("hook-error")
                 .without_overlapping()
-                .sequential()
+                .blocking()
                 .after(|_: Event<TaskResult>| async { Err(laravel::abort_with(500, "after failed")) })
                 .on_success(|result: Event<TaskResult>, records: Inject<Records>| async move {
                     assert!(result.succeeded());
@@ -974,7 +974,7 @@ async fn failures_and_panics_do_not_stop_later_tasks_or_completion_hooks() {
             schedule
                 .call(|| async {})
                 .name("filter-error")
-                .sequential()
+                .blocking()
                 .when(|| async { Err(laravel::abort_with(500, "filter failed")) });
             schedule
                 .call(|records: Inject<Records>| async move {
@@ -1018,11 +1018,11 @@ async fn lifecycle_events_observe_execution_and_listener_failures_do_not_prevent
                     records.push("body");
                 })
                 .name("success")
-                .sequential();
+                .blocking();
             schedule
                 .call(|| async {})
                 .name("skipped")
-                .sequential()
+                .blocking()
                 .when(|| async { false });
             schedule
                 .call(|| async { Err(laravel::abort_with(500, "failed")) })
@@ -1099,15 +1099,27 @@ async fn application_commands_preserve_exact_arguments_and_write_or_append_outpu
             schedule
                 .command("hello")
                 .args(["Taylor; $HOME"])
-                .sequential()
+                .blocking()
                 .send_output_to("greetings.txt");
             schedule
                 .command("greet")
                 .args(["--", "-Jess"])
                 .append_output_to("greetings.txt")
-                .on_success(|result: Event<TaskResult>| async move {
-                    let output = std::fs::read_to_string(result.output.as_ref().unwrap()).unwrap();
-                    assert_eq!(output, "Hello, Taylor; $HOME!\nHello, -Jess!\n");
+                .on_success(async |result: Event<TaskResult>| -> laravel::Result<()> {
+                    let output = result.output.as_ref().unwrap();
+                    let expected = "Hello, Taylor; $HOME!\nHello, -Jess!\n";
+
+                    assert!(output.path().ends_with("greetings.txt"));
+                    assert_eq!(output.text().await?, expected);
+                    assert_eq!(output.bytes().await?, expected.as_bytes());
+
+                    let stream = output.stream().await?;
+                    laravel::storage::disk("local")?
+                        .write_stream("archived.txt", stream)
+                        .await?;
+                    assert_eq!(laravel::storage::disk("local")?.get("archived.txt").await?, expected);
+
+                    Ok(())
                 });
         })
         .create();
@@ -1135,16 +1147,16 @@ async fn external_processes_use_base_path_merge_output_and_report_nonzero_exit_c
             schedule
                 .exec("printf")
                 .args(["%s", "literal; $HOME"])
-                .sequential()
+                .blocking()
                 .send_output_to("out.txt");
             schedule
                 .exec("./shell")
                 .args(["-c", "printf 'from base path' > relative"])
-                .sequential();
+                .blocking();
             schedule
                 .shell("printf ':stderr' >&2; printf ':stdout'; printf 'cwd' > marker; exit 7")
                 .name("failure")
-                .sequential()
+                .blocking()
                 .append_output_to("out.txt")
                 .on_failure(|result: Event<TaskResult>, records: Inject<Records>| async move {
                     assert_eq!(result.exit_code, Some(7));
@@ -1257,6 +1269,15 @@ async fn listing_respects_composed_frequencies_leap_days_and_empty_schedules() {
                 .name("month-days")
                 .hourly()
                 .days_of_month([1, 15]);
+            schedule
+                .call(|| async {})
+                .name("weekly-on")
+                .weekly_on(Weekday::Monday, "08:00");
+            schedule
+                .call(|| async {})
+                .name("sun-wed")
+                .daily()
+                .days([Weekday::Sunday, Weekday::Wednesday]);
         })
         .create();
     at(&app, "2027-02-01T00:00:00Z");
@@ -1271,6 +1292,10 @@ async fn listing_respects_composed_frequencies_leap_days_and_empty_schedules() {
     assert_eq!(listing[2]["next_due_date"], "2028-02-29 09:00:00 +00:00");
     assert_eq!(listing[3]["expression"], "0 0 1,15 * *");
     assert_eq!(listing[3]["next_due_date"], "2027-02-15 00:00:00 +00:00");
+    assert_eq!(listing[4]["expression"], "0 8 * * 1");
+    assert_eq!(listing[4]["next_due_date"], "2027-02-01 08:00:00 +00:00");
+    assert_eq!(listing[5]["expression"], "0 0 * * 0,3");
+    assert_eq!(listing[5]["next_due_date"], "2027-02-03 00:00:00 +00:00");
     let empty = configure().create();
     empty
         .command("schedule:list --json")
@@ -1419,7 +1444,7 @@ async fn sub_minute_tasks_start_immediately_repeat_in_order_and_reset_each_invoc
                 } else {
                     task.every_ten_seconds();
                 }
-                task.name(name).without_overlapping().mondays().sequential();
+                task.name(name).without_overlapping().mondays().blocking();
             }
             schedule.call(|records: Inject<Records>| async move {
                 records.push("minute");
@@ -1470,7 +1495,7 @@ async fn slow_repeats_skip_missed_ticks_and_drain_hooks_without_admitting_after_
                     }
                 })
                 .every_two_seconds()
-                .sequential()
+                .blocking()
                 .after(move |_: Event<TaskResult>, records: Inject<Records>| async move {
                     records.push(format!("after:{}", started.elapsed().as_secs()));
                 });
@@ -1565,7 +1590,7 @@ async fn task_failures_allow_later_repeats_but_no_attempt_starts_at_the_minute_b
 }
 
 #[tokio::test(start_paused = true)]
-async fn sequential_tasks_block_later_admission_through_hooks_without_waiting_for_prior_tasks() {
+async fn blocking_tasks_block_later_admission_through_hooks_without_waiting_for_prior_tasks() {
     let started = tokio::time::Instant::now();
     let app = configure()
         .with_services(|services| {
@@ -1589,7 +1614,7 @@ async fn sequential_tasks_block_later_admission_through_hooks_without_waiting_fo
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     records.push(format!("blocking:{}", started.elapsed().as_secs()));
                 })
-                .sequential()
+                .blocking()
                 .after(move |_: Event<TaskResult>, records: Inject<Records>| async move {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     records.push(format!("blocking-hook:{}", started.elapsed().as_secs()));
@@ -1604,7 +1629,7 @@ async fn sequential_tasks_block_later_admission_through_hooks_without_waiting_fo
         .create();
     tokio::time::timeout(std::time::Duration::from_secs(10), app.command("schedule:run"))
         .await
-        .expect("sequential tasks must not wait for earlier concurrent tasks")
+        .expect("blocking tasks must not wait for earlier concurrent tasks")
         .assert_successful();
     assert_eq!(
         records(&app).await,
@@ -1669,7 +1694,7 @@ async fn concurrent_repeats_skip_occupied_ticks_through_hooks_and_drain_beyond_t
 }
 
 #[tokio::test(start_paused = true)]
-async fn slow_sequential_repeats_admit_later_due_definitions_before_starting_again() {
+async fn slow_blocking_repeats_admit_later_due_definitions_before_starting_again() {
     let started = tokio::time::Instant::now();
     let app = configure()
         .with_schedule(move |schedule, _| {
@@ -1679,7 +1704,7 @@ async fn slow_sequential_repeats_admit_later_due_definitions_before_starting_aga
                     tokio::time::sleep(std::time::Duration::from_millis(2250)).await;
                 })
                 .every_second()
-                .sequential();
+                .blocking();
             schedule
                 .call(move |records: Inject<Records>| async move {
                     records.push(format!("fast:{}", started.elapsed().as_secs()));
@@ -1878,7 +1903,7 @@ async fn command_lines_split_into_the_command_and_its_arguments() {
         .with_schedule(|schedule, _| {
             schedule
                 .command("greet 'Taylor Otwell' --no-interaction")
-                .sequential()
+                .blocking()
                 .send_output_to("greetings.txt");
             schedule
                 .command("greet --")

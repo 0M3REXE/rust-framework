@@ -634,7 +634,7 @@ impl ApplicationBuilder {
     /// Append scheduled tasks after every provider's and the application's
     /// [`#[schedule::tasks]`](macro@crate::schedule::tasks) function's, with final configuration.
     /// The application's `schedule:run` command runs due tasks concurrently, unless they're
-    /// marked [`sequential`](crate::schedule::Task::sequential).
+    /// marked [`blocking`](crate::schedule::Task::blocking).
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {

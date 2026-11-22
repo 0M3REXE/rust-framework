@@ -14,7 +14,7 @@ use tokio::process::Command;
 use tokio::time::Instant;
 
 use super::expression::Expression;
-use super::{Action, Call, Filter, FilterResult, Hook, TaskInfo, TaskResult, callback};
+use super::{Action, Call, Filter, FilterResult, Hook, TaskInfo, TaskOutput, TaskResult, callback};
 use crate::Result;
 use crate::config::Config;
 use crate::console::Invoke;
@@ -28,7 +28,7 @@ use crate::exceptions::panic;
 ///
 /// [`Schedule`](super::Schedule)'s methods return a `&mut Task`, which you chain to set the
 /// task's frequency, constraints, locks, output, and hooks. An invalid task stops the application
-/// from starting. Tasks run alongside each other unless marked [`sequential`](Self::sequential),
+/// from starting. Tasks run alongside each other unless marked [`blocking`](Self::blocking),
 /// and `schedule:run` waits for every task it starts, and its hooks, before it exits.
 pub struct Task {
     pub(super) description: String,
@@ -36,7 +36,7 @@ pub struct Task {
     pub(super) fields: [String; 5],
     pub(super) invalid: Option<String>,
     pub(super) repeat_seconds: Option<u8>,
-    pub(super) sequential: bool,
+    pub(super) blocking: bool,
     pub(super) on_one_runner: bool,
     pub(super) overlap_expiration: Option<Duration>,
     action: Action,
@@ -83,7 +83,7 @@ impl fmt::Debug for Task {
             .field("fields", &self.fields)
             .field("arguments", &self.arguments)
             .field("environments", &self.environments)
-            .field("sequential", &self.sequential)
+            .field("blocking", &self.blocking)
             .field("on_one_runner", &self.on_one_runner)
             .field("overlap_expiration", &self.overlap_expiration)
             .field("output", &self.output)
@@ -100,7 +100,7 @@ impl Task {
             fields: std::array::from_fn(|_| "*".to_owned()),
             invalid: None,
             repeat_seconds: None,
-            sequential: false,
+            blocking: false,
             on_one_runner: false,
             overlap_expiration: None,
             arguments: Vec::new(),
@@ -132,11 +132,11 @@ impl Task {
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
-    ///     schedule.call(|| async {}).hourly().sequential();
+    ///     schedule.call(|| async {}).hourly().blocking();
     /// });
     /// ```
-    pub const fn sequential(&mut self) -> &mut Self {
-        self.sequential = true;
+    pub const fn blocking(&mut self) -> &mut Self {
+        self.blocking = true;
         self
     }
 
@@ -556,7 +556,7 @@ impl Task {
             output: self
                 .output
                 .as_ref()
-                .map(|(path, _)| crate::config().app.base_path.join(path)),
+                .map(|(path, _)| TaskOutput::new(crate::config().app.base_path.join(path))),
         };
         match outcome {
             Ok(code) => {

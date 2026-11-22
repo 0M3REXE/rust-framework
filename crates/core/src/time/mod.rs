@@ -1,5 +1,6 @@
 //! `laravel::time`, which the `laravel-rust` package documents.
 
+pub use jiff::civil::Weekday;
 pub use jiff::{
     Error, RoundMode, SignedDuration, SignedDurationRound, Span, SpanArithmetic, SpanCompare, SpanFieldwise,
     SpanRelativeTo, SpanRound, SpanTotal, Timestamp, TimestampArithmetic, TimestampDifference,

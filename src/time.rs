@@ -25,7 +25,7 @@
 pub use laravel_core::time::{
     Dates, Error, ExactDuration, Moment, RoundMode, SignedDuration, SignedDurationRound, Span, SpanArithmetic,
     SpanCompare, SpanFieldwise, SpanRelativeTo, SpanRound, SpanTotal, Timestamp, TimestampArithmetic,
-    TimestampDifference, TimestampDisplayWithOffset, TimestampRound, TimestampSeries, ToSpan, Unit, ZonedDateTime,
-    ZonedDateTimeArithmetic, ZonedDateTimeDifference, ZonedDateTimeRound, ZonedDateTimeSeries, ZonedDateTimeWith,
-    civil, fmt, today, tz,
+    TimestampDifference, TimestampDisplayWithOffset, TimestampRound, TimestampSeries, ToSpan, Unit, Weekday,
+    ZonedDateTime, ZonedDateTimeArithmetic, ZonedDateTimeDifference, ZonedDateTimeRound, ZonedDateTimeSeries,
+    ZonedDateTimeWith, civil, fmt, today, tz,
 };

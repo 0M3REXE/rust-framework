@@ -8,16 +8,22 @@ mod expression;
 mod frequencies;
 mod task;
 
+pub use crate::time::Weekday;
 pub use callback::FilterResult;
 pub use task::Task;
 
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
 
+use bytes::Bytes;
+use futures_util::Stream;
 use futures_util::future::BoxFuture;
 use serde::Serialize;
+use tokio::io::AsyncReadExt;
 
 use crate::Result;
 use crate::config::Config;
@@ -281,8 +287,83 @@ pub struct TaskResult {
     pub error: Option<crate::Error>,
     /// How long the `before` hooks and the task took, not counting the hooks that run after.
     pub duration: ExactDuration,
-    /// The task's output file, resolved against the application's base path.
-    pub output: Option<PathBuf>,
+    /// The task's captured output file, when configured with [`Task::send_output_to`] or
+    /// [`Task::append_output_to`].
+    pub output: Option<TaskOutput>,
+}
+
+/// The output file captured by a scheduled task configured with [`Task::send_output_to`] or
+/// [`Task::append_output_to`].
+///
+/// Use [`text`](Self::text) or [`bytes`](Self::bytes) to read the file into memory,
+/// [`stream`](Self::stream) to stream it in chunks (such as into a storage disk's
+/// `write_stream`), or [`path`](Self::path) to pass the file path directly to an attachment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskOutput {
+    path: PathBuf,
+}
+
+impl TaskOutput {
+    pub(super) const fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    /// The resolved path to the output file, relative to the application's base path.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Read the output file as UTF-8 text, replacing any invalid UTF-8 sequences.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the output file can't be read.
+    pub async fn text(&self) -> Result<String> {
+        let bytes = tokio::fs::read(&self.path).await?;
+
+        Ok(String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+    }
+
+    /// Read the output file's raw bytes into memory.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the output file can't be read.
+    pub async fn bytes(&self) -> Result<Vec<u8>> {
+        Ok(tokio::fs::read(&self.path).await?)
+    }
+
+    /// Open the output file and return a stream of byte chunks.
+    ///
+    /// Pass the returned stream directly to `storage::disk(..).write_stream(..)` to upload large
+    /// task output without buffering the whole file in memory.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the output file can't be opened.
+    pub async fn stream(&self) -> Result<Pin<Box<dyn Stream<Item = io::Result<Bytes>> + Send>>> {
+        let file = tokio::fs::File::open(&self.path).await?;
+
+        Ok(Box::pin(futures_util::stream::try_unfold(
+            (file, vec![0_u8; 64 * 1024]),
+            |(mut file, mut buffer)| async move {
+                let count = file.read(&mut buffer).await?;
+                if count == 0 {
+                    return Ok(None);
+                }
+
+                let chunk = Bytes::copy_from_slice(&buffer[..count]);
+                Ok(Some((chunk, (file, buffer))))
+            },
+        )))
+    }
+}
+
+impl AsRef<Path> for TaskOutput {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
 }
 
 impl TaskResult {

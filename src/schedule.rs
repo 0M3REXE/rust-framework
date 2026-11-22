@@ -11,7 +11,7 @@
 //! [`ApplicationBuilder::with_schedule`](crate::foundation::ApplicationBuilder::with_schedule),
 //! or [`Registrar::schedule`](crate::container::Registrar::schedule). Run the application's
 //! `schedule:run` command every minute in production, or `schedule:work` locally. Tasks run
-//! concurrently unless marked [`Task::sequential`]. `schedule:run` waits for every task it
+//! concurrently unless marked [`Task::blocking`]. `schedule:run` waits for every task it
 //! starts, and doesn't make up missed minutes. A due sub-minute task keeps it running for the
 //! rest of that minute.
 //!
@@ -45,4 +45,6 @@
 pub use laravel_schedule::schedule::__Registration;
 pub(crate) use laravel_schedule::schedule::*;
 #[doc(inline)]
-pub use laravel_schedule::schedule::{FilterResult, Schedule, Task, TaskInfo, TaskResult, events, tasks};
+pub use laravel_schedule::schedule::{
+    FilterResult, Schedule, Task, TaskInfo, TaskOutput, TaskResult, Weekday, events, tasks,
+};

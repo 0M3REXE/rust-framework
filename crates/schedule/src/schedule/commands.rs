@@ -144,7 +144,7 @@ impl Run {
                     repeats[index] = task.repeat_seconds.map(|seconds| checked + Duration::from_secs(u64::from(seconds)));
                     if active[index] { continue; }
                     active[index] = true;
-                    if task.sequential { blocking = Some(index); }
+                    if task.blocking { blocking = Some(index); }
                     let invocation = invocation.clone();
                     let handle = crate::task::spawn(async move { panic::catch(invocation.attempt(index)).await });
                     running.push(async move { (index, handle.await.map_err(crate::Error::from).and_then(|result| result)) });
