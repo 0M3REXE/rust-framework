@@ -1713,6 +1713,7 @@ To test a job that adds jobs to its batch or cancels it, execute it with `app.jo
 let result = app.job(ImportCsv { rows: 1..=100 }).in_batch().await;
 
 result.assert_succeeded();
+
 assert_eq!(result.added_to_batch().len(), 1);
 assert!(result.added_to_batch().get::<ImportCsv>(0).is_some_and(|job| job.rows == (101..=200)));
 
