@@ -675,17 +675,6 @@ Laravel provides helpers to classify common database errors across PostgreSQL, M
 | `db::is_check_violation(&error)` | `CHECK` constraint violation |
 | `db::is_lost_connection(&error)` | Dropped connection, server restart, or failed-over read-only primary |
 
-To inspect a specific constraint name or driver SQLSTATE code, downcast to `db::sqlx::Error`:
-
-```rust
-use laravel::db::sqlx;
-
-if let Some(sqlx::Error::Database(db_error)) = error.downcast_ref::<sqlx::Error>() {
-    let constraint = db_error.constraint();
-    let code = db_error.code();
-}
-```
-
 <a name="transactions"></a>
 ## Transactions
 
@@ -710,7 +699,25 @@ db::transaction(async |tx| {
 .await?;
 ```
 
-The closure may borrow your variables and return a value, which `db::transaction` returns after the commit. To run a transaction on another connection, call `transaction` on that connection: `db::connection("reporting")?.transaction(async |tx| { .. })`.
+The closure may borrow your variables and return a value, which `db::transaction` returns after the commit:
+
+```rust
+let order_id: i64 = db::transaction(async |tx| {
+    let order_id = db::query!(tx, "INSERT INTO orders (user_id, total) VALUES ({user_id}, {total}) RETURNING id")
+        .insert_returning_id()
+        .await?
+        .expect("inserted order ID");
+
+    db::query!(tx, "INSERT INTO order_items (order_id, sku) VALUES ({order_id}, {sku})")
+        .insert()
+        .await?;
+
+    Ok(order_id)
+})
+.await?;
+```
+
+To run a transaction on another connection, call `transaction` on that connection: `db::connection("reporting")?.transaction(async |tx| { .. })`.
 
 Inside the closure, every query on the transaction's connection joins the transaction, even queries that don't go through `tx`. A helper function can run a plain `db::query!` or a model query and still see uncommitted rows, and its writes roll back with yours. The database session, cache, and queue stores, the `unique` and `exists` [validation rules](validation.md#database-records), and awaited listeners all participate in the active transaction.
 
@@ -771,9 +778,9 @@ db::transaction(async |_| place_order(1, 4_999).await).await?;
 
 When no transaction is active, the callback runs immediately. If the transaction rolls back, Laravel discards it. Inside a nested savepoint, the callback waits until the outermost transaction commits.
 
-The work runs after the connection is released, so it may query the committed data. Its closure must own what it captures, which is why the example uses `async move`. If the work fails, `db::transaction` returns an `AfterCommitError`, but the data stays committed.
+The callback runs after the connection is released, so it may query the committed data. Its closure must own what it captures, which is why the example uses `async move`. If the callback fails, `db::transaction` returns an `AfterCommitError`, while the committed data remains saved.
 
-The work lives in memory, so it's lost if the process stops before it runs. For work that must not be lost, [dispatch a job](queues.md) instead. A job dispatched in a transaction waits for the commit, and so do [events](events.md#database-transactions), except for listeners marked `at_dispatch`.
+After-commit callbacks are held in memory, so they are lost if the process stops before they run. For durable follow-up work, [dispatch a queued job](queues.md) instead. Jobs dispatched inside a transaction automatically wait for the commit, and so do [events](events.md#database-transactions), except for listeners marked `at_dispatch`.
 
 <a name="managing-a-transaction-yourself"></a>
 ### Managing a transaction yourself
@@ -818,7 +825,19 @@ let totals = db::query!(reporting, "SELECT region, SUM(total) FROM sales WHERE m
     .await?;
 ```
 
-`db::default_connection()` returns the default connection. Connection handles are cheap to clone and do not open a pool until the first query runs. Because Laravel does not translate raw SQL across database engines, you can inspect `connection.driver()` when writing database-specific SQL.
+`db::default_connection()` returns the default connection. Connection handles are cheap to clone and do not open a pool until the first query runs. Because Laravel does not translate raw SQL across database engines, you can match on `connection.driver()` when writing database-specific SQL:
+
+```rust
+use laravel::db::{self, Driver};
+
+let connection = db::default_connection()?;
+
+let version = match connection.driver() {
+    Driver::Postgres => db::query!(connection, "SELECT version()").scalar::<String>().await?,
+    Driver::MySql | Driver::MariaDb => db::query!(connection, "SELECT VERSION()").scalar::<String>().await?,
+    Driver::Sqlite => db::query!(connection, "SELECT sqlite_version()").scalar::<String>().await?,
+};
+```
 
 <a name="scoped-default-connections"></a>
 ### Scoped default connections
@@ -843,22 +862,40 @@ The default goes back to the previous one when the future finishes. Tasks you st
 <a name="laziness-and-dynamic-connections"></a>
 ### Adding connections at runtime
 
-You may also add connections while your application runs, such as when connection details live in another database. A `booted` callback in `src/app.rs` can add them with the database manager:
+You can register and remove named connections at runtime by injecting `DatabaseManager`. Calling `add_connection` registers a connection lazily without opening its pool until the first query runs, and `remove_connection` unregisters it and closes its pool once active queries finish:
 
 ```rust
 use laravel::config::database::ConnectionConfig;
+use laravel::container::Inject;
 use laravel::db::DatabaseManager;
 
-.booted(async |app| {
-    let database = app.resolve::<DatabaseManager>().await?;
+pub async fn connect_shard(database: Inject<DatabaseManager>, shard: &str, url: String) {
+    database.add_connection(shard, ConnectionConfig::new(url));
+}
 
-    database.add_connection("tenant_42", ConnectionConfig::new("postgres://app@10.0.0.42/tenant_42"));
-
-    Ok::<_, laravel::Error>(())
-})
+pub async fn disconnect_shard(database: Inject<DatabaseManager>, shard: &str) {
+    database.remove_connection(shard);
+}
 ```
 
-Handlers may take an `Inject<DatabaseManager>` argument instead. Adding a connection doesn't open it. Laravel opens each pool on the first query that needs it, and closes every pool when the server or a console command shuts down. The manager's Rustdoc covers replacing, removing, and closing connections.
+Registered connections remain in `DatabaseManager` until removed, so keep the number of named connections bounded. For one-off or temporary connections, such as importing from a customer-supplied database, call `database.connect` instead to create an unregistered connection whose pool closes automatically when the handle drops:
+
+```rust
+use laravel::config::database::ConnectionConfig;
+use laravel::container::Inject;
+use laravel::db::{self, DatabaseManager};
+
+pub async fn import_from(database: Inject<DatabaseManager>, url: String) -> laravel::Result<i64> {
+    let external = database.connect(ConnectionConfig::new(url))?;
+
+    let count = db::query!(external, "SELECT COUNT(*) FROM customers")
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0);
+
+    Ok(count)
+}
+```
 
 <a name="read-and-write-connections"></a>
 ## Read and write connections
@@ -880,7 +917,7 @@ database.add_connection(
 
 Laravel routes each query by the method that runs it. `select`, `select_one`, `scalar`, and cursors read from a replica. Writes, the returning methods, and every query in a transaction use the writer. Raw queries, the query builder, and models all follow these rules.
 
-Replicas can lag briefly behind the writer. With `sticky` enabled, once a request or console command writes to the connection, subsequent reads use the writer so it reads its own writes. To force a single query onto the writer, such as reading a row written by another request, call `use_write_connection`:
+Replicas can lag briefly behind the writer. With `sticky` enabled, once a request, queued job, or console command writes to the connection, subsequent reads use the writer for the remainder of that request, job, or command so it always reads its own writes. To force a single query onto the writer, such as reading a row written by another request, call `use_write_connection`:
 
 ```rust
 use laravel::db;
@@ -907,13 +944,22 @@ use laravel::time::ToSpan;
 .booted(async |_| {
     db::listen(|query| {
         if query.elapsed > 500.milliseconds() {
-            tracing::warn!(sql = %query.sql, elapsed = %query.elapsed, location = %query.location, "Slow query");
+            let types: Vec<_> = query.bindings.iter().map(|binding| binding.type_name).collect();
+
+            tracing::warn!(
+                connection = %query.connection,
+                sql = %query.sql,
+                bindings = ?types,
+                elapsed = %query.elapsed,
+                location = %query.location,
+                "Slow query",
+            );
         }
     });
 })
 ```
 
-The listener receives every successful query across all connections, exposing the SQL string, connection name, execution duration, and call-site location. It receives each binding's type rather than its value so passwords and tokens stay out of your logs. To expose a binding's value, bind it with `bind_visible`.
+The listener receives a `QueryInfo` for every successful query across all connections, exposing `connection`, `sql`, `elapsed`, `location`, and `bindings`. Each entry in `query.bindings` provides the parameter's Rust `type_name` while leaving `value` as `None` by default so passwords and tokens stay out of your logs.
 
 <a name="native-sqlx-access"></a>
 ## Native SQLx access
@@ -951,4 +997,4 @@ Queries you run on a native connection skip Laravel's query listeners and sticky
 <a name="testing"></a>
 ## Testing
 
-Tests that touch the database need tables to query and a clean slate each time. New applications call [`refresh_database`](testing.md#refreshing-the-database) in `src/testing.rs` so each test starts from your migrations and rolls back when it ends. To check what a request wrote, use `assert_database_has` and the other [database assertions](testing.md#database-assertions).
+Tests that touch the database need tables to query and a clean slate each time. New applications call [`refresh_database`](testing.md#refreshing-the-database) in `src/testing.rs` so each test starts from your migrations and rolls back when it ends. For a complete overview of database assertions, seeding, and refreshing the database in tests, see [testing the database](testing.md#testing-the-database).
