@@ -130,7 +130,7 @@ async fn processes_inherit_the_environment_unless_told_not_to() {
         let has_path = |output: &str| output.lines().any(|line| line.starts_with("PATH="));
         assert!(has_path(&inherited.output()));
 
-        let removed = Process::new(["env"]).env_remove("PATH").run().await.unwrap();
+        let removed = Process::new(["env"]).remove_env("PATH").run().await.unwrap();
         assert!(!has_path(&removed.output()));
 
         let isolated = Process::new(["env"])

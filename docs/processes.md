@@ -24,7 +24,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Applications often invoke external binaries such as `ffmpeg` to generate video thumbnails or `git` during deployments. The `laravel::process` module runs external commands cleanly, captures their output and exit status, enforces timeouts, and terminates child processes if the calling request is cancelled. In tests, you can fake external commands so your suite never depends on installed binaries.
+Laravel's `laravel::process` module provides an expressive API for invoking external processes (such as `ffmpeg` or `git`) from your application. It captures stdout, stderr, and exit codes, enforces timeouts, terminates child processes if the calling request is cancelled, and lets you fake external commands in tests so your suite never depends on installed binaries.
 
 <a name="running-processes"></a>
 ## Running processes
@@ -59,7 +59,7 @@ For programs that output binary data such as images, read raw bytes with `output
 <a name="failed-processes"></a>
 ### Failed processes
 
-A non-zero exit code returns `Ok(result)` rather than an error, because some commands (such as `grep` returning `1` when nothing matches) use non-zero statuses normally. Chain `ensure_successful()` to convert non-zero exit codes into a `ProcessFailed` error:
+A non-zero exit code returns `Ok(result)` rather than an error. Some commands use non-zero exit codes during normal operation, such as `grep` returning `1` when no lines match. When a non-zero exit code should be treated as a failure, chain `ensure_successful()` to convert it into a `ProcessFailed` error:
 
 ```rust
 use laravel::process;
@@ -67,9 +67,41 @@ use laravel::process;
 let result = process::run(["git", "pull"]).await?.ensure_successful()?;
 ```
 
-`ProcessFailed` includes the command, exit code, and trailing output in its message so failures are easy to diagnose in logs. Returning it from a handler produces a `500` response; inspect it directly with `error.is::<ProcessFailed>()`.
+`ProcessFailed` includes the command, exit code, and trailing output in its message so failures are clear in logs. Returning it from a handler produces a `500` response; inspect it directly with `error.is::<ProcessFailed>()`.
 
-`run` itself returns an error when the binary cannot be started (for example, when it is not installed) or when the process [times out](#timeouts).
+`run` itself returns an error when the binary cannot be started (such as an `io::Error` with `ErrorKind::NotFound` when the program is not installed) or when the process [times out](#timeouts) (`ProcessTimedOut`). You can inspect the returned `laravel::Error` with `downcast_ref` to handle specific failures:
+
+```rust
+use std::io;
+
+use laravel::process::{self, ProcessTimedOut};
+
+match process::run(["ffmpeg", "-i", "clip.mp4", "thumb.jpg"]).await {
+    Ok(result) => {
+        result.ensure_successful()?;
+    }
+    Err(error) => {
+        if let Some(timed_out) = error.downcast_ref::<ProcessTimedOut>() {
+            tracing::warn!(
+                output = %timed_out.result().output(),
+                "thumbnail generation timed out"
+            );
+
+            return Ok(());
+        }
+
+        if let Some(io) = error.downcast_ref::<io::Error>()
+            && io.kind() == io::ErrorKind::NotFound
+        {
+            tracing::error!("ffmpeg is not installed");
+
+            return Ok(());
+        }
+
+        return Err(error);
+    }
+}
+```
 
 <a name="shell-commands"></a>
 ### Shell commands
@@ -107,7 +139,21 @@ let result = Process::new(["bash", "import.sh"])
 <a name="working-directory"></a>
 ### Working directory
 
-By default, processes start in your application's [base path](configuration.md#the-base-path). Call `path` to set a different working directory (relative paths resolve against the base path).
+By default, processes run in your application's [base path](configuration.md#the-base-path). Call `path` to run the process in a different working directory. For example, passing `"frontend"` runs the process inside the `frontend` directory of your application's base path. You may also pass an absolute path to run the process in a directory outside your application:
+
+```rust
+use laravel::process::Process;
+
+let result = Process::new(["npm", "run", "build"])
+    .path("frontend")
+    .run()
+    .await?;
+
+let result = Process::new(["git", "status"])
+    .path("/tmp/builds")
+    .run()
+    .await?;
+```
 
 <a name="timeouts"></a>
 ### Timeouts
@@ -130,7 +176,7 @@ On `ProcessTimedOut`, `error.result()` exposes the output captured before termin
 <a name="environment-variables"></a>
 ### Environment variables
 
-Processes inherit your application's environment, including variables loaded from `.env`. Use `env`, `envs`, and `env_remove` to customize them:
+Processes inherit your application's environment, including variables loaded from `.env`. Use `env` or `envs` to set variables, and `remove_env` to strip an inherited variable from the child process. Any variable passed to `env` or `envs` overwrites an existing or inherited variable with the same name:
 
 ```rust
 use laravel::process::Process;
@@ -138,7 +184,7 @@ use laravel::process::Process;
 Process::new(["bash", "import.sh"])
     .env("IMPORT_PATH", "storage/imports")
     .envs([("BATCH_SIZE", "500"), ("DRY_RUN", "1")])
-    .env_remove("AWS_SECRET_ACCESS_KEY")
+    .remove_env("AWS_SECRET_ACCESS_KEY")
     .run()
     .await?;
 ```
@@ -187,7 +233,18 @@ Process::new(["npm", "run", "build"])
 
 Each chunk contains whatever bytes the OS delivered at once and may span partial or multiple lines; buffer and split on newlines yourself if you need line-by-line processing.
 
-If a process writes large volumes of output that you do not want buffered in memory, chain `.quietly()`. `on_output` still receives every chunk while the final `ProcessResult` omits buffered output.
+If a process writes large volumes of output that you do not want buffered in memory, chain `.quietly()`. `on_output` still receives every chunk while the final `ProcessResult` omits buffered output:
+
+```rust
+use laravel::process::Process;
+
+Process::new(["pg_dump", "production"])
+    .quietly()
+    .on_output(|output| print!("{}", output.text()))
+    .run()
+    .await?
+    .ensure_successful()?;
+```
 
 <a name="starting-processes"></a>
 ## Starting processes
@@ -209,20 +266,17 @@ Call `id()` to inspect the OS process ID and `running()` to check whether the pr
 <a name="reading-output-as-it-arrives"></a>
 ### Reading output as it arrives
 
-Call `chunks()` on a `RunningProcess` to consume its output as an async stream (allowing you to `await` operations on each chunk):
+Call `chunks()` on a `RunningProcess` to consume its output as an async stream so you can `await` operations on each chunk as it arrives:
 
 ```rust
 use laravel::process::Process;
 use laravel::stream::StreamExt;
-use tokio::io::AsyncWriteExt;
 
 let mut import = Process::new(["bash", "import.sh"]).forever().start()?;
-let log_path = laravel::config().app.storage_path("logs/import.log");
-let mut log = tokio::fs::File::create(log_path).await?;
 let mut chunks = import.chunks();
 
 while let Some(output) = chunks.next().await {
-    log.write_all(output.bytes()).await?;
+    // Handle output.text() or output.bytes()...
 }
 
 let result = import.wait().await?;
@@ -318,9 +372,6 @@ async fn importing_runs_the_script(app: Application) {
 
 Keep the returned fake handle alive while exercising your application; dropping it restores real process execution.
 
-> [!NOTE]
-> The [scheduler](scheduling.md) runs `exec` and `shell` tasks outside `laravel::process`, so `process::fake()` does not intercept them.
-
 <a name="faking-results"></a>
 ### Faking results
 
@@ -351,12 +402,12 @@ let processes = process::fake()
     });
 ```
 
-Faked failures behave like real ones (`failed()` returns `true` and `ensure_successful()` returns `ProcessFailed`). Exhausting a sequence fails subsequent invocations. Faked output is delivered to `on_output` and `chunks` one line per chunk for deterministic tests.
+Once a `process::sequence` runs out of results, any additional matching command returns an error. When your code streams output with `on_output` or `chunks`, Laravel delivers faked output one line at a time.
 
 <a name="faking-failures"></a>
 ### Faking failures
 
-Simulate timeouts and startup failures with `timed_out()` (`ProcessTimedOut`) and `failed_to_start(kind)` (`io::Error`):
+Simulate timeouts with `timed_out()`, which fails with `ProcessTimedOut`, or startup failures with `failed_to_start(kind)`, which fails with an `io::Error`:
 
 ```rust
 use std::io;
@@ -375,7 +426,7 @@ let processes = process::fake()
     );
 ```
 
-Pairing a failure with a success in `process::sequence` lets you test retry logic cleanly.
+Pairing a failure with a success in `process::sequence` lets you test retry logic.
 
 <a name="preventing-stray-processes"></a>
 ### Preventing stray processes
@@ -393,7 +444,7 @@ let processes = process::fake()
 <a name="available-assertions"></a>
 ### Available assertions
 
-Chain assertions against recorded command lines:
+While a process fake is active, Laravel records every command your application invokes so you can verify which processes ran, how many times they ran, and in what order. You can chain assertions directly on the handle returned by `process::fake()`, passing either a command pattern or a closure for custom checks:
 
 ```rust
 use laravel::prelude::*;
@@ -416,7 +467,7 @@ processes
 processes.assert_nothing_ran();
 ```
 
-`Invocation` exposes `command`, `program`, `arguments`, `path`, `timeout`, `env`, and `input`. Because command strings quote arguments containing spaces (such as `convert 'my photo.png' thumbnail.png`), compare `program()` and `arguments()` directly when checking exact argument lists:
+`Invocation` exposes `command`, `program`, `arguments`, `path`, `timeout`, `env`, and `input`. Because command strings quote arguments containing spaces, such as `convert 'my photo.png' thumbnail.png`, compare `program()` and `arguments()` directly when checking exact argument lists:
 
 ```rust
 processes.assert_ran_where(|process| {

@@ -184,7 +184,8 @@ impl Process {
         self
     }
 
-    /// Set an environment variable for the process.
+    /// Set an environment variable for the process, overwriting any inherited or previously set
+    /// value with the same name.
     ///
     /// The process also inherits the application's environment unless
     /// you call [`without_inheriting_env`](Self::without_inheriting_env).
@@ -209,7 +210,7 @@ impl Process {
     }
 
     /// Remove an inherited environment variable from the process.
-    pub fn env_remove(mut self, name: impl Into<OsString>) -> Self {
+    pub fn remove_env(mut self, name: impl Into<OsString>) -> Self {
         self.invocation.env.insert(name.into(), None);
         self
     }
@@ -458,7 +459,7 @@ impl Invocation {
 
     /// The value set for an environment variable with [`Process::env`] or [`Process::envs`].
     ///
-    /// Returns `None` for an inherited variable, or one removed with [`Process::env_remove`].
+    /// Returns `None` for an inherited variable, or one removed with [`Process::remove_env`].
     pub fn env(&self, name: impl AsRef<OsStr>) -> Option<&OsStr> {
         self.env.get(name.as_ref()).and_then(Option::as_deref)
     }
