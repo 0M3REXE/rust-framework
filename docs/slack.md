@@ -22,9 +22,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Many teams already watch Slack for deploys, payments, and alerts, so it's often the best place to tell them something happened. Laravel sends [notifications](notifications.md) to Slack as [Block Kit](https://docs.slack.dev/block-kit) messages, with sections, fields, images, and buttons. A button may also run your code when someone clicks it, such as to refund an invoice from the message that reports the payment.
+Many teams already monitor Slack for deploys, payments, and operational alerts, making it a natural place to deliver notifications. Laravel sends [notifications](notifications.md) to Slack as [Block Kit](https://docs.slack.dev/block-kit) messages with sections, fields, images, and interactive buttons that trigger application code directly, such as refunding an invoice from a payment alert.
 
-Say your application has a `Team` model. This notification tells a team that their site was deployed:
+For example, suppose your application has a `Team` model. This notification alerts a team when their site is deployed:
 
 ```rust
 use laravel::notification;
@@ -67,7 +67,7 @@ When your messages include buttons or menus, also configure `SLACK_SIGNING_SECRE
 <a name="routing-notifications"></a>
 ## Routing notifications
 
-A notifiable implements `ReceivesSlack` to say where its Slack messages go. Say your teams table has a nullable `slack_channel_id` column:
+Notifiables implement `ReceivesSlack` to specify where their Slack messages are delivered. Suppose your teams table has a nullable `slack_channel_id` column:
 
 ```rust
 use laravel::notification::ReceivesSlack;
@@ -89,7 +89,7 @@ When `slack_route` returns `None`, as it does here for a team that hasn't picked
 <a name="writing-messages"></a>
 ## Writing messages
 
-A notification's `slack` method returns a `slack::Message`, which starts with its text. Slack shows the text in desktop and mobile notifications, and screen readers read it instead of the blocks, so make it say what the blocks say:
+A notification's `slack` method returns a `slack::Message` initialized with fallback text. Slack displays this text in desktop and mobile notifications and exposes it to screen readers instead of blocks, so keep it aligned with your block content:
 
 ```rust
 use laravel::slack::Message;
@@ -173,7 +173,17 @@ To preview a message while you design it, print `message.builder_url()`. It link
 
 A message has a few options besides its blocks. `thread(ts)` replies in the thread of the message with that timestamp, and `reply_broadcast()` shows the reply in the channel too. `unfurl_links(false)` and `unfurl_media(false)` turn off Slack's previews of links and media.
 
-To post under another name or icon, such as a "Deploy bot" with a rocket, call `username(name)`, `icon_emoji(":rocket:")`, or `icon_url(url)`. These need the `chat:write.customize` scope, and webhooks ignore them.
+To post under another name or icon, such as a "Deploy bot" with a rocket, call `username(name)`, `icon_emoji(":rocket:")`, or `icon_url(url)`. These need the `chat:write.customize` scope, and webhooks ignore them:
+
+```rust
+use laravel::slack::Message;
+
+Message::new("Deploy finished.")
+    .thread(&self.thread_ts)
+    .unfurl_links(false)
+    .username("Deploy bot")
+    .icon_emoji(":rocket:")
+```
 
 <a name="slacks-limits"></a>
 ### Slack's limits
@@ -207,16 +217,17 @@ Some messages ask for a response, such as a payment alert with a **Refund** butt
 2. In your app's settings, open **Interactivity & Shortcuts** and turn on **Interactivity**. Set the **Request URL** to the route's URL, such as `https://example.com/api/slack/interactions`. If **Socket Mode** is enabled, turn it off under **Settings** first, because `slack::interactions` receives requests over HTTP.
 3. Copy the **Signing Secret** from **Basic Information** into `SLACK_SIGNING_SECRET`.
 
-Slack waits only three seconds for an answer, so `slack::interactions` queues each action and answers straight away. [Run a queue worker](queues.md#running-the-worker), or set `QUEUE_CONNECTION=sync` in development, which runs each action during the request.
+Slack expects a response within three seconds, so `slack::interactions` queues each action and responds immediately. [Run a queue worker](queues.md#running-the-worker), or set `QUEUE_CONNECTION=sync` in development to execute actions synchronously during the request.
 
 <a name="writing-actions"></a>
 ### Writing actions
 
-An action is a serializable struct with `#[slack::action]` on the `impl` that holds its async `handle` method. Say your users table has a nullable `slack_id` column and an `is_admin` column, and your invoices table has a nullable `refunded_at` column. This action refunds an invoice when an admin clicks its button:
+An action is a serializable struct with `#[slack::action]` on the `impl` defining its async `handle` method. For example, suppose your users table has nullable `slack_id` and `is_admin` columns, and your invoices table has a nullable `refunded_at` column. This action refunds an invoice when an admin clicks its button:
 
 ```rust
 use laravel::model::update;
 use laravel::slack::{self, Interaction};
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
 pub struct Refund {
@@ -240,9 +251,13 @@ impl Refund {
 
         update!(invoice { refunded_at: laravel::now() }).await?;
 
-        interaction
-            .update(slack::markdown!("Invoice #{} refunded by {}", self.invoice_id, slack::mention(interaction.user_id())))
-            .await
+        let message = slack::markdown!(
+            "Invoice #{} refunded by {}",
+            self.invoice_id,
+            slack::mention(interaction.user_id()),
+        );
+
+        interaction.update(message).await
     }
 }
 ```
@@ -264,7 +279,7 @@ The action runs as a [queued job](queues.md), so `#[slack::action(..)]` takes th
 <a name="menus"></a>
 ### Menus
 
-A `Select` lists options, each with an action of the same type, and picking an option runs its action. Say your application has a `SetPriority` action, written like `Refund`, whose fields are an `incident_id` and a `level` from your own `Level` enum:
+A `Select` lists options bound to actions of the same type, executing the chosen option's action when selected. For example, suppose your application defines a `SetPriority` action with an `incident_id` and a `Level` enum:
 
 ```rust
 use laravel::slack::Select;
@@ -337,6 +352,8 @@ use laravel::config::Section;
 use laravel::crypt;
 use laravel::http::client;
 use laravel::model::update;
+use laravel::prelude::*;
+use serde::Deserialize;
 
 pub async fn connect(app: Section<SlackApp>, session: Session) -> Redirect {
     let state = laravel::str::random(40);
@@ -361,7 +378,11 @@ struct Webhook {
     channel_id: String,
 }
 
-pub async fn callback(app: Section<SlackApp>, user: Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
+pub async fn callback(
+    app: Section<SlackApp>,
+    user: Authenticated<User>,
+    request: Request,
+) -> laravel::Result<Redirect> {
     let state = request.session()?.pull::<String>("slack_state");
 
     laravel::abort_unless(state.is_some() && state == request.query("state"), 403)?;
@@ -393,7 +414,7 @@ pub async fn callback(app: Section<SlackApp>, user: Authenticated<User>, request
 
 When the customer cancels, Slack sends them back with an `error` query parameter instead of a `code`, so the callback responds with a `400`.
 
-Register both handlers in `routes::web`, which provides the session, for signed-in users. Say the handlers live in `http::handlers::slack_app`:
+Register both handlers in `routes::web` for authenticated users so the session middleware is active. Assuming the handlers live in `http::handlers::slack_app`:
 
 ```rust
 use laravel::auth::Authenticate;
@@ -437,7 +458,7 @@ Teams often want their messages in another channel later, such as one they pick 
 <a name="testing"></a>
 ## Testing
 
-You'll want to check that the right teams hear about the right events without posting to a real workspace. The [notification fake](notifications.md#testing) records Slack messages with the rest of each notification, and `message::<Slack>()` returns the message that was built:
+In tests, you can verify that Slack notifications are sent with the expected content without posting to a real workspace. The [notification fake](notifications.md#testing) records Slack messages alongside other channels, and `message::<Slack>()` returns the built message:
 
 ```rust
 use laravel::model::create;

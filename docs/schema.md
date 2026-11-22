@@ -26,9 +26,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Each database spells `CREATE TABLE` and `ALTER TABLE` a little differently, so a table written in SQL for PostgreSQL may not run on the SQLite database your tests use. The schema builder lets you describe a table once in Rust, and Laravel writes the SQL for your connection's database, so the same code runs on PostgreSQL, MySQL, MariaDB, and SQLite.
+Every database engine uses slightly different DDL syntax for `CREATE TABLE` and `ALTER TABLE`, so raw schema SQL written for PostgreSQL may fail against the SQLite database used in local tests. Laravel's schema builder lets you define tables, columns, and indexes once in Rust while generating database-specific SQL for PostgreSQL, MySQL, MariaDB, and SQLite.
 
-You'll use it in [migrations](migrations.md) most of the time. Call `schema()` on the migration's transaction, describe the change, then `.await` it:
+Most schema changes live inside [migrations](migrations.md). Call `schema()` on the migration transaction, define your changes, and `.await` them:
 
 ```rust
 // database/migrations/2026_10_27_143000_create_posts_table.rs
@@ -99,7 +99,7 @@ SQLite cannot perform some alterations in place, such as changing a column type 
 <a name="renaming-and-dropping-tables"></a>
 ### Renaming and dropping tables
 
-`rename` gives a table a new name, and `drop` deletes it with its rows:
+Use `rename` to rename an existing table, and `drop` or `drop_if_exists` to remove a table and its data:
 
 ```rust
 tx.schema().rename("posts", "articles").await?;
@@ -152,7 +152,7 @@ Each column type is a blueprint method that takes the column's name:
 | `foreign_id`, `foreign_uuid`, `foreign_ulid` | A key of another table, ready for [a foreign key](#foreign-keys) |
 | `ip_address`, `mac_address` | A network address, stored as text |
 | `geometry`, `geography` | A spatial value. PostgreSQL needs the PostGIS extension |
-| `vector(name, dimensions)` | Fixed-length embedding ([vector columns](#vector-columns)) |
+| `vector(name, dimensions)` | A fixed-length embedding for [vector columns](#vector-columns) |
 | `morphs`, `uuid_morphs`, `ulid_morphs`, and their `nullable_` forms | `{name}_type` and `{name}_id` columns with an index on both |
 | `remember_token()` | A nullable `remember_token` of 100 characters |
 
@@ -181,7 +181,7 @@ A nullable column reads into an `Option` of its type.
 <a name="column-modifiers"></a>
 ### Column modifiers
 
-Columns are `not null` unless you say otherwise. Modifiers chain onto a column to change it:
+Columns are `NOT NULL` by default. Chain column modifiers to customize a column's definition:
 
 ```rust
 tx.schema()
@@ -223,7 +223,7 @@ table.after("password", |table| {
 <a name="defaults"></a>
 ### Defaults
 
-A default fills a column when an insert leaves it out. `.default` takes a value or an expression. A value, such as `0`, `false`, or `"draft"`, becomes a literal that Laravel escapes for each database. Laravel copies an expression from `db::raw!` into the SQL as you wrote it, so write one that runs on each of your databases:
+Default values populate a column when an insert omits it. `.default` accepts either a literal value or a raw expression. Literal values such as `0`, `false`, or `"draft"` are escaped for the active database, while `db::raw!` expressions are emitted verbatim:
 
 ```rust
 use laravel::db;
@@ -288,7 +288,7 @@ table.date("birthday").change().using(db::raw!("birthday::date"));
 <a name="renaming-and-dropping-columns"></a>
 ### Renaming and dropping columns
 
-Rename and drop columns in `alter`:
+Use `rename_column` and `drop_column` inside `alter` to rename or remove existing columns on a table:
 
 ```rust
 tx.schema()
@@ -331,7 +331,7 @@ tx.schema()
 | `spatial_index(columns)` | A spatial index, except on SQLite |
 | `vector_index(column)` | Cosine-distance index for [vector columns](#vector-columns) |
 
-Laravel names an index `{table}_{columns}_{kind}`, such as `users_email_unique` or `users_team_id_created_at_index`. Give it another name with `.name(..)`:
+Laravel generates index names using the convention `{table}_{columns}_{kind}`, such as `users_email_unique` or `users_team_id_created_at_index`. You can specify a custom name with `.name(..)`:
 
 ```rust
 table.unique(["team_id", "email"]).name("users_team_email_unique");
@@ -365,7 +365,7 @@ The drop methods are `drop_unique`, `drop_index`, `drop_full_text`, `drop_spatia
 <a name="foreign-keys"></a>
 ## Foreign keys
 
-A foreign key makes the database check that a row's key refers to a row that exists. `constrained` adds one to a key column, and finds the table from the column's name, so `user_id` references `id` on `users`:
+Foreign key constraints enforce referential integrity across tables. Calling `constrained` infers the referenced table from the column name, so `user_id` automatically references `id` on `users`:
 
 ```rust
 tx.schema()
@@ -376,7 +376,7 @@ tx.schema()
     .await?;
 ```
 
-`references` names the table instead, and `.column(..)` references a column other than `id`. `foreign` takes several columns and names the columns they reference. Chain column modifiers such as `.nullable()` before `constrained` or `references`, which return the foreign key rather than the column:
+Use `references` to target an explicit table, `.column(..)` to reference a column other than `id`, or `foreign` for composite keys. Chain column modifiers such as `.nullable()` before `constrained` or `references`, since those methods transition the builder to the foreign key constraint:
 
 ```rust
 table.foreign_id("author_id").nullable().references("users").null_on_delete();
@@ -384,7 +384,7 @@ table.foreign_uuid("team_uuid").references("teams").column("uuid");
 table.foreign(["order_number"]).references("orders", ["number"]).cascade_on_update();
 ```
 
-These methods choose what happens when the referenced row is deleted or its key changes:
+Configure delete and update actions with these methods:
 
 | Method | Effect |
 | --- | --- |
@@ -493,7 +493,7 @@ tx.schema()
 <a name="inspecting-the-schema"></a>
 ## Inspecting the schema
 
-Sometimes a migration or a command needs to know what's already there. These methods read the database's current schema:
+You can inspect the existing database schema from migrations or console commands using these methods:
 
 ```rust
 if !tx.schema().has_table("flights").await? {

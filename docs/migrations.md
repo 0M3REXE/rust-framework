@@ -33,9 +33,9 @@ You may use the `make:migration` command to generate a migration. It writes a fi
 cargo run -- make:migration create_posts_table
 ```
 
-`make:migration` uses the migration's name to guess the table and whether the migration creates it. A name such as `create_posts_table` or `create_posts` starts the migration with a new `posts` table that has an `id` and timestamps, ready for your columns. A name such as `add_slug_to_posts_table` starts it with an empty `alter("posts", ..)` for you to fill in, because Laravel takes the table from after the last `_to_`, `_from_`, or `_in_` in the name.
+`make:migration` infers the target table and operation from the migration name. Names such as `create_posts_table` or `create_posts` scaffold a new `posts` table with an `id` and timestamps, while names such as `add_slug_to_posts_table` scaffold an `alter("posts", ..)` block by extracting the table name after the final `_to_`, `_from_`, or `_in_`.
 
-When the name doesn't say which table, the migration starts empty. You may also name the table yourself, with `--create=posts` for a new table or `--table=posts` for an existing one.
+If the table cannot be inferred from the name, the generated migration starts empty. You can also specify the table explicitly with `--create=posts` for a new table or `--table=posts` for an existing one.
 
 <a name="migration-structure"></a>
 ## Migration structure
@@ -115,7 +115,7 @@ Each statement commits on its own, and Laravel records the migration once `migra
 <a name="supporting-several-databases"></a>
 ### Supporting several databases
 
-Most applications run on one database and can skip this section. A package's migrations, though, run on whichever database each application uses. The schema builder writes each database's SQL for you, but Laravel doesn't translate raw SQL. When a migration needs SQL that the schema builder doesn't write, match on the connection's driver:
+While most applications target a single database, a package's migrations run on whichever database each consuming application uses. The schema builder writes each database's SQL for you, but Laravel doesn't translate raw SQL. When a migration needs SQL that the schema builder doesn't write, match on the connection's driver:
 
 ```rust
 // database/migrations/2026_10_28_090000_index_published_posts.rs
@@ -150,7 +150,7 @@ cargo run -- migrate
 <a name="creating-a-missing-database"></a>
 ### Creating a missing database
 
-On a new machine, your connection may name a database that doesn't exist yet. On PostgreSQL, MySQL, and MariaDB, `migrate` and `migrate:fresh` offer to create it, and `--force` creates it without asking. Laravel creates the database with the connection's credentials, so the connection's user needs permission to create databases.
+On a new machine, your configuration may point to a database that doesn't exist yet. On PostgreSQL, MySQL, and MariaDB, `migrate` and `migrate:fresh` prompt to create it automatically, or pass `--force` to create it without prompting. The configured database user must have permission to create databases.
 
 SQLite creates the database file itself when the connection URL ends in `?mode=rwc`, as the [database guide](database.md#sqlite) shows.
 
@@ -190,7 +190,7 @@ cargo run -- migrate:fresh --seed
 <a name="choosing-a-connection"></a>
 ### Choosing a connection
 
-Migrations run on the default connection. To run them on another, pass `--database` to `migrate`, `migrate:fresh`, or `migrate:status`. While the command runs, that connection is also the default, so a `db::query!` in a migration that names no connection uses it too:
+Migrations run against your default connection unless you pass `--database` to `migrate`, `migrate:fresh`, or `migrate:status`. That connection also becomes the default while the command runs, so raw `db::query!` calls inside migrations automatically target it as well:
 
 ```shell
 cargo run -- migrate --database reporting
@@ -242,7 +242,7 @@ If you move your migrations, change the path in both places.
 <a name="package-migrations"></a>
 ### Package migrations
 
-A package that needs tables of its own may ship migrations with it. It registers them in its [service provider's](packages.md#service-providers) `register` method, and applications run them along with their own, in name order:
+Packages can ship their own migrations and register them in their [service provider's](packages.md#service-providers) `register` method. Laravel runs package migrations alongside your application's migrations in filename order:
 
 ```rust
 use laravel::container::Registrar;

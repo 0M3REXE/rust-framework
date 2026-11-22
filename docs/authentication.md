@@ -24,16 +24,16 @@
 <a name="introduction"></a>
 ## Introduction
 
-Most web applications let their users log in, and keep some pages, such as a dashboard or account settings, for logged-in users. Laravel checks passwords, keeps users logged in with the [session](session.md) and a "remember me" cookie, [resets forgotten passwords](passwords.md), and [verifies email addresses](verification.md). Your application provides the pages and forms. To let users log in with Google, GitHub, or Microsoft, see [Social login](social-login.md).
+Laravel provides built-in authentication backed by [sessions](session.md) and "remember me" cookies, along with [password resets](passwords.md) and [email verification](verification.md), while letting your application control the login pages and forms. To support signing in with Google, GitHub, or Microsoft, see [Social login](social-login.md).
 
-Laravel finds the user for each request with a guard and a provider. The guard reads who sent the request, and the provider loads that user, usually from your `users` table. The session guard reads the session, so it works on routes in the `web` group. For API clients that send a token instead, you write a [request guard](#request-guards).
+Authentication works through a guard and a user provider. The guard identifies the user for each incoming request, while the provider loads that user from storage, typically your `users` table. The built-in session guard uses the session cookie on `web` routes; for token-based APIs, you can define a [request guard](#request-guards).
 
 Once you know who the user is, [authorization](authorization.md) decides what they may do.
 
 <a name="setting-up"></a>
 ## Setting up
 
-New applications come with authentication preconfigured, including a `User` model, a `users` migration, and the session guard. The sections below walk through each piece so you can customize them (for example, to sign users in by username).
+New applications come with authentication preconfigured, including a `User` model, a `users` migration, and the session guard. The sections below walk through each piece so you can customize them, such as signing users in by username instead of email.
 
 <a name="your-user-type"></a>
 ### Your user type
@@ -105,7 +105,7 @@ An application has one session guard, for one user type. For roles, such as admi
 <a name="marking-pages"></a>
 ### Marking pages
 
-Laravel needs to know where a few of your pages are. When a guest visits a protected page, it redirects them to your login page, and its password reset emails link to your reset form. Mark the handler for each of these pages with `#[laravel::auth::page(..)]`:
+Laravel needs to know which routes serve a few core authentication pages so it can redirect guests to your login form and generate password reset or email verification links. Annotate each corresponding handler with `#[laravel::auth::page(..)]`:
 
 ```rust
 use laravel::inertia::{self, props};
@@ -165,7 +165,7 @@ The form declares its `password` field as `laravel::hash::Password` rather than 
 
 When the email or password is wrong, `attempt` returns a [validation](validation.md) error. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. If `User` marks a field `#[auth(username)]`, the error goes on that field instead, so give the form field the same name.
 
-On success, `attempt` gives the session a new ID, stores the user in it, and returns the user. `Redirect::intended` sends the user to the page they tried to visit before [`Authenticate`](#redirecting-guests) sent them to log in, or else to the route you give it.
+On success, `attempt` regenerates the session ID, stores the user in the session, and returns the user. `Redirect::intended` sends the user back to the URL they originally tried to visit before [`Authenticate`](#redirecting-guests) redirected them to login, falling back to the route you specify.
 
 When you raise `BCRYPT_ROUNDS`, `attempt` also replaces the user's hash with one made with the new rounds, as [Hashing](hashing.md#determining-if-a-password-needs-to-be-rehashed) describes.
 
@@ -215,7 +215,7 @@ pub async fn sign_up(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::R
 
 `attempt` calls `validate`, then `login`. To decide what a failed login does, call them yourself. `validate` returns the user whose email and password match, without logging them in, or `None`.
 
-Say your `users` table has a nullable `suspended_at` column. This handler, for the `Login` form [above](#attempting-a-login), logs failed attempts and tells suspended users why they can't log in:
+For example, suppose your `users` table has a nullable `suspended_at` column. This handler for the `Login` form [above](#attempting-a-login) logs failed attempts and informs suspended users why their account is locked:
 
 ```rust
 use laravel::auth::Auth;
@@ -329,7 +329,7 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 <a name="logging-out"></a>
 ## Logging out
 
-To log the user out, call `logout`. It removes the session's data, gives the session a new ID and CSRF token, and logs out the user's "remember me" cookies on every device:
+To log the user out, call `logout`. It clears the session, regenerates the session ID and CSRF token, and invalidates the user's "remember me" cookies across all devices:
 
 ```rust
 use laravel::auth::Auth;
@@ -420,7 +420,7 @@ To stop some users from logging in, such as suspended accounts, implement `UserP
 
 The provider has two queries. `find_for_login` finds the user who logs in with an email. `find` loads the logged-in user on every later request, from the ID in the session or the "remember me" cookie. Leave a user out of `find_for_login` to keep them from logging in. Leave them out of `find` too, to log them out if they're already logged in.
 
-Say your `users` table has a nullable `suspended_at` column. This provider, in `src/models/users.rs`, leaves suspended users out of both queries:
+For example, suppose your `users` table has a nullable `suspended_at` column. This provider in `src/models/users.rs` excludes suspended users from both queries:
 
 ```rust
 use laravel::auth::UserProvider;
@@ -481,7 +481,7 @@ async fn mark_email_as_verified(&self, user: &User) -> laravel::Result<()> {
 
 An API client, such as a mobile app or another server, sends a bearer token with each request instead of a session cookie. To authenticate those requests, implement `RequestGuard` on a [service](container.md). Its `user` method resolves the user matching the request's bearer token, or returns `None`.
 
-Store a hash of each API token rather than the plaintext token so a database leak does not expose live credentials. Suppose your `users` table has an `api_token` column holding the SHA-256 hash computed with the [`sha2`](https://docs.rs/sha2) and [`hex`](https://docs.rs/hex) crates (`cargo add sha2 hex`). This guard, in `src/http/guards.rs`, reads the bearer token from the `Authorization: Bearer` header:
+Store a hash of each API token rather than the plaintext token so a database leak does not expose live credentials. Suppose your `users` table has an `api_token` column holding a SHA-256 hash computed with the [`sha2`](https://docs.rs/sha2) and [`hex`](https://docs.rs/hex) crates, installed with `cargo add sha2 hex`. This guard, in `src/http/guards.rs`, reads the bearer token from the `Authorization: Bearer` header:
 
 ```rust
 use laravel::auth::RequestGuard;
@@ -519,7 +519,7 @@ route.middleware(Authenticate::via::<ApiTokens>()).group(|route| {
 });
 ```
 
-If the guard returns `None`, the request gets what `Authenticate` gives a guest: a `401` for a request that expects JSON, or else a redirect to the login page. Otherwise, `Authenticated<User>`, `Auth<User>`, and `request.user()` return the guard's user in your handlers:
+If the guard returns `None`, Laravel returns the same unauthenticated response as `Authenticate`: `401` for JSON requests, or a redirect to the login page for browser requests. Otherwise, `Authenticated<User>`, `Auth<User>`, and `request.user()` resolve to the authenticated user:
 
 ```rust
 use laravel::prelude::*;

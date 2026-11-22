@@ -27,7 +27,7 @@ Laravel reads its SMS configuration from these environment variables:
 | `SMS_FROM` | The number, short code, or sender ID that messages come from | None |
 | `SMS_QUEUE_CONNECTION`, `SMS_QUEUE` | Where [queued messages](#queueing-messages) go | The default queue connection and queue |
 
-The default `log` sender sends nothing, so a new application can't text anyone until you choose Telnyx. It logs each message's recipient at `info` and its text at `debug`. To read the text in development, such as a sign-in code you need to type in, raise the level for SMS:
+By default, Laravel uses the `log` sender so new applications never send real text messages until you configure Telnyx. It logs each recipient at `info` and the message body at `debug`. To view message bodies locally, such as sign-in codes during development, raise the log level for SMS:
 
 ```ini
 LOG_LEVEL=info,laravel::sms=debug
@@ -51,7 +51,7 @@ Telnyx needs to know which number a message comes from, so set `SMS_FROM`, `TELN
 <a name="adding-senders"></a>
 ### Adding senders
 
-Your application may need a second Telnyx account or messaging profile, say to keep on-call alerts apart from customer messages. You may add a named sender for it in `src/app.rs`:
+If your application needs a second Telnyx account or messaging profile, such as separating on-call alerts from customer messages, register a named sender in `src/app.rs`:
 
 ```rust
 use laravel::config::sms::Telnyx;
@@ -82,9 +82,10 @@ sms::to("+15555550123").sender("alerts").send("The deploy finished.").await?;
 <a name="sending-messages"></a>
 ## Sending messages
 
-To send a text message, pass the recipient's number to `sms::to`, then pass the text to `send`. Say your application has an `Order` [model](models.md), and your users table has a nullable `phone` column. This handler texts the customer when their order ships:
+To send a text message, pass the recipient's number to `sms::to` and the body to `send`. For example, suppose your application has an `Order` [model](models.md) and a nullable `phone` column on `users`:
 
 ```rust
+use laravel::prelude::*;
 use laravel::sms;
 
 pub async fn ship(Params(id): Params<i64>) -> laravel::Result<Redirect> {
@@ -150,13 +151,21 @@ use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn customers_hear_when_their_order_ships(app: Application) -> laravel::Result<()> {
-    let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password", phone: "+15555550123" }).await?;
+    let user = create!(User {
+        name: "Taylor",
+        email: "taylor@laravel.com",
+        password: "password",
+        phone: "+15555550123",
+    })
+    .await?;
     let order = create!(Order { user_id: user.id, total: 2500 }).await?;
     let sms = sms::fake();
 
     app.post(format!("/orders/{}/ship", order.id)).await.assert_redirect();
 
-    sms.assert_sent_where(|message| message.to() == "+15555550123" && message.text().contains("has shipped"));
+    sms.assert_sent_where(|message| {
+        message.to() == "+15555550123" && message.text().contains("has shipped")
+    });
 
     Ok(())
 }

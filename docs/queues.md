@@ -12,12 +12,12 @@
 - [Creating jobs](#creating-jobs)
     - [Models in jobs](#models-in-jobs)
     - [Job names](#job-names)
-    - [Debounced jobs](#debounced-jobs)
 - [Dispatching jobs](#dispatching-jobs)
     - [Connections, queues, and delays](#connections-queues-and-delays)
     - [Database transactions](#database-transactions)
-    - [Running a job straight away](#running-a-job-straight-away)
+    - [Synchronous dispatching](#running-a-job-straight-away)
     - [Dispatching jobs in bulk](#dispatching-jobs-in-bulk)
+    - [Debounced jobs](#debounced-jobs)
 - [Retries and timeouts](#job-options)
     - [Limiting errors](#limiting-errors)
 - [Inside a job](#inside-a-job)
@@ -57,18 +57,18 @@
 <a name="introduction"></a>
 ## Introduction
 
-While building your web application, you may have work that takes too long to do while a user waits, such as transcoding an uploaded podcast or sending a batch of emails. Queues let you hand that work to a worker as a job, so your application responds right away and the worker does the work a moment later, in another process.
+While building your web application, you may have work that takes too long to do while a user waits, such as transcoding an uploaded podcast or sending a batch of emails. Queues let you defer that work as a job, so your application responds right away while a separate queue worker process handles it in the background.
 
-A job is a struct holding the job's data alongside an async `handle` method that executes the work. Your handler dispatches the job, and a worker started with `cargo run -- queue:work` processes it. Laravel supports database, Redis, Amazon SQS, and Laravel Cloud managed queues with the same dispatch and job API.
+Laravel provides a unified queueing API across database, Redis, Amazon SQS, and Laravel Cloud managed queues. Each job is a struct with an async `handle` method that runs when a worker picks it up via `cargo run -- queue:work`.
 
 For lightweight work that does not need to survive a restart, [`task::background`](tasks.md#managed-background-work) runs in the current process without a queue. To queue an event listener, use [queued listeners](events.md#queued-listeners).
 
 <a name="connections-and-queues"></a>
 ### Connections and queues
 
-Before you dispatch a job, you need to know the difference between connections and queues. A connection is a backend that keeps jobs, such as your database or a Redis server. A queue is a named list of jobs on a connection, and a connection may have any number of them.
+Before you dispatch a job, it's important to know the difference between connections and queues. A connection is a backend that keeps jobs, such as your database or a Redis server. A queue is a named list of jobs on a connection, and a connection may have any number of them.
 
-Every connection has a default queue, named `default`, and a job joins it unless you send the job to another queue. Separate queues let you prioritize work. For example, you may send urgent jobs to a `high` queue and have the worker run them first:
+When you dispatch a job without specifying a queue, it's pushed onto the connection's `default` queue. Using separate queues lets you prioritize work. For example, you may push urgent jobs onto a `high` queue and instruct your worker to process them first:
 
 ```shell
 cargo run -- queue:work --queue=high,default
@@ -77,43 +77,43 @@ cargo run -- queue:work --queue=high,default
 <a name="configuration"></a>
 ## Configuration
 
-`QUEUE_CONNECTION` chooses the default connection, which is `database` unless you set it, so jobs go into a `jobs` table on your default database connection. These variables change the defaults:
+By default, Laravel uses the `database` queue connection and stores queued jobs in a `jobs` table on your default database connection. You can choose a different connection or customize the defaults through your environment variables:
 
 | Variable | Sets | Default |
 | --- | --- | --- |
 | `QUEUE_CONNECTION` | The default connection | `database` |
 | `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE`, `DB_QUEUE` | The `database` connection's database connection, table, and default queue | The default database connection, `jobs`, and `default` |
 | `REDIS_QUEUE_CONNECTION`, `REDIS_QUEUE` | The `redis` connection's Redis connection and default queue | `default` and `default` |
-| `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | Where [failed jobs](#failed-jobs) are kept | The default database connection and `failed_jobs` |
+| `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | Where [failed jobs](#failed-jobs) are stored | The default database connection and `failed_jobs` |
 
-The [Amazon SQS](#amazon-sqs) and [Laravel Cloud](#laravel-cloud) connections have variables of their own.
+The [Amazon SQS](#amazon-sqs) and [Laravel Cloud](#laravel-cloud) connections have their own environment variables.
 
 <a name="drivers"></a>
 ### Drivers
 
-Each connection uses one of these drivers:
+Laravel includes several built-in queue drivers:
 
-| Driver | Keeps jobs |
+| Driver | Behavior |
 | --- | --- |
-| `database` | In a [table](#the-jobs-table) on one of your [database connections](database.md) |
-| `redis` | In [Redis](#redis). Needs the `redis` feature |
-| `sqs` | In [Amazon SQS](#amazon-sqs) queues. Needs the `sqs` feature |
-| `cloud` | In [Laravel Cloud's managed queues](#laravel-cloud). Needs the `sqs` feature |
-| `sync` | Nowhere. Each job runs as soon as you dispatch it, in the same process, and its error is returned from the dispatch |
-| `discard` | Nowhere. The driver discards each job |
+| `database` | Stores jobs in a [table](#the-jobs-table) on one of your [database connections](database.md) |
+| `redis` | Stores jobs in [Redis](#redis). Requires the `redis` feature |
+| `sqs` | Pushes jobs to [Amazon SQS](#amazon-sqs) queues. Requires the `sqs` feature |
+| `cloud` | Pushes jobs to [Laravel Cloud's managed queues](#laravel-cloud). Requires the `sqs` feature |
+| `sync` | Runs each job immediately in the current process and returns any error from dispatch |
+| `discard` | Discards dispatched jobs without running them |
 
-The `sync` connection is handy in local development when you don't want to run a worker, and tests use it by default. To turn queued work off, set `QUEUE_CONNECTION=discard`.
+The `sync` driver is useful during local development when you don't want to run a separate worker, and Laravel uses it by default in tests. To disable queued work entirely, set `QUEUE_CONNECTION=discard`.
 
 <a name="the-jobs-table"></a>
 ### The jobs table
 
-The `database` driver keeps jobs in a `jobs` table, and moves the jobs that [fail for good](#failed-jobs) to a `failed_jobs` table, so you can retry them later. Your application's `create_jobs_table` migration creates both tables, so run your migrations before you dispatch jobs:
+The `database` driver stores queued jobs in a `jobs` table and moves permanently [failed jobs](#failed-jobs) to a `failed_jobs` table so you can inspect and retry them later. Your application's `create_jobs_table` migration creates both tables, so run your migrations before dispatching jobs:
 
 ```shell
 cargo run -- migrate
 ```
 
-If you change `DB_QUEUE_TABLE` or `DB_QUEUE_FAILED_TABLE`, change the table names in that migration too. Failed jobs go to the `failed_jobs` table whichever driver keeps your queued jobs, except on Laravel Cloud. If you'd rather not keep failed jobs at all, set `queue.failed` in [your queue configuration](#defining-your-own-connections):
+If you customize `DB_QUEUE_TABLE` or `DB_QUEUE_FAILED_TABLE`, update the table names in that migration to match. Permanently failed jobs are written to `failed_jobs` regardless of which queue driver you use, except on [Laravel Cloud](#laravel-cloud), where managed queues store failed jobs in the Laravel Cloud dashboard so you can inspect, retry, or delete them there instead. If you prefer to discard failed jobs instead of storing them, set `queue.failed` to `FailedJobs::Discard` in [your queue configuration](#defining-your-own-connections):
 
 ```rust
 use laravel::config::queue::FailedJobs;
@@ -124,18 +124,18 @@ queue.failed = FailedJobs::Discard;
 <a name="redis"></a>
 ### Redis
 
-To keep jobs in Redis, enable Laravel's `redis` feature in your `Cargo.toml`, configure a [Redis connection](redis.md), and set `QUEUE_CONNECTION=redis`:
+To store queued jobs in Redis, enable Laravel's `redis` feature in `Cargo.toml`, configure a [Redis connection](redis.md), and set `QUEUE_CONNECTION=redis`:
 
 ```toml
 laravel-rust = { version = "1", features = ["database-postgres", "redis"] }
 ```
 
-Keep your jobs in a different Redis database from your [cache](cache.md), because clearing the cache deletes every key in the cache's database. By default, the `default` Redis connection uses database 0 and the `cache` connection uses database 1. If `REDIS_URL` names a database, both connections use it, so give the queue a Redis connection of its own. Laravel doesn't prefix the queue's keys, so applications that share a Redis server need different databases too.
+Store queued jobs in a separate Redis database from your [cache](cache.md), since flushing the cache clears every key in that database. By default, the `default` Redis connection uses database 0 and the `cache` connection uses database 1. If your `REDIS_URL` specifies a database number, both connections share it, so you should configure a dedicated Redis connection for queues. Because Laravel does not prefix queue keys, separate applications should use their own Redis servers.
 
 <a name="blocking"></a>
 #### Blocking
 
-By default, a worker that finds no job waits for `--sleep` seconds before it checks again. With `block_for`, the worker instead waits on Redis for up to that long, and takes a job the moment it's pushed. Set it in [your queue configuration](#defining-your-own-connections):
+By default, an idle worker sleeps for `--sleep` seconds before polling for new jobs. With `block_for`, the worker instead blocks on Redis for up to that duration and claims a job the moment one is pushed. Configure `block_for` in [your queue configuration](#defining-your-own-connections):
 
 ```rust
 use laravel::config::queue::RedisQueue;
@@ -143,40 +143,40 @@ use laravel::config::queue::RedisQueue;
 queue.add_connection("redis", RedisQueue::from_env(env).block_for(5.seconds()));
 ```
 
-`block_for` doesn't work with a Redis Cluster.
+`block_for` is not supported on a Redis Cluster.
 
 <a name="amazon-sqs"></a>
 ### Amazon SQS
 
-To keep jobs in [Amazon SQS](https://aws.amazon.com/sqs/) queues, enable Laravel's `sqs` feature in your `Cargo.toml`, and set `QUEUE_CONNECTION=sqs`:
+To use [Amazon SQS](https://aws.amazon.com/sqs/) for your queues, enable Laravel's `sqs` feature in `Cargo.toml` and set `QUEUE_CONNECTION=sqs`:
 
 ```toml
 laravel-rust = { version = "1", features = ["database-postgres", "sqs"] }
 ```
 
-The `sqs` connection reads these variables:
+You can configure the `sqs` connection using these environment variables:
 
-| Variable | Meaning | Default |
+| Variable | Description | Default |
 | --- | --- | --- |
-| `AWS_DEFAULT_REGION` | The AWS region | The region the AWS SDK finds, such as `AWS_REGION` |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | An access key | The credentials the AWS SDK finds, such as a container's role |
-| `SQS_PREFIX` | The start of every queue's URL, such as `https://sqs.us-east-1.amazonaws.com/123456789012` | Look each queue's URL up by its name |
-| `SQS_SUFFIX` | Appended to every queue's name, such as `-production` | None |
+| `AWS_DEFAULT_REGION` | The AWS region | The region resolved by the AWS SDK, such as `AWS_REGION` |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | AWS credentials | Credentials resolved by the AWS SDK, such as a container's IAM role |
+| `SQS_PREFIX` | Base URL for your queues, such as `https://sqs.us-east-1.amazonaws.com/123456789012` | Look up each queue's URL by name |
+| `SQS_SUFFIX` | Suffix appended to every queue name, such as `-production` | None |
 | `SQS_QUEUE` | The connection's default queue | `default` |
-| `AWS_ENDPOINT_URL_SQS` | Another SQS endpoint, such as a local emulator's | AWS's endpoint for the region |
-| `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE` | Whether payloads too large for SQS go into a cache store, and which store | Off, and the default store |
+| `AWS_ENDPOINT_URL_SQS` | Custom SQS endpoint, such as a local emulator | AWS's endpoint for the region |
+| `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE` | Stores payloads that exceed SQS limits in a cache store | Off, using the default cache store |
 
-Each queue name is an SQS queue. With the prefix and suffix above, the queue `emails` is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. Laravel doesn't create SQS queues, so create them in AWS first. To have an idle worker wait for jobs on a long poll, set each queue's receive message wait time in AWS, up to 20 seconds.
+Each queue name maps directly to an SQS queue. With the prefix and suffix above, the `emails` queue resolves to `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. Because Laravel does not create SQS queues automatically, create them in AWS first. To enable long polling so idle workers wait for new jobs efficiently, configure each queue's receive message wait time in AWS up to 20 seconds.
 
-You may dispatch jobs with a delay longer than SQS's 15-minute limit, and they run once they're due. Failed jobs from SQS go to the [`failed_jobs` table](#the-jobs-table), so the `sqs` driver needs a database feature too, unless you discard failed jobs.
+You may dispatch jobs with delays longer than SQS's 15-minute limit; Laravel holds them until they are due. Because failed jobs from SQS are written to the [`failed_jobs` table](#the-jobs-table), the `sqs` driver requires a database feature unless you discard failed jobs.
 
 <a name="fifo-queues"></a>
 #### FIFO queues
 
-A queue whose name ends in `.fifo` is an SQS FIFO queue, which runs each message group's jobs one at a time, in the order you dispatched them. A suffix goes before `.fifo`, so `orders.fifo` becomes `orders-production.fifo`. Choose a job's group with `on_group`. Jobs dispatched without a group share one group. This handler ships an order, and keeps each customer's orders in order:
+Any queue name ending in `.fifo` is treated as an SQS FIFO queue, processing jobs within each message group one at a time in dispatch order. When `SQS_SUFFIX` is set, Laravel inserts it before `.fifo`, so `orders.fifo` becomes `orders-production.fifo`. Use `on_group` to assign a message group; jobs dispatched without one share a single group:
 
 ```rust
-use laravel::routing::Params;
+use laravel::prelude::*;
 
 pub async fn ship(Params(order_id): Params<i64>) -> laravel::Result<Redirect> {
     let order = Order::find_or_fail(order_id).await?;
@@ -191,7 +191,7 @@ pub async fn ship(Params(order_id): Params<i64>) -> laravel::Result<Redirect> {
 }
 ```
 
-A FIFO queue drops a job whose deduplication ID matches another job's from the last five minutes. Each job gets a unique ID unless you give it one with `deduplication_id`, so a job you dispatch twice runs twice by default:
+SQS FIFO queues drop any job whose deduplication ID matches another job dispatched within the last five minutes. By default, Laravel generates a unique ID for each dispatch so duplicate dispatches run separately. To deduplicate jobs instead, pass your own `deduplication_id`:
 
 ```rust
 ShipOrder { order_id }
@@ -201,24 +201,24 @@ ShipOrder { order_id }
     .await?;
 ```
 
-A FIFO queue can't delay a job, so dispatch delayed jobs to a standard queue.
+SQS FIFO queues do not support per-message delays, so dispatch delayed jobs to a standard queue.
 
 <a name="large-payloads"></a>
 #### Large payloads
 
-An SQS message holds at most 1 MiB, and dispatching a larger job fails. To dispatch larger jobs, set `SQS_OVERFLOW_ENABLED=true`. A payload too large for SQS then goes into a [cache](cache.md) store, and the message carries its key. `SQS_OVERFLOW_STORE` names the store, or leave it out to use the default store. Use a store that every process shares, such as `database` or `redis`.
+SQS messages are limited to 1 MiB, and dispatching a larger job returns an error. To support larger payloads, set `SQS_OVERFLOW_ENABLED=true`. Oversized payloads are then stored in your [cache](cache.md) store while the SQS message carries only the cache key. Set `SQS_OVERFLOW_STORE` to choose a specific store, or omit it to use your default store. Make sure you use a shared cache store such as `database` or `redis` so all workers can read the payload.
 
 <a name="laravel-cloud"></a>
 ### Laravel Cloud
 
-On [Laravel Cloud](https://cloud.laravel.com), an application with managed queues gets a `cloud` connection with no configuration. Enable the `sqs` feature, and set `QUEUE_CONNECTION=cloud` to use it for every job.
+On [Laravel Cloud](https://cloud.laravel.com), managed queues provide fully managed, auto-scaling queue infrastructure with zero AWS setup. Because managed queues scale automatically to absorb sudden bursts of jobs, you don't need to provision SQS queues, manage IAM credentials, or size queue servers yourself. Applications with managed queues receive a preconfigured `cloud` connection automatically; enable the `sqs` feature and set `QUEUE_CONNECTION=cloud` to use it as your default connection.
 
-Managed queues are SQS queues, so they work as the [`sqs` driver](#amazon-sqs) describes, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). Laravel Cloud's queue settings may turn on overflow, and so may `CLOUD_QUEUE_OVERFLOW_ENABLED` and `CLOUD_QUEUE_OVERFLOW_STORE`. The Laravel Cloud dashboard shows each job's progress, and keeps the jobs that fail for good instead of your `failed_jobs` table, so you retry and delete those jobs from the dashboard.
+Managed queues are backed by SQS, so they support all [`sqs` driver](#amazon-sqs) features, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). You can enable payload overflow from Laravel Cloud's queue settings or with `CLOUD_QUEUE_OVERFLOW_ENABLED` and `CLOUD_QUEUE_OVERFLOW_STORE`. The Laravel Cloud dashboard tracks each job's progress and stores permanently failed jobs instead of writing them to your `failed_jobs` table, allowing you to inspect, retry, or delete failed jobs directly from the dashboard.
 
 <a name="defining-your-own-connections"></a>
 ### Defining your own connections
 
-Most applications only need the connections above. When you need another one, such as a `reports` connection that keeps its jobs in a `report_jobs` table on the `reporting` database connection, create a `src/config/queue.rs` [configuration file](configuration.md#config-files). Start from `Queue::from_env`, which already includes the connections above, and add yours. Several connections may use the same driver with different settings:
+When you need an additional connection, such as a `reports` connection that stores its jobs in a `report_jobs` table on the `reporting` database connection, create a `src/config/queue.rs` [configuration file](configuration.md#config-files). Start from `Queue::from_env` to inherit the default connections and add your own. Multiple connections may share the same driver with different settings:
 
 ```rust
 // src/config/queue.rs
@@ -229,7 +229,13 @@ use laravel::config::{self, Env};
 fn queue(env: &Env) -> Queue {
     let mut queue = Queue::from_env(env);
 
-    queue.add_connection("reports", DatabaseQueue::new().connection("reporting").table("report_jobs").queue("reports"));
+    queue.add_connection(
+        "reports",
+        DatabaseQueue::new()
+            .connection("reporting")
+            .table("report_jobs")
+            .queue("reports"),
+    );
 
     queue
 }
@@ -246,9 +252,9 @@ You may then dispatch jobs to the connection by name, as [Connections, queues, a
 <a name="creating-jobs"></a>
 ## Creating jobs
 
-A job is a struct that derives `Queueable`, with `#[job]` on the `impl` that holds its `handle` method. Put jobs in any module, such as `src/jobs/`. There's nothing to register.
+A job is a struct that derives `Queueable`, paired with a `#[job]` impl containing its `handle` method. You can place jobs in any module, such as `src/jobs/`; Laravel discovers them automatically, so there is nothing to register.
 
-For example, consider a podcast publishing application that processes each uploaded episode before publishing it. This job processes a `Podcast` model:
+For example, consider a podcast publishing application that processes each uploaded episode before publishing it. This job receives a podcast's ID and loads the `Podcast` model when it runs:
 
 ```rust
 // src/jobs/process_podcast.rs
@@ -273,45 +279,64 @@ impl ProcessPodcast {
 }
 ```
 
-The queue stores the job's fields until a worker runs it, so a job carries plain data and [models](#models-in-jobs), not database connections or open files. Here, the job carries the podcast's ID and reads the podcast when it runs.
+Because queued jobs are serialized until a worker executes them, a job should carry plain data or [models](#models-in-jobs) rather than database connections or open file handles.
 
-`handle` consumes the job and returns `()` or `laravel::Result<()>`. Besides `self`, it may take [services](container.md) as `Inject<T>`, [config sections](configuration.md#your-own-config-sections) as `Section<T>`, and the job's [`&Attempt`](#inside-a-job), in any order.
-
-Each job runs in a fresh [application context](context.md), so `config`, `resolve`, URLs, and `once` all work, but there's no request or session. The context starts with the [context values](context.md#adding-to-the-context) of the code that dispatched the job, so a value such as the current tenant carries over to the job.
-
-<a name="models-in-jobs"></a>
-### Models in jobs
-
-A job's fields may hold models. The queue stores only each model's key. Before `handle` runs, the worker reads the row again, so the job sees the row as it is then, not as it was when you dispatched the job:
+`handle` consumes `self` and returns `()` or `laravel::Result<()>`. Alongside `self`, it may accept [services](container.md) via `Inject<T>`, [config sections](configuration.md#your-own-config-sections) via `Section<T>`, and the current [`&Attempt`](#inside-a-job) in any order:
 
 ```rust
-// src/jobs/send_welcome_email.rs
-use laravel::queue::{Queueable, job};
+use laravel::container::Inject;
+use laravel::queue::job;
 
-use crate::models::User;
-
-#[derive(Queueable)]
-pub struct SendWelcomeEmail {
-    pub user: User,
-}
+use crate::models::Podcast;
+use crate::services::AudioProcessor;
 
 #[job]
-impl SendWelcomeEmail {
-    async fn handle(self) -> laravel::Result<()> {
-        // Send the welcome email to self.user.email...
+impl ProcessPodcast {
+    async fn handle(self, processor: Inject<AudioProcessor>) -> laravel::Result<()> {
+        let podcast = Podcast::find_or_fail(self.podcast_id).await?;
+
+        processor.process(&podcast).await?;
 
         Ok(())
     }
 }
 ```
 
-Dispatch the job with the model, as in `SendWelcomeEmail { user }.dispatch().await?`. `Option<User>` and `Vec<User>` fields also store keys and reload models when the job runs. The worker reads the model without its relationships, so load any relationships `handle` needs, such as `self.user.load(User::posts).await?`.
+Each job executes in a fresh [application context](context.md), so helpers like `config`, `resolve`, URL generation, and `once` all work, though there is no HTTP request or session. Laravel propagates any [context values](context.md#adding-to-the-context) present at dispatch time, such as the active tenant, into the job's execution context.
 
-If a model's row is gone by the time the job runs, the job fails for good with a `MissingModels` error, because a retry can't bring the row back. A `Vec<User>` field instead leaves out the users whose rows are gone, and the job runs with the rest. When a missing row means the work no longer matters, add `delete_when_missing_models` to delete the job instead:
+<a name="models-in-jobs"></a>
+### Models in jobs
+
+Instead of storing an ID and loading the record yourself, a job may store models directly as fields. When dispatched, Laravel serializes only each model's primary key. Before `handle` runs, the worker reloads the model from the database so your job always works with fresh data:
+
+```rust
+// src/jobs/process_podcast.rs
+use laravel::queue::{Queueable, job};
+
+use crate::models::Podcast;
+
+#[derive(Queueable)]
+pub struct ProcessPodcast {
+    pub podcast: Podcast,
+}
+
+#[job]
+impl ProcessPodcast {
+    async fn handle(self) -> laravel::Result<()> {
+        // Process self.podcast...
+
+        Ok(())
+    }
+}
+```
+
+Pass the model directly when dispatching, as in `ProcessPodcast { podcast }.dispatch().await?`. `Option<Podcast>` and `Vec<Podcast>` fields also store keys and reload the models when the job runs. Relationships are not serialized, so load any relationships `handle` needs, such as `self.podcast.load(Podcast::episodes).await?`.
+
+If a model's row no longer exists when the job runs, the job fails permanently with a `MissingModels` error since retrying cannot restore the deleted record. For a `Vec<Podcast>` field, deleted records are omitted and the job runs with the remaining models. When a deleted record means the job is no longer relevant, add `delete_when_missing_models` to discard it silently instead:
 
 ```rust
 #[job(delete_when_missing_models)]
-impl SendWelcomeEmail {
+impl ProcessPodcast {
     // ...
 }
 ```
@@ -319,7 +344,7 @@ impl SendWelcomeEmail {
 <a name="job-names"></a>
 ### Job names
 
-The queue stores each job under a name, and finds the job's type by that name when it runs. The name defaults to the type's path, such as `app::jobs::ProcessPodcast`, so if you move or rename the type, the jobs already on the queue have no type to run. To keep a job's name stable, give it one:
+Laravel records each job's name in the queue payload and resolves the job type by that name when a worker executes it. By default, the name is the type's module path, such as `app::jobs::ProcessPodcast`. If you rename or move the struct, jobs already sitting on the queue will fail to resolve. To keep a job's identifier stable across refactors, assign an explicit name:
 
 ```rust
 #[job(name = "podcasts.process")]
@@ -328,26 +353,131 @@ impl ProcessPodcast {
 }
 ```
 
-Jobs already on the queue keep the fields you dispatched them with. When you add a field, give it a default with `#[serde(default)]`, so those jobs still run. To rename a field, keep its old name as an `alias`:
+Jobs already on the queue retain the fields they were serialized with. When adding a new field, annotate it with `#[serde(default)]` so previously queued jobs still deserialize. When renaming a field, preserve the previous name with `#[serde(alias = "...")]`:
 
 ```rust
 #[derive(Queueable)]
-pub struct ProcessPodcast {
+pub struct TranscribeEpisode {
     #[serde(alias = "podcast_id")]
     pub episode_id: i64,
     #[serde(default)]
-    pub transcribe: bool,
+    pub include_timestamps: bool,
 }
 ```
 
-A model field takes `#[serde(default)]` only as an `Option` or a `Vec`.
+If you add a new model field to a job struct, wrap it in `Option` or `Vec` when using `#[serde(default)]`, since models themselves do not have a default value.
+
+<a name="dispatching-jobs"></a>
+## Dispatching jobs
+
+Once you've defined a job, dispatch it by calling the `dispatch` method generated by `#[job]` and awaiting it. By default, awaiting pushes the job onto your default queue connection. This handler creates a podcast and queues it for background processing:
+
+```rust
+use laravel::model::create;
+use laravel::prelude::*;
+
+use crate::jobs::ProcessPodcast;
+
+#[laravel::form]
+#[validate(anyone)]
+pub struct NewPodcast {
+    #[validate(required, max_length = 255)]
+    title: String,
+}
+
+pub async fn store(Valid(form): Valid<NewPodcast>) -> laravel::Result<Redirect> {
+    let podcast = create!(Podcast { title: &form.title }).await?;
+
+    ProcessPodcast { podcast }.dispatch().await?;
+
+    Ok(Redirect::to("/podcasts"))
+}
+```
+
+Awaiting `dispatch` returns the job's `JobId`, matching the ID exposed by `attempt.id()` and the [failed jobs](#failed-jobs) commands. You may dispatch jobs from route handlers, console commands, scheduled tasks, event listeners, or other jobs.
+
+<a name="connections-queues-and-delays"></a>
+### Connections, queues, and delays
+
+Before awaiting a dispatch, you can specify a connection, choose a queue, or delay when the job becomes available:
+
+```rust
+ProcessPodcast { podcast }
+    .dispatch()
+    .on_connection("redis")
+    .on_queue("podcasts")
+    .delay(10.minutes())
+    .await?;
+```
+
+`delay` accepts a duration span, a `Timestamp`, or a `ZonedDateTime`. The `sync` connection ignores delays and runs the job immediately.
+
+To route every dispatch of a job to a specific queue by default, set the [`queue` option](#job-options) on the job itself, such as `#[job(queue = "podcasts")]`. Calling `on_queue` at dispatch time overrides that default.
+
+<a name="database-transactions"></a>
+### Database transactions
+
+When you dispatch a job inside a [database transaction](database.md#transactions), Laravel waits until the transaction commits before pushing the job onto the queue, and discards it if the transaction rolls back. This ensures a worker never attempts to process a job before its database records are visible:
+
+```rust
+use laravel::db;
+use laravel::model::create;
+
+db::transaction(async |_tx| {
+    let podcast = create!(Podcast { title: &form.title }).await?;
+
+    ProcessPodcast { podcast }.dispatch().await?;
+
+    Ok(())
+})
+.await?;
+```
+
+Inside the transaction, `dispatch` returns the `JobId` immediately and pushes the job once the transaction commits. If pushing to the queue fails after commit, `db::transaction` returns that error while the database changes remain committed, as described in [after-commit work](database.md#after-commit-work-from-business-logic). In that case, retry dispatching the job rather than rerunning the transaction.
+
+[Events](events.md#database-transactions) dispatched inside a transaction also wait until the transaction commits before running.
+
+<a name="running-a-job-straight-away"></a>
+### Synchronous dispatching
+
+If you want to execute a job immediately within the current process instead of pushing it to a queue, call `dispatch_sync`:
+
+```rust
+ProcessPodcast { podcast }.dispatch_sync().await?;
+```
+
+The job runs through its normal lifecycle, and `dispatch_sync` returns any error produced by `handle`. Unlike `dispatch`, it executes immediately even inside an open database transaction, so the job sees uncommitted writes from that transaction.
+
+<a name="dispatching-jobs-in-bulk"></a>
+### Dispatching jobs in bulk
+
+To enqueue many jobs at once, pass them to `queue::bulk`. Laravel sends them in as few backend requests as possible rather than pushing each job individually:
+
+```rust
+use laravel::queue;
+
+let subscriber_ids = Subscriber::query()
+    .filter(Subscriber::podcast_id.eq(podcast.id))
+    .pluck(Subscriber::id)
+    .await?;
+
+let jobs = subscriber_ids.into_iter().map(|subscriber_id| NotifySubscriber {
+    podcast_id: podcast.id,
+    subscriber_id,
+});
+
+queue::bulk(jobs).on_queue("notifications").await?;
+```
+
+`queue::bulk` accepts a single job, an iterator of jobs of the same type, or a tuple of jobs of different types, returning their `JobId`s in order. If pushing fails partway through, earlier jobs in the batch may already be queued. When you need to track a group of jobs together or run callbacks once they complete, use a [job batch](#job-batches) instead.
 
 <a name="debounced-jobs"></a>
 ### Debounced jobs
 
-Sometimes only the latest of many quick dispatches needs to run. For example, a post that's edited three times in a few seconds needs its search index updated once, not three times. Give the job a `debounce_for` option, and a `debounce_id` method that says which dispatches replace each other:
+When a job may be dispatched repeatedly in quick succession, you may only want the latest dispatch to execute. For example, if a post is edited three times in a few seconds, its search index only needs to be updated once. Configure `debounce_for` on `#[job]` and implement `debounce_id` to group dispatches that should supersede each other:
 
 ```rust
+use laravel::prelude::*;
 use laravel::queue::{Queueable, job};
 
 #[derive(Queueable)]
@@ -369,155 +499,60 @@ impl UpdateSearchIndex {
 }
 ```
 
-Each dispatch waits 30 seconds before it may run. When a dispatch's turn comes, the queue removes it without running it if a later dispatch for the same post is waiting. `debounce_id` may return any type that implements `Display`. Without it, every dispatch of the job replaces the ones before it.
+Each dispatch waits 30 seconds before becoming eligible to run. When its turn arrives, the worker discards it if a newer dispatch for the same post is still pending. `debounce_id` may return any type implementing `Display`; omitting it causes every dispatch of that job type to supersede earlier ones.
 
-A post that's edited all day would never have its index updated, because each edit replaces the waiting dispatch. To cap the wait, add `max_wait`. Once the oldest waiting dispatch is 2 minutes old, the next dispatch runs without waiting:
+If edits arrive continuously, each dispatch would reset the window indefinitely. To cap the total delay, set `max_wait`. Once the oldest pending dispatch reaches that age, the next dispatch runs immediately:
 
 ```rust
 #[job(debounce_for = 30.seconds(), max_wait = 2.minutes())]
 ```
 
-The queue records each debounce ID's latest dispatch in your default [cache](cache.md) store, so use a store that every process shares, such as `database` or `redis`. The `sync` connection runs every dispatch straight away, so it doesn't debounce.
-
-<a name="dispatching-jobs"></a>
-## Dispatching jobs
-
-Once you've written a job, dispatch it from the code that has the work to hand off. `#[job]` gives the job a `dispatch` method, which pushes the job to the default connection when you await it. This handler creates a podcast, then queues it for processing:
-
-```rust
-use laravel::model::create;
-use laravel::validation::Valid;
-
-use crate::jobs::ProcessPodcast;
-
-#[laravel::form]
-#[validate(anyone)]
-pub struct NewPodcast {
-    #[validate(required, max_length = 255)]
-    title: String,
-}
-
-pub async fn store(Valid(form): Valid<NewPodcast>) -> laravel::Result<Redirect> {
-    let podcast = create!(Podcast { title: &form.title }).await?;
-
-    ProcessPodcast { podcast_id: podcast.id }.dispatch().await?;
-
-    Ok(Redirect::to("/podcasts"))
-}
-```
-
-Awaiting returns the job's `JobId`, the same ID that `attempt.id()` and the [failed jobs](#failed-jobs) commands show. You may dispatch jobs from handlers, commands, scheduled tasks, listeners, and other jobs.
-
-<a name="connections-queues-and-delays"></a>
-### Connections, queues, and delays
-
-Before you await the dispatch in `store`, you may choose the job's connection and queue, and delay it:
-
-```rust
-ProcessPodcast { podcast_id: podcast.id }
-    .dispatch()
-    .on_connection("redis")
-    .on_queue("podcasts")
-    .delay(10.minutes())
-    .await?;
-```
-
-`delay` also takes a `Timestamp` or `ZonedDateTime` to wait until. The `sync` connection runs jobs straight away, whatever their delay.
-
-To send every dispatch of a job to one queue, give the job a [`queue` option](#job-options) instead: `#[job(queue = "podcasts")]`. A dispatch's `on_queue` overrides it.
-
-<a name="database-transactions"></a>
-### Database transactions
-
-A job dispatched inside a [database transaction](database.md#transactions) waits for the transaction to commit, and a rollback discards it. That way, a worker never runs the job before the data it needs is committed. Here's the `store` handler's insert and dispatch in a transaction:
-
-```rust
-use laravel::db;
-use laravel::model::create;
-
-db::transaction(async |_tx| {
-    let podcast = create!(Podcast { title: &form.title }).await?;
-
-    ProcessPodcast { podcast_id: podcast.id }.dispatch().await?;
-
-    Ok(())
-})
-.await?;
-```
-
-Inside the transaction, `dispatch` returns the job's ID straight away, and the queue gets the job once the transaction commits. If the push fails after the commit, the transaction returns an error, but the data stays committed, as [after-commit work](database.md#after-commit-work-from-business-logic) describes. Dispatch the job again on its own rather than retrying the transaction.
-
-[Events](events.md#database-transactions) dispatched inside a transaction also wait for the commit before running.
-
-<a name="running-a-job-straight-away"></a>
-### Running a job straight away
-
-To run a job now, in the current process, call `dispatch_sync`:
-
-```rust
-ProcessPodcast { podcast_id: podcast.id }.dispatch_sync().await?;
-```
-
-The job runs as a worker would run it, and `dispatch_sync` returns its error. Unlike `dispatch`, it doesn't wait for a database transaction to commit. The job runs inside the transaction, so it sees the transaction's rows.
-
-<a name="dispatching-jobs-in-bulk"></a>
-### Dispatching jobs in bulk
-
-To dispatch many jobs at once, pass them to `queue::bulk`. The queue pushes them in as few requests to the backend as it can, rather than one request for each job. This dispatches a job for each of a podcast's subscribers:
-
-```rust
-use laravel::queue;
-
-let subscriber_ids = Subscriber::query()
-    .filter(Subscriber::podcast_id.eq(podcast.id))
-    .pluck(Subscriber::id)
-    .await?;
-
-let jobs = subscriber_ids.into_iter().map(|subscriber_id| NotifySubscriber { podcast_id: podcast.id, subscriber_id });
-
-queue::bulk(jobs).on_queue("notifications").await?;
-```
-
-`queue::bulk` takes a job, an iterator of jobs of one type, or a tuple of jobs of different types, and returns their IDs in order. If the queue can't push a job, the jobs before it may already be on the queue. To track the jobs together, or to run code once they've all finished, use a [batch](#job-batches).
+Laravel tracks debounce state in your default [cache](cache.md) store, so make sure you use a shared store such as `database` or `redis`. Because the `sync` connection executes jobs immediately, it does not debounce dispatches.
 
 <a name="job-options"></a>
 ## Retries and timeouts
 
-A job that fails, by returning an error or panicking, runs only once by default. `#[job]` takes options that let it try again, and that limit how long it runs:
+By default, a job that returns an error or panics is attempted once and not retried. You can configure retries, backoff delays, and execution timeouts on `#[job]`:
 
 ```rust
+use laravel::prelude::*;
 use laravel::queue::job;
 
-#[job(queue = "podcasts", tries = 3, backoff = [10.seconds(), 1.minutes()], timeout = 2.minutes())]
+#[job(
+    queue = "podcasts",
+    tries = 3,
+    backoff = [10.seconds(), 1.minutes()],
+    timeout = 2.minutes(),
+)]
 impl ProcessPodcast {
     // ...
 }
 ```
 
-With these options, a job that keeps failing waits 10 seconds before its second run and a minute before its third, then fails for good. A `backoff` list gives each retry its own wait, and its last wait repeats.
+With these options, a failing job waits 10 seconds before its second attempt and one minute before its third before failing permanently. When `backoff` is a list, each entry sets the wait before the corresponding retry, and the final duration repeats for any subsequent retries.
 
-| Option | Meaning | Default |
+| Option | Description | Default |
 | --- | --- | --- |
-| `queue = "podcasts"` | The queue the job joins, unless its dispatch names another | The connection's queue |
-| `tries = 3` | How many times the job may run, releases included | `1` |
-| `backoff = 30.seconds()` | How long to wait before each retry, or a list such as `[10.seconds(), 1.minutes()]` | No wait |
-| `timeout = 2.minutes()` | How long one run may take | 60 seconds |
-| `retry_for = 1.hours()` | How long after its dispatch the job may keep running again. Replaces `tries` | No limit |
-| `max_errors = 3` | Maximum failed runs before [stopping retries](#limiting-errors) | No limit besides `tries` |
+| `queue = "podcasts"` | Default queue when `on_queue` is not specified at dispatch | The connection's default queue |
+| `tries = 3` | Maximum number of attempts, including releases | `1` |
+| `backoff = 30.seconds()` | Wait before retrying, or a list such as `[10.seconds(), 1.minutes()]` | No delay |
+| `timeout = 2.minutes()` | Maximum duration for a single attempt | 60 seconds |
+| `retry_for = 1.hours()` | Time window after dispatch during which the job may be retried, replacing `tries` | No limit |
+| `max_errors = 3` | Maximum failed attempts before [stopping retries](#limiting-errors) | Governed by `tries` |
 | `debounce_for`, `max_wait` | Deduplication window for [debounced jobs](#debounced-jobs) | Not debounced |
-| `name = "podcasts.process"` | Stable [job name](#job-names) stored on the queue | The type's path |
-| `delete_when_missing_models` | Deletes the job when [a model row is missing](#models-in-jobs) | The job fails |
+| `name = "podcasts.process"` | Stable [job name](#job-names) stored in the queue payload | The type's path |
+| `delete_when_missing_models` | Discards the job when [a model row is missing](#models-in-jobs) | Fails the job |
 
-A job's options are part of its type, so changing them also changes the jobs already on the queue.
+Job options are attached to the job type, so updating them applies to jobs already sitting on the queue once you deploy the new code.
 
-A timeout stops the job at its next `.await` and fails the run with a `JobTimedOut` error. A job that blocks its thread without awaiting can't be stopped, so run blocking code in [`task::spawn_blocking`](tasks.md#blocking-work).
+When a job exceeds its `timeout`, the worker cancels it at its next `.await` point and fails the attempt with a `JobTimedOut` error. Because Rust futures can only be cancelled at `.await` points, move CPU-bound or blocking work into [`task::spawn_blocking`](tasks.md#blocking-work).
 
-When a job fails for good, the worker moves it to the [failed jobs table](#failed-jobs), runs its [`failed` hook](#handling-failures), and reports the error to your [exception reporting](errors.md#reporting-errors).
+Once a job fails permanently, the worker records it in the [failed jobs table](#failed-jobs), invokes its [`failed` hook](#handling-failures), and reports the error through your [exception handler](errors.md#reporting-errors).
 
 <a name="limiting-errors"></a>
 ### Limiting errors
 
-A job that [releases itself](#releasing-deleting-and-failing) often, such as one waiting on a rate limit, needs many runs, but should still give up if it keeps failing. Give it a `retry_for`, so it may release itself for as long as that allows, and a `max_errors`, so it fails for good after that many errors:
+A job that [releases itself](#releasing-deleting-and-failing) repeatedly, such as one waiting on an external rate limit, may need many attempts while still failing quickly if unexpected errors occur. Pair `retry_for` with `max_errors` so the job can keep releasing within the time window while failing permanently after a set number of errors:
 
 ```rust
 #[job(retry_for = 1.hours(), max_errors = 3)]
@@ -526,12 +561,12 @@ impl SyncContacts {
 }
 ```
 
-The worker counts each job's errors in your default [cache](cache.md) store, so use a store that all your workers share, such as `database` or `redis`.
+Workers track error counts in your default [cache](cache.md) store, so use a shared store such as `database` or `redis`.
 
 <a name="inside-a-job"></a>
 ## Inside a job
 
-A job's `handle` may take an `&Attempt`, which describes the current run. `number()` counts the runs, starting at 1, and `id()` is the ID that the dispatch returned:
+A job's `handle` method may accept an `&Attempt` to inspect the current execution. `number()` returns the 1-based attempt count, and `id()` returns the job's `JobId`:
 
 ```rust
 use laravel::queue::{Attempt, job};
@@ -548,27 +583,26 @@ impl ProcessPodcast {
 }
 ```
 
-`name()`, `connection()`, and `queue()` say which job is running and where it came from.
+You can also inspect the current job's metadata with `name()`, `connection()`, and `queue()`.
 
 <a name="releasing-deleting-and-failing"></a>
 ### Releasing, deleting, and failing
 
-The attempt also lets a job decide what happens to it next. This job removes itself if its podcast was deleted, and puts itself back on the queue while the podcast's audio is still uploading:
+`Attempt` also lets a job control its own lifecycle. For example, this job deletes itself if its podcast was archived, and releases itself back onto the queue if the audio upload is still in progress:
 
 ```rust
+use laravel::prelude::*;
 use laravel::queue::{Attempt, job};
-
-use crate::models::Podcast;
 
 #[job(retry_for = 1.hours())]
 impl ProcessPodcast {
     async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
-        let Some(podcast) = Podcast::find(self.podcast_id).await? else {
+        if self.podcast.archived {
             attempt.delete();
             return Ok(());
-        };
+        }
 
-        if !podcast.uploaded {
+        if !self.podcast.uploaded {
             attempt.release(30.seconds());
             return Ok(());
         }
@@ -580,22 +614,20 @@ impl ProcessPodcast {
 }
 ```
 
-- `release(delay)` puts the job back on its queue, to run again once the delay passes. The next run counts toward the job's `tries`, so a job that releases itself often needs a `retry_for` instead, as [Limiting errors](#limiting-errors) shows.
-- `delete()` removes the job without running it again.
-- `fail(error)` fails the job for good, without retrying it.
+- `release(delay)` pushes the job back onto its queue to run again after the given delay. Releases count toward `tries`, so jobs that release frequently should use `retry_for` instead, as shown in [Limiting errors](#limiting-errors).
+- `delete()` removes the job from the queue without retrying it.
+- `fail(error)` fails the job permanently without further retries.
 
-Each takes effect when `handle` returns. A job that returns an error fails, even if it asked to be released. The exception is a [rate limit](rate-limiting.md#outside-a-request) error. A job that returns a `TooManyAttempts` error goes back on the queue until the limit allows it to run.
+These instructions take effect when `handle` returns `Ok(())`. If `handle` returns an error, the attempt fails even if you called `release`. The one exception is a [rate limit](rate-limiting.md#outside-a-request) error: returning `TooManyAttempts` automatically releases the job back onto the queue until the rate limit allows it to run.
 
 <a name="handling-failures"></a>
 ### Handling failures
 
-When a job fails for good, you may want to tell the user or undo work the job had started. To do that, add an async `failed` method next to `handle`. It takes the error as an `&laravel::Error`, and may take the same arguments as `handle`. This job records the error on its podcast, so the app can show the podcast's owner what went wrong:
+When a job fails permanently, you may want to notify the user or clean up partial work. Add an async `failed` method alongside `handle` that accepts `&laravel::Error` along with any of the same injected arguments `handle` accepts:
 
 ```rust
 use laravel::model::update;
 use laravel::queue::job;
-
-use crate::models::Podcast;
 
 #[job(tries = 3)]
 impl ProcessPodcast {
@@ -606,7 +638,7 @@ impl ProcessPodcast {
     }
 
     async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
-        let mut podcast = Podcast::find_or_fail(self.podcast_id).await?;
+        let mut podcast = self.podcast;
 
         update!(podcast { failure: Some(error.to_string()) }).await?;
 
@@ -615,17 +647,17 @@ impl ProcessPodcast {
 }
 ```
 
-`failed` receives a fresh copy of the job, restored from its stored data, so changes that `handle` made to its own copy are gone. The worker reads the copy's models again.
+`failed` receives a fresh instance deserialized from the stored payload, with any model fields reloaded, so in-memory mutations made during `handle` are not carried over.
 
 <a name="job-middleware"></a>
 ## Job middleware
 
-When multiple jobs share the same guard or rate-limiting logic (such as staying within a mail provider's sending limit or skipping unverified users), extract it into job middleware instead of repeating it in every `handle` method. To stop a job from overlapping with itself, build a middleware around a [cache lock](cache.md#atomic-locks).
+When multiple jobs share the same guard or rate-limiting logic, such as staying within a mail provider's sending limit or skipping unverified users, extract it into job middleware instead of repeating it in every `handle` method. To stop a job from overlapping with itself, build a middleware around a [cache lock](cache.md#atomic-locks).
 
 <a name="defining-middleware"></a>
 ### Defining middleware
 
-A job middleware is an async function marked with `#[middleware]` from `laravel::queue`. It takes `next`, the rest of the job, and returns `laravel::Result<()>`. This middleware keeps the jobs that send mail to 14 a second, across every worker, by [rate limiting](rate-limiting.md#outside-a-request) them. A job over the limit goes back on the queue until the limit allows it:
+Job middleware is an async function annotated with `#[middleware]` from `laravel::queue`. It receives `next` representing the remainder of the pipeline and returns `laravel::Result<()>`. For example, this middleware [rate limits](rate-limiting.md#outside-a-request) mail jobs to 14 per second across all workers, releasing any job over the limit back onto the queue until capacity is available:
 
 ```rust
 use laravel::queue::{Next, middleware};
@@ -641,14 +673,22 @@ pub async fn mail_rate_limit(next: Next) -> laravel::Result<()> {
 
 `next.run()` executes the rest of the pipeline and returns its result, allowing your job middleware to run code before and after `handle`, or skip it altogether. Before `next`, a middleware function may accept any injected parameters that `handle` accepts, including `&Attempt` to release, delete, or fail the job.
 
-To pass data from the job into a middleware function (such as a user ID), declare those parameters after `next`. For example, this middleware deletes the job when the user has not verified their email address:
+To pass data from the job into a middleware function, such as a user ID, declare those parameters after `next`. Parameters before `next` are injected by Laravel, while parameters after `next` become arguments you pass when [assigning the middleware to a job](#assigning-middleware-to-jobs), such as `skip_unverified_users(self.user_id)`. For example, this middleware deletes the job when the user has not verified their email address:
 
 ```rust
+use laravel::queue::{Attempt, Next, middleware};
+
 use crate::models::User;
 
 #[middleware]
-pub async fn skip_unverified_users(attempt: &Attempt, next: Next, user_id: i64) -> laravel::Result<()> {
-    let verified = User::find(user_id).await?.is_some_and(|user| user.email_verified_at.is_some());
+pub async fn skip_unverified_users(
+    attempt: &Attempt,
+    next: Next,
+    user_id: i64,
+) -> laravel::Result<()> {
+    let verified = User::find(user_id)
+        .await?
+        .is_some_and(|user| user.email_verified_at.is_some());
 
     if !verified {
         attempt.delete();
@@ -659,7 +699,7 @@ pub async fn skip_unverified_users(attempt: &Attempt, next: Next, user_id: i64) 
 }
 ```
 
-A middleware may also handle the job's error. This one releases the job for another try when `handle` fails, instead of failing it:
+Middleware can also intercept errors returned by the job. For example, this middleware releases the job back onto the queue when `handle` fails rather than failing the attempt:
 
 ```rust
 #[middleware]
@@ -695,34 +735,60 @@ impl SendNewsletter {
 }
 ```
 
-Job middleware executes in the order listed, so here `skip_unverified_users` runs first, wrapping `mail_rate_limit`, which wraps `handle`. A job deleted for an unverified user never consumes rate-limit capacity. To apply a middleware conditionally, return an `Option`, such as `self.retry_errors.then_some(release_on_error)`.
+Job middleware executes in the order listed, so here `skip_unverified_users` runs first, wrapping `mail_rate_limit`, which wraps `handle`.
 
-To share one list of middleware between jobs, return a `MiddlewareGroup` from a function, and call it from each job's `middleware` method:
+To apply a middleware only when a condition is met, wrap it in an `Option`; Laravel skips any `None` entries:
 
 ```rust
-use laravel::queue::MiddlewareGroup;
+fn middleware(&self) -> impl IntoMiddleware {
+    (
+        skip_unverified_users(self.user_id),
+        self.retry_errors.then_some(release_on_error),
+    )
+}
+```
+
+To share a set of middleware across multiple jobs, return a `MiddlewareGroup` from a helper function and return it from each job's `middleware` method:
+
+```rust
+use laravel::queue::{IntoMiddleware, MiddlewareGroup, job};
 
 pub fn mail() -> MiddlewareGroup {
     MiddlewareGroup::new().with(mail_rate_limit).with(release_on_error)
 }
+
+#[job]
+impl SendNewsletter {
+    fn middleware(&self) -> impl IntoMiddleware {
+        mail()
+    }
+
+    async fn handle(self) -> laravel::Result<()> {
+        // Send the newsletter...
+
+        Ok(())
+    }
+}
 ```
 
-The job's [`timeout`](#job-options) covers its middleware and `handle` together. Middleware run wherever the job runs, including the `sync` connection and [test attempts](#testing-a-job).
+A job's [`timeout`](#job-options) applies to its middleware and `handle` method together. Middleware runs wherever the job executes, including on the `sync` connection and in [test attempts](#testing-a-job).
 
 <a name="job-chains"></a>
 ## Job chains
 
-A chain is a list of jobs that run one after another. Each job is dispatched only after the previous job succeeds, so if one fails, the remaining jobs do not run. Pass the jobs to `queue::chain` as a tuple, in order, and await it:
+Job chaining lets you specify a sequence of jobs that run one after another. Each job is dispatched only after the previous job succeeds; if any job fails, the remaining jobs in the chain will not run. Pass the jobs to `queue::chain` as a tuple and await it:
 
 ```rust
+use laravel::prelude::*;
 use laravel::queue;
-use laravel::routing::Params;
 
-pub async fn publish(Params(podcast_id): Params<i64>) -> laravel::Result<Redirect> {
+use crate::models::Podcast;
+
+pub async fn publish(podcast: Podcast) -> laravel::Result<Redirect> {
     queue::chain((
-        ProcessPodcast { podcast_id },
-        OptimizePodcast { podcast_id },
-        ReleasePodcast { podcast_id },
+        ProcessPodcast { podcast: podcast.clone() },
+        OptimizePodcast { podcast_id: podcast.id },
+        ReleasePodcast { podcast_id: podcast.id },
     ))
     .await?;
 
@@ -730,37 +796,39 @@ pub async fn publish(Params(podcast_id): Params<i64>) -> laravel::Result<Redirec
 }
 ```
 
-`queue::chain` also takes a single job or an iterator of jobs of one type, and `then` adds more. Build a chain in steps when you only know its jobs at runtime:
+`queue::chain` also accepts a single job or an iterator of jobs of the same type, and you can append more jobs with `then` when constructing a chain dynamically:
 
 ```rust
-let podcast = Podcast::find_or_fail(podcast_id).await?;
-
-let mut chain = queue::chain(ProcessPodcast { podcast_id });
+let mut chain = queue::chain(ProcessPodcast { podcast: podcast.clone() });
 
 if !podcast.transcribed {
-    chain = chain.then(TranscribePodcast { podcast_id });
+    chain = chain.then(TranscribePodcast { podcast_id: podcast.id });
 }
 
-chain.then(ReleasePodcast { podcast_id }).await?;
+chain.then(ReleasePodcast { podcast_id: podcast.id }).await?;
 ```
 
-Each job retains its configured [options](#job-options), so it is retried on its own before the chain continues. A job that [releases itself](#releasing-deleting-and-failing) pauses the chain until it runs again and succeeds, while a job that deletes itself lets the chain continue. A job deleted because [a model's row is gone](#models-in-jobs) ends the chain without running subsequent jobs.
+Each job retains its configured [options](#job-options), so it is retried on its own before the chain continues. A job that [releases itself](#releasing-deleting-and-failing) pauses the chain until it succeeds, while a job that deletes itself lets the chain continue. A job deleted because [a model's row is gone](#models-in-jobs) ends the chain without running subsequent jobs.
 
-By default, each job goes where its own dispatch would go. To send every job in the chain to one connection and queue, call `on_connection` and `on_queue`. `delay` delays the first job:
+By default, each job in the chain uses its own connection and queue. To send every job in the chain to the same connection or queue, call `on_connection` and `on_queue`. Calling `delay` delays the first job in the chain:
 
 ```rust
-queue::chain((ProcessPodcast { podcast_id }, OptimizePodcast { podcast_id }))
-    .on_connection("redis")
-    .on_queue("podcasts")
-    .await?;
+queue::chain((
+    ProcessPodcast { podcast: podcast.clone() },
+    OptimizePodcast { podcast_id: podcast.id },
+))
+.on_connection("redis")
+.on_queue("podcasts")
+.await?;
 ```
 
-Make each job in a chain safe to run twice. If a job succeeds but the worker can't dispatch the next one, the worker retries the job.
+> [!NOTE]
+> Design each job in a chain to be idempotent. If a job succeeds but the worker fails to enqueue the next job in the chain, the worker will retry the completed job.
 
 <a name="adding-jobs-to-the-chain"></a>
 ### Adding jobs to the chain
 
-A running job may add jobs to its chain through its [`&Attempt`](#inside-a-job). `prepend_to_chain` runs a job next, and `append_to_chain` runs a job at the end of the chain:
+A running job can add more jobs to its active chain through [`&Attempt`](#inside-a-job). `prepend_to_chain` inserts one or more jobs to run immediately next, while `append_to_chain` adds them to the end of the chain:
 
 ```rust
 use laravel::queue::{Attempt, job};
@@ -771,30 +839,36 @@ impl ProcessPodcast {
         // ...
 
         // Run next...
-        attempt.prepend_to_chain(TranscribePodcast { podcast_id: self.podcast_id });
+        attempt.prepend_to_chain(TranscribePodcast { podcast_id: self.podcast.id });
 
         // Run at the end of the chain...
-        attempt.append_to_chain(NotifyHosts { podcast_id: self.podcast_id });
+        attempt.append_to_chain((
+            NotifyHosts { podcast_id: self.podcast.id },
+            UpdatePodcastFeed { podcast_id: self.podcast.id },
+        ));
 
         Ok(())
     }
 }
 ```
 
-The added jobs join the chain only if the job succeeds or deletes itself. A job that isn't in a chain may add jobs too, and they start a new chain.
+Both methods accept a single job, a tuple of jobs of different types, or an iterator of jobs of the same type. When you pass multiple jobs to `prepend_to_chain`, they run in the order listed before any remaining jobs in the chain. Added jobs are only enqueued if the current job succeeds or deletes itself. If the current job wasn't part of a chain, adding jobs starts a new chain.
 
 <a name="chain-failures"></a>
 ### Chain failures
 
-When a job in a chain fails for good, the rest of the chain doesn't run. To respond, pass a callback to the chain's `catch`:
+When a job in a chain fails permanently, the remaining jobs do not run. To react to a chain failure, register a callback with `catch`:
 
 ```rust
-queue::chain((ProcessPodcast { podcast_id }, OptimizePodcast { podcast_id }))
-    .catch(PodcastFailed { podcast_id })
-    .await?;
+queue::chain((
+    ProcessPodcast { podcast: podcast.clone() },
+    OptimizePodcast { podcast_id: podcast.id },
+))
+.catch(PodcastFailed { podcast_id: podcast.id })
+.await?;
 ```
 
-A callback is a struct that derives `Queueable`, like a job, because the chain stores it until it's needed. Mark its `impl` with `#[callback]`, and give it a `catch` method, which takes the failed job's error:
+Like a job, a callback is a struct deriving `Queueable` so Laravel can store it alongside the chain. Annotate its `impl` with `#[callback]` and implement an async `catch` method that receives the failing error:
 
 ```rust
 use laravel::model::update;
@@ -819,20 +893,20 @@ impl PodcastFailed {
 }
 ```
 
-The worker calls `catch` straight away, before the failed job's [`failed` hook](#handling-failures). A callback isn't queued, so it isn't retried. If it fails, its error goes to your exception reporting. For work that must happen, or that takes a while, dispatch a job from the callback.
+The worker invokes `catch` immediately, before running the failed job's [`failed` hook](#handling-failures). Because callbacks run inline rather than as queued jobs, they are not retried; any error they return is reported to your exception handler. For long-running or retryable cleanup, dispatch a job from the callback instead.
 
-If you [retry the failed job](#failed-jobs) and the retry succeeds, the chain continues after it.
+If you later [retry the failed job](#failed-jobs) and it succeeds, the chain resumes with the remaining jobs.
 
 <a name="job-batches"></a>
 ## Job batches
 
-Say a user uploads a CSV file of 300 contacts. You may split the import into jobs of 100 rows each, run them in parallel, and mark the import as complete once they've all run. A batch is a group of jobs like these, which run in parallel on your workers and which you track as one. When the batch's jobs have run, the worker calls the callbacks you gave the batch.
+Laravel's job batching lets you execute a group of jobs in parallel and then run callbacks once the entire batch has completed. For example, if a user uploads a CSV file of 300 contacts, you can split the import into three jobs of 100 rows each, process them concurrently across your workers, and mark the import complete once all three finish.
 
-Pass the jobs to `queue::batch` and await it. This handler starts the import, where `ImportCsv` is a job that imports a range of rows:
+Pass the jobs to `queue::batch` and await it. Here, `ImportCsv` is a job that imports a slice of rows:
 
 ```rust
+use laravel::prelude::*;
 use laravel::queue;
-use laravel::routing::Params;
 
 pub async fn start(Params(import_id): Params<i64>) -> laravel::Result<Redirect> {
     let batch_id = queue::batch([
@@ -849,12 +923,12 @@ pub async fn start(Params(import_id): Params<i64>) -> laravel::Result<Redirect> 
 }
 ```
 
-`queue::batch` takes an iterator of jobs of one type, or a tuple of jobs of different types. Awaiting dispatches every job and returns the batch's `BatchId`, which you may use to [check its progress](#inspecting-batches). The jobs may finish in any order. To send every job to one connection and queue, call `on_connection` and `on_queue`.
+`queue::batch` accepts an iterator of jobs of the same type or a tuple of jobs of different types. Awaiting dispatches every job and returns the batch's `BatchId`, which you can use to [inspect its progress](#inspecting-batches). Jobs in a batch may finish in any order. Call `on_connection` and `on_queue` to route every job in the batch to a specific connection and queue.
 
 <a name="the-batches-tables"></a>
 ### The batches tables
 
-Batches keep their progress in two database tables, which your application doesn't create yet. Create them in a [migration](migrations.md) before you dispatch a batch:
+Laravel tracks batch progress in two database tables. Create them in a [migration](migrations.md) before dispatching your first batch:
 
 ```rust
 // database/migrations/2026_01_01_000000_create_job_batches_tables.rs
@@ -887,20 +961,20 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-The tables are on your default database connection, whichever queue connection runs the batch's jobs, so batches need a database feature.
+Batch records are stored on your default database connection regardless of which queue driver runs the jobs, so batching requires a database feature.
 
 <a name="batch-callbacks"></a>
 ### Batch callbacks
 
-A batch takes [callbacks](#chain-failures) for three points. The worker calls each callback's method of the same name:
+You can register [callbacks](#chain-failures) for three points in a batch's lifecycle. The worker invokes the matching method on your callback:
 
-| Method | The worker calls it | It may take |
+| Method | Invoked when | Optional arguments |
 | --- | --- | --- |
-| `then` | When every job has succeeded | `&Batch` |
-| `catch` | When the first job fails for good | `&Batch` and `&laravel::Error` |
-| `finally` | When every job has run, whether it succeeded, failed, or was skipped | `&Batch` |
+| `then` | Every job in the batch succeeds | `&Batch` |
+| `catch` | The first job in the batch fails permanently | `&Batch` and `&laravel::Error` |
+| `finally` | Every job has finished, whether it succeeded, failed, or was skipped | `&Batch` |
 
-This callback marks the app's `Import` model as complete, or records why it failed:
+For example, this callback marks the `Import` model complete or records the failure reason:
 
 ```rust
 use laravel::model::update;
@@ -933,9 +1007,9 @@ impl ImportFinished {
 }
 ```
 
-The `&Batch` shows the batch as it is when the worker calls the callback. You may call `then`, `catch`, and `finally` more than once to add more callbacks.
+The `&Batch` parameter reflects the batch's state at the moment the callback runs. You may call `then`, `catch`, and `finally` multiple times to register additional callbacks.
 
-For a callback with one action, you may put `#[callback]` on an async function instead. Its owned arguments, such as `import_id`, are stored with the batch, and the worker passes the rest:
+For a single-purpose callback, you can annotate an async function with `#[callback]` instead. Owned parameters such as `import_id` are stored with the batch, while framework parameters such as `&Batch` are injected when it runs:
 
 ```rust
 use laravel::queue::Batch;
@@ -951,7 +1025,7 @@ queue::batch(jobs).finally(log_import(import_id)).await?;
 <a name="chains-and-batches"></a>
 ### Chains and batches
 
-A batch may hold [chains](#job-chains). Each chain's jobs run one after another, in parallel with the batch's other jobs:
+A batch may contain [job chains](#job-chains). Each chain runs its jobs sequentially while running in parallel with the other items in the batch:
 
 ```rust
 queue::batch((
@@ -962,7 +1036,7 @@ queue::batch((
 .await?;
 ```
 
-A batch may also be a step of a chain. The chain continues when every job of the batch has run:
+A batch can also be a step inside a chain. The chain advances once every job in the batch finishes:
 
 ```rust
 queue::chain(FlushPodcastCache)
@@ -971,12 +1045,12 @@ queue::chain(FlushPodcastCache)
     .await?;
 ```
 
-If the batch is cancelled, such as when one of its jobs fails, the chain stops there.
+If the batch is cancelled, such as when one of its jobs fails, the outer chain stops as well.
 
 <a name="adding-jobs-and-cancelling-batches"></a>
 ### Adding jobs and cancelling batches
 
-A job of a batch may add jobs to its batch through its [`&Attempt`](#inside-a-job). For a large import, the handler may dispatch a batch of one job that splits the file, rather than reading the file to build every job up front:
+A job inside a batch can dynamically add more jobs to its batch through [`&Attempt`](#inside-a-job). For a large import, your handler can dispatch a single starter job that splits the file in the background rather than building thousands of jobs during the HTTP request:
 
 ```rust
 use laravel::queue::{Attempt, Queueable, job};
@@ -1002,16 +1076,16 @@ impl SplitImport {
 }
 ```
 
-The batch waits for the added jobs before it finishes. To cancel the batch, call `attempt.cancel_batch()`. The worker skips the batch's jobs that haven't run yet, and its `then` callbacks never run. Outside a job, call `queue::cancel_batch(batch_id).await?`.
+The batch remains open until all added jobs finish as well. To cancel the batch from within a job, call `attempt.cancel_batch()`; workers skip any remaining pending jobs, and the batch's `then` callbacks will not run. Outside a job, cancel a batch with `queue::cancel_batch(batch_id).await?`.
 
 <a name="inspecting-batches"></a>
 ### Inspecting batches
 
-`queue::find_batch` reads a batch by its ID, so you may show its progress. It returns `None` if the batch doesn't exist:
+Use `queue::find_batch` to look up a batch by ID and report its progress. It returns `None` if no matching batch exists:
 
 ```rust
+use laravel::prelude::*;
 use laravel::queue::{self, Batch, BatchId};
-use laravel::routing::Params;
 
 pub async fn show(Params(batch_id): Params<BatchId>) -> laravel::Result<Json<Batch>> {
     let batch = queue::find_batch(batch_id).await?.or_abort(404)?;
@@ -1020,29 +1094,29 @@ pub async fn show(Params(batch_id): Params<BatchId>) -> laravel::Result<Json<Bat
 }
 ```
 
-A `Batch` serializes to JSON, so a route may return it. Its methods include `progress`, a percentage from 0 to 100, as well as `total_jobs`, `pending_jobs`, `failed_jobs`, `is_finished`, and `is_cancelled`.
+`Batch` implements `Serialize`, so you can return it directly as JSON. It provides `progress` as a percentage from 0 to 100, along with `total_jobs`, `pending_jobs`, `failed_jobs`, `is_finished`, and `is_cancelled`.
 
 <a name="batch-failures"></a>
 ### Batch failures
 
-When a job of a batch fails for good, the worker cancels the batch, calls its `catch` callbacks, and skips the jobs that haven't run yet. To keep a batch running after a failure, call `allow_failures`:
+By default, when any job in a batch fails permanently, Laravel cancels the batch, invokes its `catch` callbacks, and skips the remaining jobs. To keep processing remaining jobs even if some fail, call `allow_failures`:
 
 ```rust
 queue::batch(jobs).allow_failures().catch(ImportFinished { import_id }).await?;
 ```
 
-A batch that allows failures calls its `catch` callbacks after its first failure, and calls its `then` callbacks only once a retry of each failed job succeeds. To retry every failed job of a batch, pass the batch's ID to `queue:retry-batch`. A batch that doesn't allow failures was cancelled at its first failure, so it can't be retried this way:
+With `allow_failures`, `catch` callbacks run on the first failure, while `then` callbacks run only after every failed job has been retried and succeeded. You can retry all failed jobs in a batch with `queue:retry-batch`. Batches without `allow_failures` are cancelled on their first failure and cannot be retried this way:
 
 ```shell
 cargo run -- queue:retry-batch 0199f3c2-5b8d-7f3e-9a16-2d4b8e0c7f53
 ```
 
-A retried job may add jobs to the finished batch, or continue its chain. The batch isn't finished again until those jobs have run, and then it calls its `finally` callbacks a second time. Write `finally` callbacks so that running them twice is safe.
+A retried job may add new jobs to a finished batch or resume its chain. In that case, the batch stays open until those jobs finish and then runs its `finally` callbacks again, so write `finally` callbacks to be idempotent.
 
 <a name="pruning-batches"></a>
 ### Pruning batches
 
-The batches tables keep every batch until you delete it. `queue:prune-batches` deletes the batches that finished more than 24 hours ago. Use `--hours` to keep them longer, and [schedule](scheduling.md) the command to run daily in `src/console/mod.rs`:
+Completed batch records stay in the database until you prune them. `queue:prune-batches` removes batches that finished more than 24 hours ago. Pass `--hours` to keep them longer, and [schedule](scheduling.md) the command daily in `src/console/mod.rs`:
 
 ```rust
 use laravel::schedule::{self, Schedule};
@@ -1053,18 +1127,18 @@ fn schedule(schedule: &mut Schedule) {
 }
 ```
 
-`--unfinished=N` also deletes unfinished batches created more than N hours ago, and `--cancelled=N` does the same for cancelled batches. Delete an unfinished batch only when you've given up on it, because its callbacks will never run.
+Pass `--unfinished=N` to also prune unfinished batches older than `N` hours, or `--cancelled=N` for cancelled batches. Only prune unfinished batches you no longer plan to retry, since their callbacks will never run once deleted.
 
 <a name="running-the-worker"></a>
 ## Running the worker
 
-The `queue:work` command starts a worker, which runs jobs as they become available:
+Start a queue worker with the `queue:work` command to begin processing queued jobs:
 
 ```shell
 cargo run -- queue:work
 ```
 
-The worker keeps running until you stop it. After each run of a job, it prints the job's name without the leading `app::`, how the run ended, and how long it took:
+The worker runs continuously until you stop it, printing each job's name without the leading `app::`, its outcome, and its duration:
 
 ```text
 ◆ jobs::ProcessPodcast  412.4ms
@@ -1072,45 +1146,45 @@ The worker keeps running until you stop it. After each run of a job, it prints t
   the payment service timed out
 ```
 
-The worker runs the code it was compiled with, so restart it after you change your code. In development, `npm run dev` runs a worker alongside the server, and restarts both when your code changes.
+Because workers are long-lived processes, they continue running the compiled binary they started with until restarted. In development, `npm run dev` runs a worker alongside your web server and restarts both when your code changes.
 
 <a name="worker-options"></a>
 ### Worker options
 
-By default, the worker works the default connection's queue. You may name another connection, or list the queues to work in priority order. With several queues, the worker takes a job from `default` only when `high` is empty:
+By default, the worker processes the default queue on your default connection. You can pass a specific connection name or list multiple queues in priority order. When listing multiple queues, the worker drains higher-priority queues before pulling from lower-priority ones:
 
 ```shell
 cargo run -- queue:work redis
 cargo run -- queue:work --queue=high,default
 ```
 
-| Option | Meaning | Default |
+| Option | Description | Default |
 | --- | --- | --- |
-| `[connection]` | The connection to work | The default connection |
-| `--queue=high,default` | The queues to work, in priority order | The connection's queue |
-| `--concurrency=4` | How many jobs to run at the same time | `1` |
-| `--sleep=3` | How many seconds to wait before checking again when no job is available | `3` |
-| `--max-jobs=1000` | Stop after this many jobs | No limit |
-| `--max-time=3600` | Stop after this many seconds | No limit |
-| `--stop-when-empty` | Stop once the queues are empty | Off |
+| `[connection]` | The queue connection to process | The default connection |
+| `--queue=high,default` | Queues to process, in priority order | The connection's default queue |
+| `--concurrency=4` | Number of jobs to process concurrently | `1` |
+| `--sleep=3` | Seconds to wait before polling again when no jobs are available | `3` |
+| `--max-jobs=1000` | Exit after processing this many jobs | No limit |
+| `--max-time=3600` | Exit after running for this many seconds | No limit |
+| `--stop-when-empty` | Exit once all monitored queues are empty | Off |
 
-Before it stops, the worker waits for the jobs it's running to finish.
+Before exiting, the worker finishes any jobs currently in flight.
 
 <a name="running-jobs-at-the-same-time"></a>
 ### Running jobs at the same time
 
-To run more than one job at a time, raise `--concurrency`:
+To process multiple jobs concurrently within a single worker process, pass `--concurrency`:
 
 ```shell
 cargo run -- queue:work --concurrency=8
 ```
 
-Because concurrent jobs share one worker process, concurrency works best for I/O-bound jobs waiting on the network or database. Offload CPU-heavy or blocking work (such as image processing) to [`task::spawn_blocking`](tasks.md#blocking-work) so it does not stall other jobs. You may also run multiple worker processes across one or more servers; each job is claimed by only one worker.
+Because concurrent jobs share one worker process, concurrency works best for I/O-bound jobs waiting on the network or database. Offload CPU-heavy or blocking work, such as image processing, to [`task::spawn_blocking`](tasks.md#blocking-work) so it does not stall other jobs. You may also run multiple worker processes across one or more servers; each job is claimed by only one worker.
 
 <a name="running-workers-in-production"></a>
 ### Running workers in production
 
-In production, run the worker under a process manager, such as systemd or Supervisor, that starts it again when it exits:
+In production, run your queue workers under a process supervisor such as systemd or Supervisor so they restart automatically if they exit:
 
 ```ini
 # /etc/systemd/system/app-worker.service
@@ -1129,43 +1203,43 @@ TimeoutStopSec=150
 WantedBy=multi-user.target
 ```
 
-On `SIGTERM`, the worker stops taking jobs and waits for its running jobs to finish. Set the process manager's stop timeout to more than twice your longest job's `timeout`, so that a job that times out on its last try still has time to run its `failed` hook.
+When the worker receives `SIGTERM`, it stops claiming new jobs and waits for in-flight jobs to finish. Set your supervisor's stop timeout to more than twice your longest job's `timeout` so a job timing out on its final attempt still has time to run its `failed` hook.
 
-If a worker is killed, or its server shuts down, another worker takes its jobs about a minute later. The interrupted run counts as one of the job's tries.
+If a worker is killed abruptly or its server crashes, another worker reclaims its in-flight jobs roughly a minute later. The interrupted run counts as one attempt.
 
 <a name="restarting-workers"></a>
 ### Restarting workers
 
-Workers keep running the code they started with, so restart them on each deploy. The `queue:restart` command tells every worker to finish its running jobs and exit, and your process manager then starts it again with the new code:
+Because workers keep running the binary they started with, restart them on every deploy. Running `queue:restart` signals all running workers to finish their current jobs and exit gracefully so your process supervisor can boot them with the new release:
 
 ```shell
 cargo run -- queue:restart
 ```
 
-The command reaches the workers through your default [cache](cache.md) store, so use a store that every worker can reach, such as `database` or `redis`.
+Restart signals are coordinated through your default [cache](cache.md) store, so use a shared store such as `database` or `redis`.
 
 <a name="pausing-queues"></a>
 ### Pausing queues
 
-To stop workers from taking a queue's jobs without stopping the workers, such as during maintenance, pause the queue. Name the connection and the queue, or only the queue to use the default connection:
+To stop workers from claiming jobs from a specific queue without shutting the workers down, such as during maintenance, pause the queue. Specify `connection:queue`, or pass only the queue name to target the default connection:
 
 ```shell
 cargo run -- queue:pause database:emails
 cargo run -- queue:pause emails
 ```
 
-The workers finish the jobs they're running, then leave the paused queue's jobs waiting. To resume the queue, run `queue:continue`:
+Workers finish any jobs already running and leave new jobs on the paused queue untouched until you resume it with `queue:continue`:
 
 ```shell
 cargo run -- queue:continue database:emails
 ```
 
-`queue:pause --all` pauses every queue on every connection, and `queue:continue --all` resumes them. Like `queue:restart`, pauses reach the workers through your default cache store.
+Pass `--all` to `queue:pause` or `queue:continue` to pause or resume every queue across all connections. Like `queue:restart`, pause state is shared through your default cache store.
 
 <a name="counting-jobs"></a>
 ### Counting jobs
 
-To see how far behind your workers are, count a queue's jobs with the queue manager's `sizes` method, such as in a scheduled task that alerts you when a queue backs up:
+To monitor queue depth, call `sizes` on the queue manager, such as from a scheduled health check that alerts you when a queue backs up:
 
 ```rust
 use laravel::queue;
@@ -1175,27 +1249,32 @@ if let Some(sizes) = queue::manager().sizes("database", "emails").await? {
 }
 ```
 
-`pending` counts the jobs a worker can take now, `delayed` the jobs waiting out a delay, and `reserved` the jobs that workers are running. `sizes` returns `None` for a driver that can't count its jobs. On SQS, the counts are estimates.
+`pending` reports jobs ready to run, `delayed` reports jobs waiting out a delay, and `reserved` reports jobs currently being processed. `sizes` returns `None` for drivers that do not support queue depth queries, and SQS counts are approximate.
 
 <a name="failed-jobs"></a>
 ## Failed jobs
 
-Things don't always go as planned. When a job fails for good, the worker keeps it in the `failed_jobs` table. The `queue:failed` command lists those jobs, the most recent first:
+Things don't always go as planned. When a job fails permanently, Laravel records it in the `failed_jobs` table. Run `queue:failed` to inspect failed jobs, ordered with the most recent first:
 
 ```shell
 cargo run -- queue:failed
 ```
 
-To run a failed job again, pass its ID to `queue:retry`, or pass `all` to retry every failed job. The job goes back onto its connection and queue with all its tries:
+To retry a failed job, pass its ID to `queue:retry`, or pass `all` to retry every failed job. Retried jobs are pushed back onto their original connection and queue with a fresh attempt count:
 
 ```shell
 cargo run -- queue:retry 0199f3c2-5b8d-7f3e-9a16-2d4b8e0c7f53
 cargo run -- queue:retry all
 ```
 
-To delete a failed job, pass its ID to `queue:forget`. `queue:flush` deletes every failed job, or with `--hours=48`, only the jobs that failed more than 48 hours ago. You may schedule it to keep the table small.
+To delete a single failed job, pass its ID to `queue:forget`. To clear the entire table, run `queue:flush`, or pass `--hours=48` to delete only jobs that failed more than 48 hours ago. You can schedule `queue:flush` to keep the table manageable:
 
-To delete the jobs waiting on a queue, use `queue:clear`, which takes a connection and a `--queue`:
+```shell
+cargo run -- queue:forget 0199f3c2-5b8d-7f3e-9a16-2d4b8e0c7f53
+cargo run -- queue:flush --hours=48
+```
+
+To delete all pending jobs from a queue, run `queue:clear`:
 
 ```shell
 cargo run -- queue:clear redis --queue=emails
@@ -1204,10 +1283,11 @@ cargo run -- queue:clear redis --queue=emails
 <a name="events"></a>
 ## Events
 
-The worker dispatches [events](events.md) in `laravel::queue::events` as it runs jobs. `JobProcessed` fires after each attempt and includes the outcome and duration; `JobFailed` fires when a job fails permanently and includes the error. For example, this listener logs a warning when a job takes longer than 30 seconds:
+Workers dispatch [events](events.md) in `laravel::queue::events` as they process jobs. `JobProcessed` fires after each attempt with its outcome and duration, while `JobFailed` fires when a job fails permanently and includes the error. For example, this listener logs a warning whenever a job takes longer than 30 seconds:
 
 ```rust
 use laravel::event::{Event, listener};
+use laravel::prelude::*;
 use laravel::queue::events::JobProcessed;
 
 #[listener]
@@ -1220,16 +1300,16 @@ pub async fn warn_about_slow_jobs(event: Event<JobProcessed>) -> laravel::Result
 }
 ```
 
-Failed jobs already go to your [exception reporting](errors.md#reporting-errors), so listen for `JobFailed` when you need to do more, such as to tell a team. To tell a timeout apart from other errors, check `event.error.is::<JobTimedOut>()`.
+Because failed jobs are already reported to your [exception handler](errors.md#reporting-errors), listen for `JobFailed` when you want custom handling such as alerting your team. To distinguish timeouts from other failures, check `event.error.is::<JobTimedOut>()`.
 
-The `sync` connection and `dispatch_sync` don't dispatch these events.
+The `sync` connection and `dispatch_sync` do not dispatch these events.
 
 <a name="writing-a-driver"></a>
 ## Writing a driver
 
-A package may keep jobs somewhere else, such as Beanstalkd, by adding a driver. A driver implements the `Driver` trait, which pushes and reserves jobs, and the `ReservedJob` trait, which deletes or releases a job that a worker reserved. The worker handles retries, timeouts, and failed jobs, so a driver only stores jobs and hands them out. The `Driver` trait's Rustdoc shows a full example and the rules each method follows.
+Packages can support additional queue backends, such as Beanstalkd, by registering a custom driver. Implement the `Driver` trait to push and reserve jobs, and `ReservedJob` to delete or release reserved jobs. Laravel's worker handles retries, timeouts, and failed job recording automatically, so a driver only manages job storage and reservation. See the `Driver` trait's Rustdoc for a complete implementation example and contract details.
 
-Register the driver by name in your service provider's `register` method:
+Register your driver by name in a service provider's `register` method:
 
 ```rust
 use laravel::container::Registrar;
@@ -1246,33 +1326,34 @@ impl ServiceProvider for BeanstalkdServiceProvider {
 }
 ```
 
-Then point a [connection of your own](#defining-your-own-connections) at it, with settings of the driver's own type if it needs any:
+Then configure a [custom connection](#defining-your-own-connections) referencing that driver, passing any custom settings your driver expects:
 
 ```rust
 use laravel::config::queue::ConnectionConfig;
 
 queue.add_connection(
     "beanstalkd",
-    ConnectionConfig::custom("beanstalkd").queue("emails").settings(BeanstalkdSettings { host: "127.0.0.1:11300".into() }),
+    ConnectionConfig::custom("beanstalkd")
+        .queue("emails")
+        .settings(BeanstalkdSettings { host: "127.0.0.1:11300".into() }),
 );
 ```
 
 <a name="testing"></a>
 ## Testing
 
-When you test code that dispatches jobs, you'll usually check that it dispatched the right job without running the job, then test the job on its own.
+When testing code that dispatches jobs, you typically want to verify that the right job was queued without executing it, and then test the job's logic independently.
 
-Tests run every job on the `sync` connection, even a job, chain, batch, or queued mail or notification that names another connection. A job that you don't fake runs as soon as it's dispatched. To test against a real queue, set `QUEUE_CONNECTION` in the test, and every job goes there instead.
+In tests, Laravel routes all jobs to the `sync` connection by default, even when a job, chain, batch, or queued notification specifies another connection. Unless you fake the queue, dispatched jobs execute immediately. To test against a real queue backend, override `QUEUE_CONNECTION` in your test configuration.
 
 <a name="faking-the-queue"></a>
 ### Faking the queue
 
-Call `queue::fake()` to record dispatched jobs without pushing or running them, then make assertions on the handle it returns:
+Call `queue::fake()` to intercept dispatched jobs without pushing or executing them, then assert against the returned fake:
 
 ```rust
 use laravel::queue;
 use laravel::testing::prelude::*;
-use serde_json::json;
 
 #[laravel::test]
 async fn uploading_a_podcast_queues_it_for_processing(app: Application) {
@@ -1282,27 +1363,30 @@ async fn uploading_a_podcast_queues_it_for_processing(app: Application) {
 
     queue.assert_pushed::<ProcessPodcast>();
     queue.assert_pushed_times::<ProcessPodcast>(1);
-    queue.assert_pushed_where::<ProcessPodcast>(|job| job.podcast_id == 1 && job.queue() == "default");
+
+    queue.assert_pushed_where::<ProcessPodcast>(|job| {
+        job.podcast.title == "Episode 1" && job.queue() == "default"
+    });
 }
 ```
 
-The predicate receives the job, along with its `id()`, `connection()`, `queue()`, and `delay()`. `connection()` is the connection the dispatch named, though the fake doesn't push the job there. `delay()` compares equal to a span, as in `job.delay() == 10.minutes()`. The fake also has `assert_not_pushed::<T>()`, `assert_not_pushed_where`, and `assert_nothing_pushed()`.
+The predicate receives the deserialized job along with `id()`, `connection()`, `queue()`, and `delay()`. `connection()` reflects the connection requested at dispatch, and `delay()` compares directly with duration spans such as `job.delay() == 10.minutes()`. You can also assert with `assert_not_pushed::<T>()`, `assert_not_pushed_where`, and `assert_nothing_pushed()`.
 
-The fake records jobs dispatched inside a transaction once it commits. It stores each job and checks that the job reads back, as the queue would, so a job that the queue can't read back fails the test. The predicate sees the job as a worker would, so a model field such as `job.user` holds the user you dispatched, without its relationships, and needs no database.
+The fake respects database transactions and records jobs only after commit. It also round-trips each job through serialization so serialization bugs fail your test immediately. Model fields such as `job.user` are preserved without relationships and do not require database access inside the predicate.
 
-To fake only some jobs, select them with `only`, or fake every job except some with `except`. The others dispatch as usual:
+To fake only specific job types, or fake everything except certain jobs, chain `only` or `except`. Unfaked jobs dispatch normally:
 
 ```rust
 let queue = queue::fake().only::<ProcessPodcast>();
 let queue = queue::fake().except::<SendInvoice>();
 ```
 
-The fake stays active while its handle is alive.
+The fake remains active until its handle is dropped.
 
 <a name="testing-a-job"></a>
 ### Testing a job
 
-To test a job's `handle`, run one attempt with `app.job(..)`, and assert how it ended. This test checks that the [`ProcessPodcast` job](#releasing-deleting-and-failing) waits for a podcast that's still uploading:
+To test a job's `handle` method directly, execute a single attempt with `app.job(..)` and assert on the outcome. For example, this test verifies that `ProcessPodcast` releases itself when the upload has not finished:
 
 ```rust
 use laravel::model::create;
@@ -1312,7 +1396,7 @@ use laravel::testing::prelude::*;
 async fn uploading_podcasts_are_released(app: Application) -> laravel::Result<()> {
     let podcast = create!(Podcast { title: "Episode 1", uploaded: false }).await?;
 
-    app.job(ProcessPodcast { podcast_id: podcast.id })
+    app.job(ProcessPodcast { podcast })
         .await
         .assert_released_after(30.seconds());
 
@@ -1320,12 +1404,12 @@ async fn uploading_podcasts_are_released(app: Application) -> laravel::Result<()
 }
 ```
 
-The job runs through its [middleware](#job-middleware), as a worker would run it. `attempt(n)` sets the run number that `attempt.number()` reports. The result has `assert_succeeded`, `assert_released`, `assert_released_after`, `assert_deleted`, `assert_failed`, and `assert_failed_with::<E>()`, which checks the error's type. A test attempt doesn't retry the job or run its `failed` hook.
+The job runs through its [middleware](#job-middleware) as it would on a worker. Call `attempt(n)` to simulate a specific retry count for `attempt.number()`. Available outcome assertions include `assert_succeeded`, `assert_released`, `assert_released_after`, `assert_deleted`, `assert_failed`, and `assert_failed_with::<E>()`. Test attempts run once without retrying or invoking `failed`.
 
 <a name="testing-chains"></a>
 ### Testing chains
 
-The [queue fake](#faking-the-queue) records the first job of a chain, together with the rest of the chain. `assert_chained` takes the chain's job types as a tuple, in order:
+The [queue fake](#faking-the-queue) records each chain alongside its first job. Use `assert_chained` with a tuple of job types to verify the chain's order:
 
 ```rust
 let queue = queue::fake();
@@ -1335,7 +1419,7 @@ app.post("/orders/42/ship").await.assert_redirect();
 queue.assert_chained::<(ShipOrder, RecordShipment, UpdateInventory)>();
 ```
 
-To check the data of the chained jobs, call `chain()` on the job in `assert_pushed_where`. Its `get::<T>(index)` reads the job at that position:
+To inspect the payloads of subsequent jobs in the chain, call `chain().get::<T>(index)` inside `assert_pushed_where`:
 
 ```rust
 queue.assert_pushed_where::<ShipOrder>(|job| {
@@ -1343,10 +1427,10 @@ queue.assert_pushed_where::<ShipOrder>(|job| {
 });
 ```
 
-To test a job that [adds to its chain](#adding-jobs-to-the-chain), run it with [`app.job(..)`](#testing-a-job). The result's `chain()` lists the jobs it added, without running them:
+To test a job that [dynamically modifies its chain](#adding-jobs-to-the-chain), run it with [`app.job(..)`](#testing-a-job) and inspect `result.chain()`:
 
 ```rust
-let result = app.job(ProcessPodcast { podcast_id: 42 }).await;
+let result = app.job(ProcessPodcast { podcast }).await;
 
 result.assert_succeeded();
 assert_eq!(result.chain().names(), [TranscribePodcast::NAME]);
@@ -1355,7 +1439,7 @@ assert_eq!(result.chain().names(), [TranscribePodcast::NAME]);
 <a name="testing-batches"></a>
 ### Testing batches
 
-The [queue fake](#faking-the-queue) records each batch you dispatch, without storing it or running its jobs. Assert on the batch with `assert_batched`:
+The [queue fake](#faking-the-queue) intercepts dispatched batches without writing to the batch tables or executing their jobs. Assert on dispatched batches with `assert_batched`:
 
 ```rust
 let queue = queue::fake();
@@ -1369,27 +1453,30 @@ queue.assert_batched(|batch| {
 });
 ```
 
-The predicate's batch also has `then()`, `catch()`, and `finally()`, which list its callbacks, and `allows_failures()`. `queue.assert_nothing_batched()` checks that no batch was dispatched.
+Inside the predicate, you can also inspect `then()`, `catch()`, `finally()`, and `allows_failures()`. Call `queue.assert_nothing_batched()` to verify no batches were dispatched.
 
-The fake doesn't call the batch's callbacks, so test a callback on its own with `app.callback`, and await the method to call. The callback gets a batch of one job, as it would look at that point, and `total_jobs`, `failed_jobs`, and similar methods change it:
+Because the fake does not execute batch callbacks, you can test callbacks directly with `app.callback`. By default, the callback receives a synthetic single-job batch, which you can customize with `total_jobs`, `failed_jobs`, and related builders:
 
 ```rust
 app.callback(ImportFinished { import_id: 7 }).total_jobs(3).then().await?;
 ```
 
-To test a job that adds jobs to its batch or cancels it, run it with `app.job(..).in_batch()`. The result's `added_to_batch()` lists the jobs it added, and `assert_batch_cancelled()` checks that it cancelled the batch.
+To test a job that adds jobs to its batch or cancels it, execute it with `app.job(..).in_batch()` and assert with `added_to_batch()` or `assert_batch_cancelled()`.
 
 <a name="testing-the-worker"></a>
 ### Testing the worker
 
-To test jobs end to end, create the jobs table in your test database, dispatch jobs to the `database` connection, and run the worker until the queue is empty:
+For end-to-end queue tests, create the jobs table in your test database, dispatch jobs to the `database` connection, and run the worker with `--stop-when-empty`:
 
 ```rust
+use laravel::model::create;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn imported_podcasts_are_processed(app: Application) -> laravel::Result<()> {
-    ProcessPodcast { podcast_id: 42 }.dispatch().on_connection("database").await?;
+    let podcast = create!(Podcast { title: "Episode 1" }).await?;
+
+    ProcessPodcast { podcast }.dispatch().on_connection("database").await?;
 
     app.command("queue:work database --stop-when-empty").await.assert_successful();
 
@@ -1397,4 +1484,4 @@ async fn imported_podcasts_are_processed(app: Application) -> laravel::Result<()
 }
 ```
 
-The worker reads the application's clock, so after a failure you may [travel](testing.md#time-travel) past the job's backoff and run the worker again.
+Because the worker uses Laravel's application clock, you can [travel forward in time](testing.md#time-travel) past a job's backoff delay and invoke the worker again to test retries.

@@ -16,7 +16,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Almost every application works with dates. A post shows when it was published, an invitation expires after a week, and a trial ends 30 days after sign-up. Laravel re-exports the [Jiff](https://docs.rs/jiff) date library as `laravel::time`, so you don't need a separate dependency. Jiff converts between timezones, accounts for daylight saving time, and adds months and days by the calendar, so a month after January 31 is the end of February.
+A post shows when it was published, an invitation expires after a week, and a trial ends 30 days after sign-up. Laravel re-exports the [Jiff](https://docs.rs/jiff) date library as `laravel::time`, so you don't need a separate dependency. Jiff converts between timezones, accounts for daylight saving time, and adds months and days by the calendar, so a month after January 31 is the end of February.
 
 You'll mostly use three of its types:
 
@@ -75,7 +75,7 @@ Jiff's documentation lists [every directive](https://docs.rs/jiff/latest/jiff/fm
 <a name="dates-in-views"></a>
 ### Dates in views
 
-In [templates](templates.md), the `date` filter formats a date with the same directives, and the `for_humans` filter says how long ago or until it is, as [`for_humans`](#the-time-between-dates) does in Rust. Without a format, `date` shows a date such as `October 5, 2026`. Dates display in UTC unless you pass a `tz`:
+In [templates](templates.md), the `date` filter formats a date with the same directives, and the `for_humans` filter formats a relative time string matching [`for_humans`](#the-time-between-dates) in Rust. Without a format, `date` renders dates like `October 5, 2026`. Dates display in UTC unless you pass a `tz`:
 
 ```html
 <time datetime="{{ post.created_at }}">{{ post.created_at|date }}</time>   {# October 5, 2026 #}
@@ -120,7 +120,7 @@ now.round(Unit::Minute)?;
 To check whether a date has passed, use `is_past`, or `is_future` for one that hasn't come yet. Both compare with `laravel::now()`. This handler sends users to the billing page once their 30-day trial is over:
 
 ```rust
-use laravel::auth::Authenticated;
+use laravel::prelude::*;
 
 pub async fn show(user: Authenticated<User>) -> laravel::Result<Response> {
     if user.created_at.plus(30.days()).is_past() {
@@ -152,7 +152,7 @@ let days_left = laravel::now().timestamp().diff_in_days(&trial_ends_at);
 
 For a span in several units, such as 2 hours and 30 minutes, use Jiff's `until` and `since`.
 
-`for_humans` says how long ago or until a date is, in words:
+`for_humans` formats a date as a human-readable relative string:
 
 ```rust
 user.created_at.for_humans();                   // 3 minutes ago
@@ -228,7 +228,7 @@ let recent: Vec<Post> = db::table("posts")
     .await?;
 ```
 
-Jiff's types support Serde. A `Timestamp` serializes as RFC 3339 text, such as `"2026-10-05T19:30:00Z"`, so it round-trips cleanly through JSON and [Inertia](inertia.md) props. To learn how each database engine stores dates and timestamps, check out [dates, timestamps, and decimals](database.md#dates-timestamps-and-decimals) in the database guide.
+Jiff's types support Serde. A `Timestamp` serializes as RFC 3339 text, such as `"2026-10-05T19:30:00Z"`, so it round-trips through JSON and [Inertia](inertia.md) props. To learn how each database engine stores dates and timestamps, check out [dates, timestamps, and decimals](database.md#dates-timestamps-and-decimals) in the database guide.
 
 <a name="testing"></a>
 ## Testing

@@ -31,7 +31,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Most of an application's database work is reading and writing rows: listing the newest posts, counting a user's orders, marking a batch of records as archived. The query builder lets you write those queries as Rust method calls and get typed rows back. Laravel writes the SQL for your connection's database, binds every value as a parameter, and runs it. The same query works on PostgreSQL, MySQL, MariaDB, and SQLite, and it uses the same connections, read replicas, and transactions as [raw queries](database.md#raw-queries). [Models](models.md) build on it, so the reads, updates, and deletes on this page work on a model query too.
+Most database interactions come down to reading and writing rows: listing recent posts, counting orders, or archiving inactive records. The query builder lets you build these queries fluently in Rust and decode typed rows back. Laravel generates the SQL for your active database driver, binds all values as parameters, and runs the query across PostgreSQL, MySQL, MariaDB, and SQLite using the same connections, read replicas, and transactions as [raw queries](database.md#raw-queries). Because [models](models.md) build on the query builder, the reads, updates, and deletes on this page apply to model queries as well.
 
 Start a query with `db::table`, add clauses, and finish with a method that runs it. This handler lists the ten most recent active users:
 
@@ -82,7 +82,7 @@ A query maps its rows with [`db::FromRow`](database.md#mapping-rows-to-structs),
 | `pluck::<T>(column)` | One column of every row, as `Vec<T>` |
 | `exists()` | Whether any row matches |
 
-Give the row type with a type annotation or a turbofish, such as `first::<User>()`:
+Specify the row type with a type annotation or turbofish, such as `first::<User>()`:
 
 ```rust
 let user: Option<User> = db::table("users").find(42).await?;
@@ -163,7 +163,7 @@ while let Some(users) = pages.try_next().await? {
 }
 ```
 
-The query must select the key column. To walk the keys from highest to lowest, pass `col("id").desc()` instead of `"id"`. `lazy_by_id` takes the same arguments and hands you one row at a time, while still fetching a page per query:
+The query must select the key column. To iterate from highest to lowest key, pass `col("id").desc()` instead of `"id"`. `lazy_by_id` takes the same arguments and yields one row at a time while still querying one page at a time:
 
 ```rust
 let mut newest_first = db::table("users").lazy_by_id::<User>(500, col("id").desc());
@@ -206,7 +206,7 @@ Laravel quotes every table and column name, so a name can never run as SQL.
 <a name="comparing-columns-and-values"></a>
 ### Comparing columns and values
 
-`filter` keeps the rows that meet a condition. Build a condition with `col` and a comparison method:
+`filter` restricts the query to rows matching a condition. Build conditions using `col` and a comparison method:
 
 ```rust
 db::table("users").filter(col("votes").ge(100));
@@ -230,7 +230,7 @@ db::table("posts").filter(col("updated_at").gt(col("created_at")));
 
 `like` matches a pattern, ignoring case with each database's default settings. Comparing with `None`, such as an `Option` field that holds nothing, writes `is null`.
 
-When case matters, such as for coupon codes, use `like_case_sensitive`. It tells `SUMMER25` from `summer25` on every database, whatever the column's collation:
+When case matters, such as for coupon codes, use `like_case_sensitive`. It distinguishes `SUMMER25` from `summer25` on every database regardless of the column's collation:
 
 ```rust
 db::table("coupons").filter(col("code").like_case_sensitive("SUMMER%"));
@@ -259,7 +259,7 @@ select * from "posts" where "published" = $1 and ("status" = $2 or ("votes" >= $
 
 Each `filter` call adds a condition that must also hold, in its own parentheses. An `or` in one call can't loosen a condition from another, so a filter that a shared function adds later always applies.
 
-A condition is a value, so you may name it, pass it to a function, and build it in a loop. `db::any` and `db::all` combine a list of conditions, and `filter` skips `None` values, making it straightforward to build search forms with optional filters:
+A condition is a value, so you may name it, pass it to a function, and build it in a loop. `db::any` and `db::all` combine a list of conditions, and `filter` skips `None` values, which is handy when building search forms with optional filters:
 
 ```rust
 use laravel::db::{self, Condition, col};
@@ -437,7 +437,7 @@ let articles = db::table("articles").filter(search.clone()).order_by(search).lim
 
 The columns need a full-text index on exactly the searched columns. Create it in a migration with [`table.full_text`](schema.md#creating-indexes), such as `table.full_text(["title", "body"])`.
 
-A method on the search changes how the database reads the terms:
+You can customize how the database parses search terms using these methods:
 
 | Method | Database | Terms |
 | --- | --- | --- |
@@ -457,7 +457,7 @@ MySQL can't search rows that aren't committed yet, so a test that inserts rows i
 <a name="vector-similarity"></a>
 ### Vector similarity
 
-Vector search finds rows by meaning rather than exact word matches. Store a vector embedding for each row (such as an embedding returned by an AI model) and query for the rows closest to a target embedding. Vector queries run on PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension and on MariaDB 11.7 or later.
+Vector search finds rows by meaning rather than exact word matches. Store a vector embedding for each row, such as an embedding returned by an AI model, and query for the rows closest to a target embedding. Vector queries run on PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension and on MariaDB 11.7 or later.
 
 To store an embedding, wrap it in `db::vector`:
 
@@ -472,7 +472,7 @@ db::table("documents")
     .await?;
 ```
 
-`similar_to(column, embedding, min_similarity)` keeps the rows whose similarity to the embedding is at least `min_similarity`, and orders the most similar first. Similarity runs from 0 to 1, where 1 means the same meaning:
+`similar_to(column, embedding, min_similarity)` filters to rows whose similarity to the embedding is at least `min_similarity`, ordering the closest matches first. Similarity scores range from 0 to 1, where 1 represents an exact match:
 
 ```rust
 #[derive(db::FromRow)]
@@ -527,7 +527,7 @@ let direction: Direction = "desc".parse()?;
 db::table("users").order_by(col("name").order(direction));
 ```
 
-`group_by` groups rows, and `having` keeps the groups that meet a condition. Write the aggregate in `having` again rather than its alias, because PostgreSQL can't refer to an alias there:
+`group_by` groups rows, and `having` filters grouped results. Repeat the aggregate expression in `having` rather than referencing its alias, because PostgreSQL does not allow column aliases in `HAVING` clauses:
 
 ```rust
 let busy_days = db::table("orders")
@@ -699,7 +699,7 @@ db::table("flights")
     .await?;
 ```
 
-The identifying columns need a unique index. To compute the update from the existing row, pass `values!` as the third argument, and use `db::excluded(column)` for the incoming value. Prefix the existing row's columns with the table name, so PostgreSQL can tell them apart from the incoming ones:
+The identifying columns require a unique index. To compute updated values from the existing row, pass `values!` as the third argument and reference incoming values with `db::excluded(column)`. Qualify existing columns with the table name so PostgreSQL can distinguish them from incoming values:
 
 ```rust
 db::table("page_views")
@@ -714,7 +714,7 @@ db::table("page_views")
 <a name="updates"></a>
 ## Updates
 
-`update` changes the matching rows and returns how many changed. Values are expressions, so they may refer to columns:
+`update` modifies matching rows and returns the number of affected rows. Values accept column expressions as well as literals:
 
 ```rust
 db::table("users")
@@ -753,7 +753,7 @@ db::table("sessions").truncate().await?;
 <a name="connections-and-transactions"></a>
 ## Connections and transactions
 
-`db::table` runs on the default connection. To use another connection, name it:
+`db::table` uses your default connection unless you target another with `connection`:
 
 ```rust
 let signups = db::table("events")
@@ -813,7 +813,7 @@ db::transaction(async |_| {
 
 Locking queries always read from the writer. SQLite has no row locks, but it allows only one writer at a time, so retry its transactions with [`db::transaction_with_attempts`](database.md#retrying-concurrency-failures).
 
-Normally a query waits for rows that another transaction has locked. `skip_locked()` leaves those rows out instead, which lets several workers each claim different rows from one table, as a job queue does. `no_wait()` fails the query right away. They need MySQL 8.0, or MariaDB 10.6 for `skip_locked`:
+By default, a locking query waits until conflicting locks are released. Call `skip_locked()` to omit rows locked by other transactions, which is useful when multiple workers claim jobs from a shared table, or call `no_wait()` to fail immediately when a row is locked. Both require MySQL 8.0, or MariaDB 10.6 for `skip_locked`:
 
 ```rust
 let next: Option<i64> = db::table("exports")

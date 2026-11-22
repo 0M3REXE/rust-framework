@@ -48,7 +48,7 @@ impl From<&User> for Address {
 }
 ```
 
-Verification needs three routes for logged-in users: a notice page that asks the user to check their inbox, a form that sends a new link, and the route the link opens. Throttle the last two, so nobody can use the form to flood a user's inbox or try links over and over. Give each throttle its own [bucket](rate-limiting.md#throttling-routes), so a user who asks for a few new links can still open one:
+Email verification requires three routes behind `Authenticate`: a notice page prompting the user to check their inbox, a route to resend the verification email, and the route that handles clicking the verification link. Throttle the resend and verify routes with separate [buckets](rate-limiting.md#throttling-routes) to prevent inbox flooding and brute-force attempts while allowing users who request a new link to open it immediately:
 
 ```rust
 use laravel::auth::Authenticate;
@@ -92,7 +92,11 @@ pub struct SignUp {
     password: Password,
 }
 
-pub async fn sign_up(auth: Auth<User>, verification: EmailVerification<User>, Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
+pub async fn sign_up(
+    auth: Auth<User>,
+    verification: EmailVerification<User>,
+    Valid(form): Valid<SignUp>,
+) -> laravel::Result<Redirect> {
     let user = create!(User { name: &form.name, email: &form.email, password: &form.password }).await?;
 
     auth.login(&user).await?;
@@ -153,11 +157,11 @@ pub async fn verify(verification: EmailVerification<User>) -> laravel::Result<Re
 
 `verify` checks that the link hasn't been changed or expired, and that it was sent to the logged-in user at their current address. Then it sets the user's `email_verified_at` to now, and returns the user. A user who opens the same link twice gets the same result.
 
-`verify` fails in these cases:
+`verify` rejects invalid requests in three cases:
 
-- A guest gets a redirect to the login page. Once they log in, `Redirect::intended` brings them back to the link.
-- An expired or changed link gets a `403` with an [`InvalidSignature`](urls.md#responding-to-invalid-signed-routes) error.
-- A link for another user, or for an address the user no longer has, gets a `403` with an `InvalidVerificationLink` error.
+- Guests are redirected to the login page; after signing in, `Redirect::intended` returns them to the verification link.
+- Expired or tampered links return a `403` with [`InvalidSignature`](urls.md#responding-to-invalid-signed-routes).
+- Links belonging to another user or an outdated email address return a `403` with `InvalidVerificationLink`.
 
 You may [render](errors.md#rendering-errors) either error as a page that offers a new link.
 
@@ -213,7 +217,7 @@ Links sent to the old address stop working, because each link works only while t
 <a name="customizing-the-verification-email"></a>
 ## Customizing the verification email
 
-The verification email is `laravel::auth::VerificationEmail` using the subject "Verify your email address" and the [mail components](mail.md#mail-components). To customize its wording or layout, copy `resources/views/auth/verify-email.html` to `resources/views/vendor/laravel/auth/verify-email.html` in your application and edit it. The template receives `url` (the signed link) and `minutes` (the expiration window).
+The verification email is `laravel::auth::VerificationEmail` using the subject "Verify your email address" and the [mail components](mail.md#mail-components). To customize its wording or layout, copy `resources/views/auth/verify-email.html` to `resources/views/vendor/laravel/auth/verify-email.html` in your application and edit it. The template receives `url` for the signed link and `minutes` for the expiration window.
 
 To send a [mailable](mail.md#writing-mailables) of your own, build the link with `url`, and queue your mailable wherever you would call `send_link`. This `VerifyYourEmail` mailable greets the user by name, and renders `resources/views/mail/verify-your-email.html`:
 

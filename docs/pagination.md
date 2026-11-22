@@ -27,12 +27,13 @@ Your users table may start with a dozen rows, but a list of every user soon grow
 <a name="paginating-query-results"></a>
 ### Paginating query results
 
-To paginate a query, call `paginate` with the number of rows you want on each page. It sets the query's limit and offset from the request's `page` parameter. Order the query, so each row appears on exactly one page. This handler responds with 15 subscribers a page, as JSON:
+To paginate a query, call `paginate` with the number of items per page. Laravel derives the limit and offset from the request's `page` query parameter. Always apply an explicit `order_by` so rows stay on consistent pages across requests. This handler returns 15 subscribers per page as JSON:
 
 ```rust
 use laravel::db;
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
+use serde::Serialize;
 
 #[derive(db::FromRow, Serialize)]
 pub struct Subscriber {
@@ -114,13 +115,13 @@ let posts = Post::query()
     .await?;
 ```
 
-The two kinds of query show the difference. On page 500, `paginate` asks the database to skip 7,485 rows:
+Comparing the generated SQL shows the difference. On page 500, `paginate` forces the database to scan and discard 7,485 rows:
 
 ```sql
 SELECT * FROM posts ORDER BY created_at DESC, id DESC LIMIT 15 OFFSET 7485
 ```
 
-`cursor_paginate` asks for the rows after the last one it showed, which an index on the ordered columns finds directly. It fetches one extra row to learn whether there's a next page:
+By contrast, `cursor_paginate` queries directly for rows after the previous page's cursor, taking advantage of an index on the ordered columns. It fetches one extra row to determine whether another page exists:
 
 ```sql
 SELECT * FROM posts
@@ -129,24 +130,25 @@ ORDER BY created_at DESC, id DESC
 LIMIT 16
 ```
 
-We recommend cursor pagination for feeds, infinite scroll, and large tables. It links only to the previous and next pages, so use `paginate` when your page shows numbered links.
+We recommend cursor pagination for feeds, infinite scroll, and large tables. Because it provides only previous and next links, use `paginate` when your UI requires numbered page links.
 
-Order by columns that together hold a different value for each row, such as a timestamp followed by the key. A model query without an `order_by` pages by its key. The ordered columns can't hold NULL, and a query from `db::table` must select them, because the paginator reads each page's cursor from its last row. The request carries the cursor in its `cursor` query parameter.
+Order by a combination of columns that uniquely identifies every row, such as a timestamp followed by the primary key. Model queries without an `order_by` default to ordering by their primary key. Ordered columns must be non-nullable, and `db::table` queries must select them so the paginator can construct the cursor from the final row. The incoming request carries the cursor in its `cursor` query parameter.
 
 <a name="customizing-pagination-urls"></a>
 ### Customizing pagination URLs
 
-Page URLs use the current request's URL and add the page, as in `https://example.com/users?page=2`. They leave out the request's other query parameters, so a link to page 2 of a search drops the search. To keep the whole query string, such as a search and a sort order, call `with_query_string`:
+By default, pagination URLs inherit the current request path and append only the `page` parameter, such as `https://example.com/users?page=2`. Other query parameters are omitted, so navigating to page 2 drops active search or sort filters. Call `with_query_string` to preserve the entire query string:
 
 ```rust
 let users = User::query().order_by(User::name).paginate(15).await?.with_query_string();
 ```
 
-To keep only the parameters you read, pass them to `appends`. It takes key-value pairs, such as `[("view", "grid")]`, or a struct, such as the filters you read from the request, and leaves out `None` values. Mark the filters [`lenient`](validation.md#lenient-input). Then a bad value from an old bookmark, such as `?sort=bogus`, drops that one filter instead of redirecting away from the list:
+To preserve only specific parameters, pass them to `appends`. It accepts key-value pairs such as `[("view", "grid")]` or a serializable struct such as your validated filters, omitting `None` fields. Marking the filter form [`lenient`](validation.md#lenient-input) ensures an invalid bookmark parameter such as `?sort=bogus` is ignored instead of redirecting away from the page:
 
 ```rust
 use laravel::inertia::{self, Response, props};
 use laravel::prelude::*;
+use serde::Serialize;
 
 #[laravel::form]
 #[derive(Serialize)]
@@ -179,7 +181,7 @@ let users = User::query().order_by(User::name).paginate(15).await?.with_path("/a
 <a name="multiple-paginators-per-page"></a>
 ### Multiple paginators per page
 
-To show two paginated lists on one page, give each its own query parameter with `page_name`, or `cursor_name` for cursor pagination. Keep the request's query string, so a link for one list doesn't reset the other:
+When rendering multiple paginated lists on the same page, assign each one a distinct query parameter with `page_name`, or `cursor_name` for cursor pagination, and call `with_query_string` so paginating one list preserves the other's position:
 
 ```rust
 let users = User::query()
@@ -205,6 +207,7 @@ A paginator reads its page from the query string. When the page comes from somew
 ```rust
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
+use serde::Deserialize;
 
 #[derive(Deserialize)]
 pub struct Search {
@@ -248,7 +251,7 @@ pub async fn index() -> laravel::Result<Json<Paginator<Subscriber>>> {
 <a name="converting-results-to-json"></a>
 ### Converting results to JSON
 
-A paginator serializes its items under `data`, beside its page numbers and URLs. Return it from a handler with `Json`. Page 2 of `paginate(15)` looks like this:
+Paginators implement `Serialize`, encoding items under `data` alongside pagination metadata and URLs. Return a paginator directly with `Json`; page 2 of `paginate(15)` serializes as follows:
 
 ```json
 {
@@ -320,9 +323,9 @@ pub async fn index() -> laravel::Result<Response> {
 }
 ```
 
-To load the next page, the component asks the server for the `posts` prop alone. Inertia runs a prop's callback only when the response includes that prop, so the request runs the posts query and skips the authors query.
+To load the next page, the component requests only the `posts` prop. Because Inertia evaluates prop closures only for requested props, scroll requests execute the posts query while skipping the authors query.
 
-`inertia::scroll(posts)` takes a paginator you already fetched. Because the handler fetches every prop before Inertia sees which ones the request asked for, each scroll request then runs every query on the page. Use `scroll` only when the page has no other props.
+`inertia::scroll(posts)` wraps an already-fetched paginator. Because eagerly evaluated props run before Inertia inspects which props were requested, prefer `scroll_with` whenever the page includes other props.
 
 On the page, wrap the items in `<InfiniteScroll>`, and set `data` to the prop's name:
 

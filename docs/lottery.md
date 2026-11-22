@@ -32,7 +32,7 @@ Every call to `draw` is a new draw, so the same user sees the survey on some vis
 <a name="session-cleanup-odds"></a>
 ### Session cleanup odds
 
-The session config's `lottery` field holds the odds that a request cleans up expired sessions. The default of 2 in 100 is fine for most applications. To change it, set the field in your session config file:
+By default, Laravel sweeps expired sessions on 2 out of every 100 requests. To customize these odds, set the `lottery` field in your session configuration file:
 
 ```rust
 // src/config/session.rs
@@ -93,4 +93,4 @@ Lottery::determine_results_normally();
 
 Each test runs with an isolated application, so calling `always_win` in one test never affects draws in tests running in parallel.
 
-`Lottery::fix` gives its results to the application's draws in order, whichever code makes them. In an HTTP test, the session middleware draws for cleanup before your handler runs, and middleware such as [`ShareFeatures`](feature-flags.md#sharing-features-with-pages) may draw too. To decide a handler's draw, use `always_win` or `always_lose`. To pin one feature's value, use [`feature::fake`](feature-flags.md#testing).
+`Lottery::fix` supplies predetermined results to draws in the order they occur across the application. In an HTTP test, session middleware draws for cleanup before your handler runs, and middleware such as [`ShareFeatures`](feature-flags.md#sharing-features-with-pages) may draw as well. To control a handler's draw reliably, use `always_win` or `always_lose`, or use [`feature::fake`](feature-flags.md#testing) to pin a specific feature flag.

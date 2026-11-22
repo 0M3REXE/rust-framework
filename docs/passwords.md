@@ -13,9 +13,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Most web applications let users reset a forgotten password. A user asks for a reset link, opens the email, and picks a new password. Laravel makes and checks the reset tokens, sends the email, and saves the new password, so your application only provides the routes and the forms. Your handlers do the rest with `Passwords<User>`, which they take as an argument.
+Laravel handles generating and verifying password reset tokens, sending reset emails, and updating user passwords through the `Passwords<User>` extractor, leaving your application to provide only the routes and forms.
 
-Before you start, set up [authentication](authentication.md), so users can log in.
+Before getting started, configure [authentication](authentication.md) so users can sign in.
 
 <a name="preparing-your-application"></a>
 ## Preparing your application
@@ -44,7 +44,7 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 
 Throttle the `POST /forgot-password` route too. Laravel ignores repeat requests for the same user, but without a limit one client could send reset emails to thousands of addresses. [Rate limiting](rate-limiting.md#throttling-routes) shows how to attach a `Throttle`.
 
-The rest of this page writes those four handlers, in a `passwords` module of your own.
+The sections below implement those four handlers inside a `passwords` module.
 
 <a name="sending-reset-links"></a>
 ## Sending reset links
@@ -67,7 +67,10 @@ pub async fn show_forgot_password() -> laravel::Result<inertia::Response> {
     inertia::render("auth/ForgotPassword", props! {})
 }
 
-pub async fn send_reset_link(passwords: Passwords<User>, Valid(form): Valid<ForgotPassword>) -> laravel::Result<Redirect> {
+pub async fn send_reset_link(
+    passwords: Passwords<User>,
+    Valid(form): Valid<ForgotPassword>,
+) -> laravel::Result<Redirect> {
     passwords.send_reset_link(&form.email).await?;
 
     Ok(Redirect::back().with("status", "If that email has an account, we've sent it a reset link."))
@@ -101,13 +104,19 @@ pub struct ResetPassword {
 }
 
 #[laravel::auth::page(reset_password)]
-pub async fn show_reset_password(Params(token): Params<String>, request: Request) -> laravel::Result<inertia::Response> {
+pub async fn show_reset_password(
+    Params(token): Params<String>,
+    request: Request,
+) -> laravel::Result<inertia::Response> {
     let email = request.query("email").unwrap_or_default();
 
     inertia::render("auth/ResetPassword", props! { "token" => token, "email" => email })
 }
 
-pub async fn reset_password(passwords: Passwords<User>, Valid(form): Valid<ResetPassword>) -> laravel::Result<Redirect> {
+pub async fn reset_password(
+    passwords: Passwords<User>,
+    Valid(form): Valid<ResetPassword>,
+) -> laravel::Result<Redirect> {
     passwords.reset(&form.email, &form.token, &form.password).await?;
 
     Ok(Redirect::route(auth::show_login, ()).with("status", "Your password has been reset."))
@@ -116,7 +125,7 @@ pub async fn reset_password(passwords: Passwords<User>, Valid(form): Valid<Reset
 
 Make the email field read-only, with `autocomplete="username"`, so a password manager saves the new password for that account.
 
-`reset` verifies the reset token, stores the new password, and returns the user. Each reset token is single-use and valid for 60 minutes. If a reset token is invalid or expired, `reset` returns a validation error on the `email` field ("This password reset token is invalid."), so display errors for that field. Like [changing a password](authentication.md#changing-a-password), a reset logs the user out on every device.
+`reset` verifies the reset token, stores the new password, and returns the user. Each reset token is single-use and valid for 60 minutes. If a reset token is invalid or expired, `reset` returns a validation error on the `email` field with the message `"This password reset token is invalid."`, so display errors for that field. Like [changing a password](authentication.md#changing-a-password), a reset logs the user out on every device.
 
 <a name="logging-in-after-a-reset"></a>
 ### Logging the user in after a reset
@@ -143,7 +152,7 @@ pub async fn reset_password(
 <a name="checking-a-link"></a>
 ### Checking a link before showing the form
 
-A user may open an expired or already-used link. To notify them before they enter a new password, call `validate` on the reset page. It returns the matching user (or `None`) without consuming the reset token:
+A user may open an expired or already-used link. To notify them before they enter a new password, call `validate` on the reset page. It returns the matching user, or `None`, without consuming the reset token:
 
 ```rust
 use laravel::auth::Passwords;
@@ -169,16 +178,19 @@ pub async fn show_reset_password(
 <a name="customizing-the-reset-email"></a>
 ## Customizing the reset email
 
-The reset email is `laravel::auth::ResetPasswordEmail` using the subject "Reset your password" and the [mail components](mail.md#mail-components). To customize its wording or layout, copy `resources/views/auth/reset-password.html` to `resources/views/vendor/laravel/auth/reset-password.html` in your application and edit it. The template receives `url` (the reset link) and `minutes` (the expiration window).
+The reset email is `laravel::auth::ResetPasswordEmail` using the subject "Reset your password" and the [mail components](mail.md#mail-components). To customize its wording or layout, copy `resources/views/auth/reset-password.html` to `resources/views/vendor/laravel/auth/reset-password.html` in your application and edit it. The template receives `url` for the reset link and `minutes` for the expiration window.
 
-To send a custom [mailable](mail.md#writing-mailables) (such as a `ResetYourPassword` email greeting the user by name), call `send_reset_link_with`. It generates a reset token and passes both the user and reset token to your closure so you can build the link and queue the email. Because each reset token is bound to the email address passed in, include that same email address in the link:
+To send a custom [mailable](mail.md#writing-mailables), such as a `ResetYourPassword` email greeting the user by name, call `send_reset_link_with`. It generates a reset token and passes both the user and reset token to your closure so you can build the link and queue the email. Because each reset token is bound to the email address passed in, include that same email address in the link:
 
 ```rust
 use laravel::auth::Passwords;
 use laravel::mail;
 use laravel::prelude::*;
 
-pub async fn send_reset_link(passwords: Passwords<User>, Valid(form): Valid<ForgotPassword>) -> laravel::Result<Redirect> {
+pub async fn send_reset_link(
+    passwords: Passwords<User>,
+    Valid(form): Valid<ForgotPassword>,
+) -> laravel::Result<Redirect> {
     passwords
         .send_reset_link_with(&form.email, async |user, token| {
             let url = laravel::url::route(show_reset_password, [("token", &token), ("email", &form.email)])?;
@@ -191,7 +203,7 @@ pub async fn send_reset_link(passwords: Passwords<User>, Valid(form): Valid<Forg
 }
 ```
 
-Because a reset token allows changing the user's password, keep it out of unencrypted storage. Queue the email via `mail::to(..).queue(..)` (which encrypts queued mail) rather than placing the reset token in a plain [queued job](queues.md).
+Because a reset token allows changing the user's password, keep it out of unencrypted storage. Queue the email via `mail::to(..).queue(..)`, which encrypts queued mail, rather than placing the reset token in a plain [queued job](queues.md).
 
 <a name="testing"></a>
 ## Testing

@@ -18,7 +18,7 @@
 
 A fresh database is empty, so a new teammate who clones your application has nothing to log in with, and every page that lists posts shows an empty state. A seeder fills the database with the rows you need to work: a user to log in as, a few dozen posts, the roles your application expects.
 
-A seeder is an async function marked `#[seeder]`. New applications keep seeders in `database/seeders`, and the default `database` seeder runs when you seed without naming one:
+A seeder is an async function annotated with `#[seeder]`. New applications place seeders in `database/seeders`, and `db:seed` runs the default `database` seeder unless you specify another:
 
 ```rust
 // database/seeders/mod.rs
@@ -103,7 +103,7 @@ pub use roles::roles;
 <a name="using-model-factories"></a>
 ### Using model factories
 
-Writing out every column of fifty users is tedious. [Model factories](factories.md) make the rows for you, with fake data that's different on every run. This seeder creates ten users, each with five published posts:
+Writing out every column of fifty users by hand is tedious. [Model factories](factories.md) generate realistic fake records for you. For example, this seeder creates ten users, each with five published posts:
 
 ```rust
 // database/seeders/posts.rs
@@ -187,7 +187,7 @@ User::first_or_create(
 .await?;
 ```
 
-Without `email` in the factory, it would give each new user a random email, and every run would create another one.
+Without overriding `email` in the factory, each run would generate a random email address and insert a duplicate user.
 
 Data that your code needs before it can run, such as a row it reads on every request, belongs in a [migration](migrations.md), which runs once per database and runs in every deploy.
 
@@ -201,7 +201,7 @@ cargo run -- db:seed
 cargo run -- db:seed posts
 ```
 
-`db:seed` prints a line for each seeder as it finishes, with how long it took:
+`db:seed` outputs each completed seeder alongside its execution time:
 
 ```text
 ◆ roles  2.1ms
@@ -237,7 +237,7 @@ cargo run -- db:seed --database=reporting
 <a name="forcing-seeding-production"></a>
 ### Forcing seeders to run in production
 
-Seeding can change or replace data, so in production `db:seed` asks before it runs. To seed without the prompt, such as in a deploy script, pass `--force`:
+Because seeding can modify or overwrite data, `db:seed` prompts for confirmation in production. Pass `--force` to run without prompting, such as in a deploy script:
 
 ```shell
 ./app db:seed roles --force

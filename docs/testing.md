@@ -89,7 +89,7 @@ cargo test
 cargo test invitations
 ```
 
-Cargo runs your tests in parallel, and `cargo nextest run` works too. Each test runs with an isolated application and (when using [`refresh_database`](#refreshing-the-database)) an isolated database, so tests never wait on each other.
+Cargo runs your tests in parallel, and `cargo nextest run` works too. Each test runs with an isolated application and, when you enable [`refresh_database`](#refreshing-the-database), an isolated database, so tests never wait on each other.
 
 <a name="configuring-your-tests"></a>
 ## Configuring your tests
@@ -589,7 +589,7 @@ For the full list of `<head>` assertions, check out [testing the head](head.md#t
 <a name="testing-errors"></a>
 ## Testing errors
 
-A response rendered for an [error](errors.md) keeps the error, so you may check the error instead of reading its page. Say your checkout handler fails with a `PaymentFailed` error of your own. `assert_error` checks the error's type, and `assert_error_where` checks its fields too:
+A response rendered for an [error](errors.md) retains the original error, so you can assert against the error type directly instead of matching HTML output. For example, suppose your checkout handler fails with a custom `PaymentFailed` error. `assert_error` checks the error type, and `assert_error_where` inspects its fields as well:
 
 ```rust
 app.post("/checkout").await.assert_payment_required().assert_error::<PaymentFailed>();
@@ -725,7 +725,7 @@ Your tests shouldn't call another site's API or run real programs, and sometimes
 
 Each `fake` function returns a handle, and the fake lasts until the handle drops. Keep the handle in a variable until your assertions are done, because `let _ = event::fake();` drops it at once and fakes nothing.
 
-To record [events](events.md#testing-events) without running their listeners, call `laravel::event::fake()`. To run one listener on its own, see [Testing a listener](events.md#testing-a-listener). Say placing an order dispatches an `OrderPlaced` event of your own:
+To record [events](events.md#testing-events) without executing their listeners, call `laravel::event::fake()`. To test an individual listener directly, see [Testing a listener](events.md#testing-a-listener). For example, suppose placing an order dispatches an `OrderPlaced` event:
 
 ```rust
 use laravel::event;
@@ -779,7 +779,7 @@ async fn deploying_reads_the_commit(app: Application) {
 <a name="swapping-services"></a>
 ## Swapping services
 
-To test code that calls an outside system of your own, such as a payment provider, swap the real [service](container.md) for a fake. Say your `Stripe` service has a `fake` constructor that records charges instead of making them. `swap` puts the fake in place of the application's service, and returns a handle for your assertions:
+To test code that interacts with an external system, such as a payment gateway, swap the real [service](container.md) for a fake. For example, suppose your `Stripe` service provides a `fake` constructor that records charges instead of hitting the network. `swap` replaces the service in the container and returns a handle for assertions:
 
 ```rust
 use laravel::testing::prelude::*;
@@ -834,7 +834,7 @@ async fn stores_are_found_near_the_address(app: Application) {
 <a name="time-travel"></a>
 ## Time travel
 
-To test what happens later, such as an invitation expiring, move your application's time forward instead of waiting. Say your invitation links work for a day:
+To test time-dependent behavior, such as an invitation expiring, advance your application's clock instead of sleeping. For example, suppose invitation links expire after 24 hours:
 
 ```rust
 use laravel::testing::prelude::*;
@@ -862,7 +862,7 @@ Each test application maintains an isolated clock, so concurrent tests never shi
 <a name="testing-without-requests"></a>
 ## Testing without requests
 
-Some of your code is easier to test by calling it than through a request. A test with an `Application` argument runs inside the application, as in [Writing tests](#unit-and-application-tests), so you may call your own code directly. To resolve a [service](container.md), call `resolve` on the application, which returns the same instance your handlers get. Say your application has a `Cart` service, whose `count` method returns the number of items in the cart:
+Some code is easier to test by invoking it directly rather than through an HTTP request. Because a test accepting `Application` runs inside the application context, you can call your own functions and resolve [services](container.md) with `app.resolve::<T>()`, returning the same instance your handlers receive. For example, suppose your application registers a `Cart` service with a `count` method:
 
 ```rust
 use laravel::testing::prelude::*;

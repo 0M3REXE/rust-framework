@@ -13,12 +13,12 @@
 
 The `laravel::hash` module hashes your users' passwords with bcrypt. Bcrypt is a great choice for passwords because you can tune how long a hash takes, and raise it as hardware gets faster. Slow is good when hashing passwords: the longer each guess takes, the longer an attacker needs to crack a stolen hash.
 
-Most applications rarely call the module directly. [Authentication](authentication.md) checks passwords when users log in and hashes them when users change them, and [`create!` and `update!`](models.md#creating-models) hash a password that fills a `PasswordHash` column. You'll call `hash::make` when you need a hash outside a model write.
+In most applications, you won't need to call this module directly. [Authentication](authentication.md) verifies and updates password hashes automatically, and [`create!` and `update!`](models.md#creating-models) hash plain passwords assigned to `PasswordHash` columns. Call `hash::make` directly when you need a hash outside a model write.
 
 <a name="configuration"></a>
 ## Configuration
 
-`BCRYPT_ROUNDS` sets bcrypt's work factor. Each extra round doubles the time a hash takes. The default of `12` is fine for most applications:
+By default, Laravel hashes passwords with a bcrypt cost factor of `12`. You can adjust the work factor with `BCRYPT_ROUNDS`, where each increment doubles the hashing time:
 
 ```ini
 BCRYPT_ROUNDS=12
@@ -107,7 +107,7 @@ To log a user in, use [`Auth::attempt`](authentication.md#attempting-a-login) in
 <a name="determining-if-a-password-needs-to-be-rehashed"></a>
 ### Determining if a password needs to be rehashed
 
-`needs_rehash` tells you when a hash was made with different rounds from your configuration. Hash the password again right after `check` accepts it, while you still have the plain text:
+`needs_rehash` returns `true` when a stored hash uses a different cost factor than your current configuration. Rehash the password right after `check` succeeds while you still have the plain text:
 
 ```rust
 use laravel::hash;

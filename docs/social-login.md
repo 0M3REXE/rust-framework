@@ -19,9 +19,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Someone trying your application for the first time may not want to make up yet another password. A **Continue with Google** button lets them sign up with an account they already have, and log back in later with one click. The `laravel::auth::social` module lets your users log in with their Google, GitHub, or Microsoft accounts. It sends the user to the provider, checks the response that comes back, and gives you the user's ID, name, and email address. You decide what to store, then log the user in with [`Auth`](authentication.md#logging-in-a-user-you-already-have), as you would after any other login.
+Letting users sign in with an existing Google, GitHub, or Microsoft account removes the friction of creating yet another password. The `laravel::auth::social` module handles the OAuth redirect, state verification, and profile lookup, returning the user's provider ID, name, and email address so your application can store whatever it needs and sign the user in with [`Auth`](authentication.md#logging-in-a-user-you-already-have).
 
-Social login keeps each login's state in the [session](session.md), so put its routes in the `web` group.
+Because social login stores OAuth state in the [session](session.md), register its routes in the `web` middleware group.
 
 <a name="configuration"></a>
 ## Configuration
@@ -245,12 +245,12 @@ Before linking an account whose email address was never verified, the handler cl
 
 Only link accounts by an email address that `verified_email` returns. It returns the address only when the provider confirmed that the user controls it. An unverified address could be anyone's. For example, the administrator of any Microsoft organization can give one of their accounts your user's email address. Linking by that address would let them log in as your user.
 
-When you need the address for something else, such as a contact address, read `profile.email`. It holds the address even when the provider didn't verify it, and its `verified` field says whether the provider did.
+When you need the email for display or contact purposes rather than account linking, read `profile.email`. It provides the address even when unverified, and `verified` indicates whether the provider confirmed ownership.
 
 <a name="when-the-user-cancels"></a>
 ### When the user cancels
 
-When the user declines on the provider's consent screen, `social::user` returns `social::Error::Denied`. Returned with `?`, it responds with a `403`. Most applications send the user back to the login page instead, by replacing the first line of the callback handler with a `match`:
+When a user declines on the provider's consent screen, `social::user` returns `social::Error::Denied`, which responds with `403` if propagated with `?`. To redirect the user back to the login page instead, match on the result in your callback handler:
 
 ```rust
 let profile = match social::user(provider).await {
@@ -260,7 +260,7 @@ let profile = match social::user(provider).await {
 };
 ```
 
-Propagate the remaining errors with `?`. `Error::InvalidState` (`403`) means the callback state does not match a login started in this session (such as re-opening an old callback URL). `Error::Provider` (`502`) means the provider returned an error or an untrusted response; Laravel reports the details to your logs.
+Propagate the remaining errors with `?`. `Error::InvalidState` returns a `403` when the callback state does not match a login started in this session, such as reopening an old callback URL. `Error::Provider` returns a `502` when the provider returns an error or an untrusted response, and Laravel logs the details automatically.
 
 <a name="access-scopes-and-optional-parameters"></a>
 ### Access scopes and optional parameters
@@ -298,7 +298,7 @@ Social login sets `state`, `scope`, `redirect_uri`, and a few other parameters i
 | `email` | `Option<Email>` | The email address, as `email.address`, and whether the provider verified it, as `email.verified` |
 | `avatar` | `Option<String>` | The URL of the user's picture, from Google and GitHub |
 | `token` | `Token` | The access token, for calling the provider's API on the user's behalf |
-| `raw` | `serde_json::Value` | Everything the provider said about the user |
+| `raw` | `serde_json::Value` | Raw claims or profile payload returned by the provider |
 
 `Token::access` holds the OAuth access token, `refresh` and `expires_at` are populated when provided, and `scopes` lists the granted scopes. If you need to call the provider's API later, store the `Token` in an encrypted column as covered in [encrypted lists and structs](encryption.md#encrypted-lists-and-structs).
 

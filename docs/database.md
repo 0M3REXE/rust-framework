@@ -32,21 +32,21 @@
 <a name="introduction"></a>
 ## Introduction
 
-Almost every web application stores its data in a database. Laravel supports PostgreSQL, MySQL, MariaDB, and SQLite, and gives you three ways to work with them: raw SQL through the `db::query!` macro, the [query builder](queries.md), and [models](models.md). All three share the connections, transactions, and read replicas this guide describes.
+Laravel supports PostgreSQL, MySQL, MariaDB, and SQLite, and gives you three ways to work with them: raw SQL through the `db::query!` macro, the [query builder](queries.md), and [models](models.md). All three share the connections, transactions, and read replicas this guide describes.
 
 Most of your application's queries will go through models and the query builder. This guide covers setting up your connections, and the raw SQL you'll write when a query is easier to say in SQL. Laravel builds its connections on [SQLx](https://github.com/launchbadge/sqlx). To create and change tables, write [migrations](migrations.md).
 
 <a name="configuration"></a>
 ## Configuration
 
-Database settings live in `src/config/database.rs`. New applications define one connection, named `postgres`. `DB_CONNECTION` names the default connection, and `DATABASE_URL` sets that connection's URL:
+Database settings live in `src/config/database.rs`. New applications define a single `postgres` connection by default. Configure the default connection name with `DB_CONNECTION` and its connection string with `DATABASE_URL`:
 
 ```ini
 DB_CONNECTION=postgres
 DATABASE_URL=postgres://postgres@127.0.0.1/laravel
 ```
 
-The URL's scheme picks the driver: `postgres://`, `mysql://`, `mariadb://`, or `sqlite:`. MySQL and MariaDB share a driver, but each accepts statements the other rejects, so use `mariadb://` for a MariaDB server. The query builder then writes MariaDB's SQL.
+Laravel selects the driver from the URL scheme: `postgres://`, `mysql://`, `mariadb://`, or `sqlite:`. Although MySQL and MariaDB share a wire protocol, their SQL syntax differs in places, so use `mariadb://` for MariaDB servers so the query builder generates MariaDB-compatible SQL.
 
 <a name="drivers"></a>
 ### Drivers
@@ -103,15 +103,15 @@ fn database(env: &Env) -> Database {
 }
 ```
 
-Each connection keeps a pool of up to 10 open connections, which is fine for most applications. When a busy application waits on the database, you may raise the default connection's limit with `DB_MAX_CONNECTIONS`. Keep the total across every server below your database's own connection limit:
+By default, each connection maintains a pool of up to 10 open connections. Under heavy concurrency, you can raise the default connection's pool size with `DB_MAX_CONNECTIONS`, keeping the combined total across all application instances below your database server's connection limit:
 
 ```ini
 DB_MAX_CONNECTIONS=20
 ```
 
-For other connections, set `max_connections` on their `ConnectionConfig`, as the `reporting` connection above does. A query waits up to 30 seconds for a connection before it fails. To return an error sooner when the database is busy or unreachable, call `acquire_timeout` on `ConnectionConfig`, as in `.acquire_timeout(5.seconds())`. `idle_timeout` and `max_lifetime` also accept durations to control how long the pool keeps idle and aged connections.
+For additional connections, configure `max_connections` directly on `ConnectionConfig`, as shown on `reporting` above. Queries wait up to 30 seconds to acquire a connection from the pool before returning an error. To adjust pool timeouts, call `acquire_timeout`, `idle_timeout`, or `max_lifetime` on `ConnectionConfig`, such as `.acquire_timeout(5.seconds())`.
 
-Laravel opens a connection the first time a query needs one, so a database that's down doesn't stop your application from booting, unless your own boot code queries it.
+Laravel opens connection pools lazily on the first query, so an unreachable database does not prevent your application from booting unless your own boot hooks query it.
 
 To run a query on a named connection, see [Using multiple connections](#driver-neutral-connections).
 
@@ -366,6 +366,8 @@ To store a custom Rust type as JSON, derive `db::Json` alongside Serde's traits.
 
 ```rust
 use laravel::db;
+use laravel::prelude::*;
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, db::Json)]
 struct Preferences {
@@ -397,6 +399,7 @@ To store an enum without fields as text, derive `db::Enum`. It uses the same nam
 
 ```rust
 use laravel::db;
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, db::Enum)]
 #[serde(rename_all = "snake_case")]
@@ -461,7 +464,7 @@ Parse decimals from strings, never from floats, so they keep every digit. SQLite
 <a name="scalars-streaming-and-multiple-results"></a>
 ### Streaming results
 
-`select` loads every row into memory, which is too much when you send a newsletter to every subscriber. To work through a large table one row at a time, use `each`, which calls an async closure for each row and stops at the first error:
+`select` loads every matching row into memory at once, which can exhaust memory when processing large tables such as a full subscriber list. To process rows one at a time, call `each` with an async closure; iteration stops immediately on the first error:
 
 ```rust
 use laravel::db;
@@ -495,7 +498,7 @@ while let Some(row) = cursor.try_next().await? {
 <a name="metadata-errors-and-escaping"></a>
 ### Handling errors
 
-Query errors are ordinary `laravel::Error` values, so `?` returns them from a handler as a `500` response. Their message leads with the database's reason, followed by the connection, the driver, and the SQL, such as ``no such table: subscribers (Connection: primary, Driver: SQLite, SQL: INSERT INTO subscribers (email) VALUES (?))``. Bound values stay out of the message, and the error points at the line of your code that built the query. To act on a specific failure, such as a duplicate email address, check the error with `db::is_unique_violation`:
+Query failures return standard `laravel::Error` values, so propagating them with `?` from a handler produces a `500` response. Each error message includes the database error, connection name, driver, and SQL query, such as `no such table: subscribers (Connection: primary, Driver: SQLite, SQL: INSERT INTO subscribers (email) VALUES (?))`. Bound values are omitted from the message, and the error tracks the call site that built the query. To handle specific constraint failures, such as a duplicate email address, inspect the error with `db::is_unique_violation`:
 
 ```rust
 use laravel::db;
@@ -519,7 +522,7 @@ pub async fn subscribe(request: Request) -> laravel::Result<Redirect> {
 <a name="transactions"></a>
 ## Transactions
 
-When you move money between two accounts, both updates must happen, or neither may. A transaction makes related writes succeed or fail together. `db::transaction` runs an async closure in a transaction on the default connection. It commits when the closure returns `Ok`, and rolls back when it returns an error:
+When transferring funds between two accounts, both updates must succeed or fail together. Use `db::transaction` to run an async closure inside a database transaction on the default connection; Laravel commits automatically when the closure returns `Ok` and rolls back on error:
 
 ```rust
 use laravel::db;
@@ -556,7 +559,7 @@ A few queries behave differently inside a transaction:
 <a name="retrying-concurrency-failures"></a>
 ### Handling deadlocks
 
-Busy applications sometimes see two transactions deadlock, and the database cancels one of them. `transaction_with_attempts` runs the whole closure again when that happens, up to the number of attempts you give it, counting the first. It also retries when a MySQL or SQLite transaction gives up waiting for a lock:
+Under high concurrency, two transactions can deadlock and cause the database to abort one of them. `transaction_with_attempts` retries the closure automatically when a deadlock or MySQL/SQLite lock wait timeout occurs, up to the total number of attempts specified:
 
 ```rust
 use laravel::db;
@@ -599,7 +602,7 @@ pub async fn place_order(user_id: i64, total: i64) -> laravel::Result<()> {
 db::transaction(async |_| place_order(1, 4_999).await).await?;
 ```
 
-When no transaction is open, the work runs right away. When the transaction rolls back, Laravel discards the work. Inside a savepoint, the work waits for the outermost transaction to commit.
+When no transaction is active, the callback runs immediately. If the transaction rolls back, Laravel discards it. Inside a nested savepoint, the callback waits until the outermost transaction commits.
 
 The work runs after the connection is released, so it may query the committed data. Its closure must own what it captures, which is why the example uses `async move`. If the work fails, `db::transaction` returns an `AfterCommitError`, but the data stays committed.
 
@@ -648,7 +651,7 @@ let totals = db::query!(reporting, "SELECT region, SUM(total) FROM sales WHERE m
     .await?;
 ```
 
-`db::default_connection()` returns the default connection. A connection is cheap to clone, and looking one up doesn't open it. Laravel doesn't translate SQL between databases, so when you write SQL for more than one, `connection.driver()` tells you which one you're talking to.
+`db::default_connection()` returns the default connection. Connection handles are cheap to clone and do not open a pool until the first query runs. Because Laravel does not translate raw SQL across database engines, you can inspect `connection.driver()` when writing database-specific SQL.
 
 <a name="scoped-default-connections"></a>
 ### Scoped default connections
@@ -709,7 +712,7 @@ database.add_connection("postgres", postgres);
 
 Laravel routes each query by the method that runs it. `select`, `select_one`, `scalar`, and cursors read from a replica. Writes, the returning methods, and every query in a transaction use the writer. Raw queries, the query builder, and models all follow these rules.
 
-Replicas can lag briefly behind the writer. With `sticky` enabled, once a request or console command writes to the connection, subsequent reads use the writer so it reads its own writes. To force a single query onto the writer (for example, to see a row written by another request), call `use_write_connection`:
+Replicas can lag briefly behind the writer. With `sticky` enabled, once a request or console command writes to the connection, subsequent reads use the writer so it reads its own writes. To force a single query onto the writer, such as reading a row written by another request, call `use_write_connection`:
 
 ```rust
 use laravel::db;
@@ -780,4 +783,4 @@ Queries you run on a native connection skip Laravel's query listeners and sticky
 <a name="testing"></a>
 ## Testing
 
-Tests that touch the database need tables to query and a clean slate each time. Call [`refresh_database`](testing.md#refreshing-the-database) in `src/testing.rs` (configured by default in new applications) so each test starts from your migrations and rolls back when it ends. To check what a request wrote, use `assert_database_has` and the other [database assertions](testing.md#database-assertions).
+Tests that touch the database need tables to query and a clean slate each time. New applications call [`refresh_database`](testing.md#refreshing-the-database) in `src/testing.rs` so each test starts from your migrations and rolls back when it ends. To check what a request wrote, use `assert_database_has` and the other [database assertions](testing.md#database-assertions).

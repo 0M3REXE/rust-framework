@@ -31,7 +31,7 @@ user.authorize(PostPolicy::update, &post).await?;
 
 A policy is an `impl` block marked `#[policy]`, usually on a unit struct named after the record. Each method takes the user first, then the record, and returns whether the user may act.
 
-Say each `Post` model has the `user_id` of the user who wrote it. This policy, in `src/policies/post.rs`, lets only the author update or delete a post:
+For example, suppose each `Post` model stores the author's `user_id`. This policy in `src/policies/post.rs` allows only the author to update or delete a post:
 
 ```rust
 use laravel::auth::policy;
@@ -62,7 +62,7 @@ Name each method after the action it allows. The usual names are `view_any`, `vi
 <a name="denying-with-a-message"></a>
 ### Policy responses
 
-A method that returns `false` denies the action with a `403` and the message "This action is unauthorized." To tell the user why, return an `Access` instead:
+A policy method returning `false` denies the action with a `403` status and the default message "This action is unauthorized." To return a custom denial message or status code, return an `Access` response instead:
 
 ```rust
 use laravel::auth::{Access, policy};
@@ -79,13 +79,13 @@ impl PostPolicy {
 }
 ```
 
-The response a denied user gets depends on the constructor:
+Choose the appropriate `Access` constructor for the response you want:
 
-| Constructor | What a denied user gets |
+| Constructor | Behavior |
 | --- | --- |
-| `Access::allow()` | Nothing. The action is allowed. |
-| `Access::deny("...")` | A `403` with the message. |
-| `Access::deny_as_not_found()` | A `404`, as if the record didn't exist. |
+| `Access::allow()` | Allows the action. |
+| `Access::deny("...")` | Returns `403` with the given message. |
+| `Access::deny_as_not_found()` | Returns `404`, hiding whether the record exists. |
 | `Access::deny_with_status(401)` | Returns the given status code using its standard reason phrase. |
 
 Use `deny_as_not_found` to hide records from users who shouldn't know they exist, such as another team's projects.
@@ -106,7 +106,7 @@ impl PostPolicy {
 }
 ```
 
-An ability that doesn't involve any kind of record, such as viewing the admin dashboard, goes in a policy of its own. Say your users have an `is_admin` column:
+Abilities that don't involve a specific model, such as viewing an admin dashboard, go in their own policy. For example, suppose your users have an `is_admin` column:
 
 ```rust
 use laravel::auth::policy;
@@ -126,7 +126,7 @@ impl AdminPolicy {
 <a name="guests"></a>
 ### Guests
 
-A method that takes `&User` denies guests without running. To let guests through, take an `Option<&User>`, which is `None` for a guest. Say posts also have a `published` column. Anyone may view a published post, but only its author may view a draft:
+By default, a policy method accepting `&User` automatically denies guests without running. To evaluate guests explicitly, accept `Option<&User>`, which receives `None` for unauthenticated visitors. For example, suppose posts have a `published` column so anyone may view published posts while only authors may view drafts:
 
 ```rust
 #[policy]
@@ -251,7 +251,7 @@ A guest gets a `403` from `authorize`, and `false` from `can`, unless the method
 <a name="passing-more-arguments"></a>
 ### Passing more arguments
 
-A method may take up to three arguments after the user, when the decision depends on more than one record. Say an author may move their post to a `Category`, unless the category is locked:
+A policy method may accept up to three additional arguments after the user when a decision depends on multiple models. For example, suppose an author may move a post into a `Category` only if that category is unlocked:
 
 ```rust
 use laravel::auth::policy;
@@ -345,6 +345,7 @@ Your pages often need to know what the user may do, so they can hide an **Edit**
 ```rust
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
+use serde_json::json;
 
 use crate::models::{Post, User};
 use crate::policies::post::PostPolicy;
@@ -364,6 +365,7 @@ For abilities that every page needs, such as whether the user may create posts, 
 ```rust
 use laravel::http::Request;
 use laravel::inertia::{self, Props, props};
+use serde_json::json;
 
 use crate::models::User;
 use crate::policies::post::PostPolicy;

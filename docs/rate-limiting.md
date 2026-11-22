@@ -16,19 +16,19 @@
 <a name="introduction"></a>
 ## Introduction
 
-Rate limiting lets you cap how many times something may happen within a span of time. For example, you might allow each user to post 60 messages a minute. Once a user reaches that limit, Laravel turns away their next messages with a `429 Too Many Requests` response.
+Rate limiting lets you cap how often an action can occur within a given time window. For example, you might allow each user to post 60 messages per minute. Once a user exceeds that limit, Laravel rejects subsequent requests with a `429 Too Many Requests` response.
 
-Rate limits protect your application in other ways too, such as stopping a bot from guessing passwords, keeping one busy API client from slowing down everyone else, or keeping your application within an email provider's sending limits.
+Rate limits also help protect your application from brute-force login attempts, keep high-volume API clients from degrading performance for other users, and keep background jobs within third-party API quotas.
 
 <a name="cache-configuration"></a>
 ### Cache configuration
 
-Laravel keeps count of each client's attempts in your application's default [cache store](cache.md). The memory, database, and Redis stores all support rate limiting. The memory store keeps its counts inside a single process and loses them when the process restarts, so only use it on your own machine and in your tests. In production, use the database or Redis store, so your counts survive a deploy and every server shares them.
+Laravel tracks rate limit attempts in your default [cache store](cache.md). The memory, database, and Redis stores all support rate limiting. Because the memory store is local to a single process and resets on restart, use it only for local development and tests. In production, use the database or Redis store so rate limit counters persist across deploys and are shared across all application servers.
 
 <a name="throttling-routes"></a>
 ## Throttling routes
 
-To limit how often clients may call a route, attach a `Throttle` to the route in your route file. For example, this route accepts up to 60 messages a minute from each client:
+To limit how often clients can access a route, attach the `Throttle` middleware in your route file. For example, this route allows up to 60 messages per minute from each client:
 
 ```rust
 use laravel::http::middleware::Throttle;
@@ -41,11 +41,11 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-The `Limit` says how many attempts are allowed in a span of time. Besides `per_minute`, you may use `per_second`, `per_hour`, `per_day`, or `per` with a span of your own choosing, such as `Limit::per(100, 5.minutes())`.
+`Limit` defines how many attempts are allowed within a given duration. Alongside `per_minute`, you can use `per_second`, `per_hour`, `per_day`, or `per` with a custom span such as `Limit::per(100, 5.minutes())`.
 
-A limit doesn't reset all at once at the end of each minute. Instead, it works like a [token bucket](https://en.wikipedia.org/wiki/Token_bucket): a client may use all of its attempts right away, and then gets them back gradually. For example, a client that makes 60 requests to this route within a few seconds may make its next request about a second later, and one more each second after that.
+Limits do not reset all at once at the end of a window. Instead, Laravel uses a [token bucket](https://en.wikipedia.org/wiki/Token_bucket) algorithm: a client can burst through its allowance immediately and then regains capacity steadily over time. With a limit of 60 requests per minute, a client that sends 60 requests in a few seconds can make its next request roughly one second later, and one more each second after that.
 
-Since a `Throttle` is a [middleware](middleware.md), you may attach it anywhere a middleware goes, such as a route group. For example, to limit every route in your API at once, add a throttle to the `api` middleware group in `src/app.rs`:
+Because `Throttle` is standard [middleware](middleware.md), you can apply it to route groups or middleware stacks. To rate limit every route in your API, append a throttle to the `api` middleware group in `src/app.rs`:
 
 ```rust
 .with_middleware(|middleware, _| {
@@ -55,7 +55,7 @@ Since a `Throttle` is a [middleware](middleware.md), you may attach it anywhere 
 })
 ```
 
-Keep in mind that routes with the same limit share each client's count. For example, a client that makes 60 requests to `/messages` above has also used up its requests on every other route throttled at `per_minute(60)`. If you'd like a route to keep a count of its own, give its throttle a bucket name:
+Routes configured with the same limit share a counter per client. For example, a client that sends 60 requests to `/messages` above has also exhausted its quota on any other route throttled at `per_minute(60)`. To isolate a route under its own counter, give the throttle a bucket name:
 
 ```rust
 route
@@ -63,7 +63,7 @@ route
     .middleware(Throttle::new(Limit::per_minute(60)).bucket("uploads"));
 ```
 
-If a route sits in several groups that each have a throttle, every one of those throttles counts the request. To keep a group's throttle from running on one route, such as a status page your monitoring service checks every few seconds, use [`without_middleware`](middleware.md#excluding-middleware):
+If a route sits inside multiple groups that each define a throttle, every throttle evaluates the request. To exclude a route from an inherited throttle, such as a health check endpoint polled by your monitoring service, use [`without_middleware`](middleware.md#excluding-middleware):
 
 ```rust
 route.get("/status", status::show).without_middleware::<Throttle>();
@@ -72,9 +72,9 @@ route.get("/status", status::show).without_middleware::<Throttle>();
 <a name="how-requests-are-counted"></a>
 ### How requests are counted
 
-A throttle keeps a separate count for each client. When the user is logged in, Laravel counts all of their requests together, whichever device or IP address they come from. A guest's requests are counted by their IP address, as your [trusted proxies](middleware.md#trusting-proxies) report it.
+Throttles track a separate counter for each client. For authenticated users, Laravel keys the counter by user ID so all of their requests share one limit across devices and IP addresses. For guests, Laravel keys the counter by IP address as resolved by your [trusted proxies](middleware.md#trusting-proxies).
 
-Laravel finds the logged-in user from the session, or from a [request guard](authentication.md#request-guards), such as an `ApiTokens` guard that reads API tokens. A request guard finds the user for each request in its own middleware, `Authenticate::via`, so attach the throttle after it. If the throttle runs first, it doesn't know who the user is yet, and counts every request by IP address:
+Laravel resolves the authenticated user from the session or from a [request guard](authentication.md#request-guards) such as an `ApiTokens` guard. Because request guards authenticate inside `Authenticate::via`, attach `Throttle` after it so the throttle can identify the user rather than falling back to their IP address:
 
 ```rust
 use laravel::auth::Authenticate;
@@ -88,7 +88,7 @@ route
 <a name="several-limits"></a>
 ### Several limits
 
-Sometimes one limit isn't enough. For example, an export route might allow a burst of 10 exports a minute, but no more than 100 in a day. To apply several limits at once, chain them with `and`. Laravel only lets a request through when it's within every limit:
+Sometimes a single window isn't enough. For example, an export route might permit bursts of 10 exports per minute while capping total usage at 100 per day. Chain additional limits with `and`; a request is allowed only when it satisfies every limit:
 
 ```rust
 route
@@ -102,7 +102,7 @@ route
 <a name="one-limit-for-every-client"></a>
 ### One limit for every client
 
-Some limits protect your application as a whole rather than limiting one client, such as a cap on how many sign-ups you can handle in a minute. Call `global` to count every client's requests together. Give the throttle a bucket name too, so it doesn't share its count with another route's global throttle. For example, this route allows 1,000 sign-ups a minute in total, no matter who makes them:
+Some limits protect your application globally rather than per user, such as capping total sign-ups per minute across all traffic. Call `global` to share one counter across every client, and assign a bucket name so it doesn't collide with other global throttles:
 
 ```rust
 route
@@ -113,20 +113,25 @@ route
 <a name="choosing-a-limit-for-each-request"></a>
 ### Choosing a limit for each request
 
-Sometimes the right limit depends on who's asking, such as a higher limit for customers on a bigger plan. To choose a limit for each request, write a [`#[middleware]` function](middleware.md#defining-middleware) that builds a `Throttle` and calls its `handle` method. Like any middleware, the function may take `Auth` and the other arguments a handler can.
+When the appropriate limit depends on the caller, such as offering higher API quotas on paid plans, write a [`#[middleware]` function](middleware.md#defining-middleware) that constructs a `Throttle` dynamically and delegates to its `handle` method.
 
-For example, say each `User` has a `team_id` for the team they're on, and each `Team` has an `api_requests_per_minute` that comes from its plan. This middleware looks up the user's team, counts the team's requests together, and gives guests a lower limit:
+For example, suppose each `User` is a member of a `Team` whose plan sets `api_requests_per_minute`. This middleware applies a shared per-team limit for signed-in users and a lower per-IP limit for guests:
 
 ```rust
 use laravel::auth::Auth;
 use laravel::http::middleware::Throttle;
 use laravel::http::{Middleware, Next, middleware};
+use laravel::prelude::*;
 use laravel::rate_limit::Limit;
 
-use crate::models::Team;
+use crate::models::{Team, User};
 
 #[middleware]
-pub async fn throttle_api(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
+pub async fn throttle_api(
+    auth: Auth<User>,
+    request: Request,
+    next: Next,
+) -> laravel::Result<Response> {
     match auth.user().await? {
         Some(user) => {
             let team = Team::find_or_fail(user.team_id).await?;
@@ -137,26 +142,30 @@ pub async fn throttle_api(auth: Auth<User>, request: Request, next: Next) -> lar
                 .handle(request, next)
                 .await
         }
-        None => Throttle::new(Limit::per_minute(10)).handle(request, next).await,
+        None => {
+            Throttle::new(Limit::per_minute(10))
+                .handle(request, next)
+                .await
+        }
     }
 }
 ```
 
-Then attach `throttle_api` to your routes as you would a middleware of your own, as in `.middleware(throttle_api)`.
+Then attach `throttle_api` to your routes with `.middleware(throttle_api)`.
 
 <a name="responses"></a>
 ### Responses
 
-Laravel adds two headers to each response from a throttled route showing the limit and remaining attempts:
+Laravel includes two headers on every response from a throttled route indicating the configured limit and remaining attempts:
 
 ```text
 X-RateLimit-Limit: 60
 X-RateLimit-Remaining: 42
 ```
 
-A request over the limit never reaches your handler. Instead, Laravel responds with a `429 Too Many Requests`, and adds a `Retry-After` header that says how many seconds the client should wait before trying again.
+Requests that exceed the limit never reach your handler. Instead, Laravel returns a `429 Too Many Requests` response with a `Retry-After` header indicating how many seconds the client should wait before retrying.
 
-The `429` response comes from a `TooManyAttempts` [error](errors.md), so Laravel renders it as JSON for requests that expect JSON, and as an error page for everyone else. If you'd like to show a page of your own, such as one that tells the user how long to wait, register a renderer for `TooManyAttempts` in `src/app.rs`. Laravel still adds the rate limit headers to your page's response:
+Because the `429` response is produced from a `TooManyAttempts` [error](errors.md), Laravel renders JSON for API requests and an error page for browser requests. To render a custom response, such as an Inertia page showing the remaining wait time, register a renderer for `TooManyAttempts` in `src/app.rs`. Laravel still attaches the rate limit headers automatically:
 
 ```rust
 use laravel::http::IntoResponse;
@@ -181,12 +190,12 @@ use laravel::rate_limit::TooManyAttempts;
 <a name="limiting-your-own-code"></a>
 ## Limiting your own code
 
-Not everything you want to limit is a whole route. For example, you might let each user send 5 messages a minute from a handler that does other work too, or limit how fast a job calls an outside API. For these, call the functions in `laravel::rate_limit` yourself. Each one takes a key, which is any string you choose that names what you're counting, such as `messages:` followed by the user's ID. Each key keeps one count, so to count the same thing against two limits, such as a limit per minute and a limit per day, use a different key for each limit.
+Not every rate limit belongs on an entire route. You might limit a user to sending 5 messages per minute inside a broader handler, or throttle calls to a third-party API from a background job. For these cases, call the functions in `laravel::rate_limit` directly. Each function accepts a key string identifying what you are limiting, such as `messages:` followed by the user's ID. Because each key tracks one counter, use distinct keys if you want to enforce multiple windows against the same action.
 
-`attempt` counts one attempt and tells you whether it's within the limit. It returns two nested results. The outer one reports a problem reaching the cache, and the inner one is `Ok` with a `Quota` when the attempt is allowed, or `Err` with a `TooManyAttempts` when it isn't. In a handler, `??` unwraps both, so an attempt over the limit becomes the same `429` response that `Throttle` sends:
+`attempt` records an attempt and checks whether it falls within the limit. It returns a nested result: the outer `Result` reports cache errors, while the inner `Result` returns `Ok(Quota)` when allowed or `Err(TooManyAttempts)` when throttled. In a handler, `??` unwraps both so a throttled call produces the same `429` response as `Throttle`:
 
 ```rust
-use laravel::auth::Authenticated;
+use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 
 pub async fn store(user: Authenticated<User>) -> laravel::Result<Redirect> {
@@ -201,13 +210,14 @@ pub async fn store(user: Authenticated<User>) -> laravel::Result<Redirect> {
 <a name="counting-only-some-attempts"></a>
 ### Counting only some attempts
 
-Sometimes only some outcomes should count against a limit. On a login form, for example, you want to slow down someone guessing passwords, without counting the logins that succeed. Call `check` to see whether the limit allows another attempt without counting one, then call `hit` to count the attempt only when it fails. To forget a key's attempts, such as once a user logs in, call `clear`.
+Sometimes only failed attempts should count against a limit. On a login form, for example, you want to throttle repeated wrong passwords without counting successful logins. Call `check` to verify remaining capacity without incrementing the counter, call `hit` only when an attempt fails, and call `clear` to reset the counter on success.
 
-For example, this login handler allows 5 failed attempts a minute for each email address and IP address, and forgets the failures once the user logs in:
+This login handler allows 5 failed attempts per minute per email address and IP address, clearing the counter once the user signs in:
 
 ```rust
 use laravel::auth::Auth;
 use laravel::hash::Password;
+use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::validation::ValidRequest;
 
@@ -238,14 +248,15 @@ pub async fn login(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
 }
 ```
 
-The handler takes a [`ValidRequest`](validation.md#reading-the-request-with-the-input) rather than `Valid`, so it receives the request along with the validated `Login` form, and can read the client's IP address.
+The handler extracts [`ValidRequest`](validation.md#reading-the-request-with-the-input) instead of `Valid` so it has access to both the validated `Login` fields and the client's IP address on the underlying request.
 
 <a name="outside-a-request"></a>
 ### Outside a request
 
-In a [queued job](queues.md), `??` puts the job back on the queue until the limit allows it to run, rather than failing it. For example, this job sends at most 14 newsletters a second, which keeps your application under its email provider's sending limit:
+Inside a [queued job](queues.md), propagating `TooManyAttempts` with `??` automatically releases the job back onto the queue until the rate limit allows it to run instead of failing the job. For example, this job stays within a mail provider's limit of 14 sends per second:
 
 ```rust
+use laravel::prelude::*;
 use laravel::queue::{Queueable, job};
 use laravel::rate_limit::{self, Limit};
 
@@ -266,9 +277,9 @@ impl SendNewsletter {
 }
 ```
 
-A job like this may go back on the queue many times before it runs, so give it a `retry_for` time limit rather than a number of tries. If the limit wouldn't allow the job to run until after its `retry_for` ends, Laravel fails the job right away rather than letting it wait, and records the `TooManyAttempts` error as the reason it failed. To learn more, check out the queues guide's section on [limiting errors](queues.md#limiting-errors).
+Because a rate-limited job may be released many times before running, configure `retry_for` rather than a fixed `tries` count. If the next available slot falls past the job's `retry_for` window, Laravel fails the job immediately with `TooManyAttempts` rather than letting it wait. To also cap genuine failures while allowing releases, configure `max_errors` as described in [limiting errors](queues.md#limiting-errors).
 
-If you'd like to handle a job over the limit some other way, such as deleting the job, match on the result instead of using `??`:
+If you want custom behavior when a job hits a rate limit, such as deleting it, match on the inner result instead of using `??`:
 
 ```rust
 use laravel::queue::Attempt;
@@ -288,7 +299,7 @@ async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
 <a name="testing"></a>
 ## Testing
 
-Each test runs with an isolated application and an isolated in-memory cache, so one test's attempts never count against another's. To test what happens once time passes, such as the limit letting requests through again, [travel in time](testing.md#time-travel) instead of waiting. For example, this test makes 60 requests, checks that the next one is throttled, and then moves two minutes ahead:
+Each test runs with an isolated application and in-memory cache, so rate limit counters never leak between tests. To verify that limits recover as time passes, [travel forward in time](testing.md#time-travel) instead of sleeping:
 
 ```rust
 use laravel::rate_limit::TooManyAttempts;
@@ -312,7 +323,7 @@ async fn messages_are_throttled(app: Application) {
 }
 ```
 
-Requests from a test come from `127.0.0.1`. Since guests are counted by IP address, use `with_ip` to send a request from a different client. To send a request as a logged-in user, whose requests are counted together, use `acting_as`:
+Test requests originate from `127.0.0.1` by default. Use `with_ip` to simulate multiple guest clients, or `acting_as` to test per-user limits:
 
 ```rust
 app.post("/messages").with_ip([203, 0, 113, 7]).await.assert_ok();

@@ -23,9 +23,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-When you test your application or seed your database, you need rows to work with. A test that checks that users can delete their own posts needs a user and a post, and a demo database needs fifty users with a few posts each. Writing out every column in every test makes each test name values it doesn't care about, and a new required column breaks all of them.
+When testing your application or seeding your database, you often need realistic records to work with, such as a user and post for an authorization test or fifty users for a local demo. Spelling out every required column in every test adds boilerplate and makes adding a new required column break unrelated tests.
 
-A model factory gives each model a default row so your tests and seeders only specify the columns they care about:
+Model factories define sensible defaults for each model so your tests and seeders only specify the columns they care about:
 
 ```rust
 let user = User::factory().create().await?;
@@ -85,7 +85,7 @@ A factory is a create builder with defaults. `User::factory().create()` returns 
 <a name="where-factories-live"></a>
 ### Where factories live
 
-Define each model's factory in the model's file below the model (matching `User`), and export it from `src/models/mod.rs` next to the model:
+Define each model's factory in the model's file right below the model, as `User` does, and export it from `src/models/mod.rs` next to the model:
 
 ```rust
 // src/models/mod.rs
@@ -165,7 +165,7 @@ let post = Post::factory().state(|post, _| post.title("Draft")).create().await?;
 <a name="creating-models-with-factories"></a>
 ## Creating models with factories
 
-`create` returns the model's create, and awaiting it returns the model. `count` creates several rows together, and returns a `Vec`:
+Calling `create` builds an insert for the model, and awaiting it writes the row and returns the model. Chain `count` to create multiple records and return a `Vec`:
 
 ```rust
 use app::models::User;
@@ -230,7 +230,7 @@ let users = User::factory()
 <a name="belongs-to"></a>
 ### Belongs to
 
-`for_` gives every row the same parent, through a `#[belongs_to]` relationship. It takes a model or a factory:
+Use `for_` to associate created models with a shared parent through a `#[belongs_to]` relationship. It accepts either an existing model or another factory:
 
 ```rust
 let user = User::factory().create().await?;
@@ -248,7 +248,7 @@ let comments = Comment::factory().count(3).for_(Comment::commentable, &video).cr
 let comments = Comment::factory().count(3).for_(Comment::commentable, Post::factory()).create().await?;
 ```
 
-`Post::user` is the relationship's typed method, as in `with(Post::user)`. A relationship that isn't a `#[belongs_to]` or `#[morph_to]` of `Post` fails to compile, and so does a create such as `create!(User { .. })` in place of the model or factory. A create makes one user, while a factory makes a new one for each `create`. When a model has relationships of several kinds to one model, such as a category's `parent` and `children`, the compiler can't tell them apart, so passing `Category::children` to `for_` panics with the fix instead.
+`Post::user` is the relationship descriptor, as in `with(Post::user)`. Passing a relationship that isn't a `#[belongs_to]` or `#[morph_to]` on `Post` fails to compile, as does passing a `create!` expression instead of a model or factory. When a model has multiple relationships to the same target type, such as a category's `parent` and `children`, passing `Category::children` to `for_` panics with a message explaining the fix.
 
 <a name="has-one-and-has-many"></a>
 ### Has one and has many
@@ -321,12 +321,12 @@ let user = User::factory()
 
 The factory doesn't read the join rows back, so call `load(User::roles)` before you read them.
 
-`has` also works across [`#[morph_to_many]` and `#[morphed_by_many]`](model-relationships.md#many-to-many-polymorphic-relationships) relationships and populates the type column on each join row. Relationships declared with a join row (such as `MorphToMany<Tag, Tagging>`) do not hydrate the created tags automatically, so call `load(Post::tags)` before reading them.
+`has` also works across [`#[morph_to_many]` and `#[morphed_by_many]`](model-relationships.md#many-to-many-polymorphic-relationships) relationships and populates the type column on each join row. Relationships declared with a join row, such as `MorphToMany<Tag, Tagging>`, do not hydrate the created tags automatically, so call `load(Post::tags)` before reading them.
 
 <a name="recycling-models"></a>
 ### Recycling models
 
-When a comment references both a post and a user, and the post also references a user, `Comment::factory().create()` would normally create two separate users. `recycle` reuses an existing model across every factory in the create tree (including nested parents and children) wherever that model type would otherwise be created:
+When a comment references both a post and a user, and the post also references a user, `Comment::factory().create()` would normally create two separate users. `recycle` reuses an existing model across every factory in the create tree, including nested parents and children, wherever that model type would otherwise be created:
 
 ```rust
 let user = User::factory().create().await?;
@@ -345,7 +345,7 @@ let comment = create!(Comment::factory() { body: "Thanks!" }).recycle(&user).awa
 <a name="after-creating-callbacks"></a>
 ## After creating callbacks
 
-When creating a row requires extra work beyond its columns or direct relationships (such as attaching a shared role), use `after_creating` to run a closure with each created model inside the factory's transaction:
+When creating a row requires extra work beyond its columns or direct relationships, such as attaching a shared role, use `after_creating` to run a closure with each created model inside the factory's transaction:
 
 ```rust
 // src/models/user.rs
@@ -382,7 +382,7 @@ Comment::factory().count(10_000).recycle(&users).recycle(&posts).insert().await?
 <a name="fake-data"></a>
 ## Fake data
 
-A factory's definition, states, and sequences receive a `Faker`, which makes random values that look like real data. The values differ on every run:
+Factory definitions, states, and sequences receive a `Faker` instance that generates realistic random values on every run:
 
 | Method | Returns |
 | --- | --- |
@@ -405,7 +405,7 @@ For a column with a unique index, such as `email`, call `unique()` first. Its va
 create!(User { name: fake.name(), email: fake.unique().email(), password: "password" })
 ```
 
-When a generated value repeats several times in a row, `unique()` appends a number (such as `ayla.hirthe.2@example.net`) so it never runs out. `unique().number(..)` and `unique().alphanumeric(..)` cannot append a suffix and panic once their range is nearly exhausted. Note that `unique()` only tracks values generated in memory, not existing rows already in the database table.
+When a generated value repeats several times in a row, `unique()` appends a number, such as `ayla.hirthe.2@example.net`, so it never runs out. `unique().number(..)` and `unique().alphanumeric(..)` cannot append a suffix and panic once their range is nearly exhausted. Note that `unique()` only tracks values generated in memory, not existing rows already in the database table.
 
 <a name="passwords"></a>
 ### Passwords

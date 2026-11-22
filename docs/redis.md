@@ -25,12 +25,12 @@ Redis support is the `redis` Cargo feature, which is off by default. Enable it i
 laravel-rust = { version = "1", features = ["redis"] }
 ```
 
-Without the feature, the `laravel::redis` module doesn't exist. The feature also lets the [cache](cache.md#the-redis-store), [sessions](session.md#redis-sessions), and [queues](queues.md#redis) keep their data in Redis.
+Without the feature, the `laravel::redis` module is not compiled. Enabling it also allows the [cache](cache.md#the-redis-store), [sessions](session.md#redis-sessions), and [queues](queues.md#redis) to store their data in Redis.
 
 <a name="configuration"></a>
 ## Configuration
 
-Your application's Redis settings live in `config.redis`, which is also fully compatible with Valkey (including managed Laravel Valkey on [Laravel Cloud](https://laravel.com/cloud)). It defines two connections: `default`, which most code uses, and `cache`, which the cache store uses. Both read the same environment variables, with defaults preconfigured for a local Redis server:
+Your application's Redis settings live in `config.redis`, which is also fully compatible with Valkey, including managed Laravel Valkey on [Laravel Cloud](https://laravel.com/cloud). It defines two connections: `default`, which most code uses, and `cache`, which the cache store uses. Both read the same environment variables, with defaults preconfigured for a local Redis server:
 
 | Connection | URL | Database, when the URL doesn't name one |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ Percent-encode the characters that mean something in a URL, such as `@`, `:`, `/
 > [!WARNING]
 > Queue keys, such as `queues:{default}`, and the keys you store yourself have no application prefix. If your production and staging environments share a Redis server, give each its own databases with `REDIS_DB` and `REDIS_CACHE_DB`. Otherwise one environment's queue workers run the other's jobs.
 
-Most applications only need the `default` and `cache` connections. To add another, create a `src/config/redis.rs` [configuration file](configuration.md#config-files). Start from `Redis::from_env`, which already includes those two connections, and add yours. This one adds a `reports` connection on database 2:
+When you need an additional Redis connection beyond `default` and `cache`, create a `src/config/redis.rs` [configuration file](configuration.md#config-files). Start from `Redis::from_env`, which already includes those two connections, and add yours. This one adds a `reports` connection on database 2:
 
 ```rust
 // src/config/redis.rs
@@ -73,7 +73,7 @@ Then add the file to `src/config/mod.rs`:
 mod redis;
 ```
 
-Each connection waits up to 1 second to connect and 5 seconds for each command's response. These defaults are fine for most applications. To change them, call `connect_timeout` or `response_timeout` on the `ConnectionConfig`, as in `.response_timeout(10.seconds())`.
+By default, connections use a 1-second connect timeout and a 5-second response timeout. You can override either on `ConnectionConfig`, such as `.response_timeout(10.seconds())`.
 
 <a name="clusters"></a>
 ### Clusters
@@ -95,6 +95,7 @@ A cluster has only database 0. Commands that touch several keys, and transaction
 Import the `Commands` trait, then call any Redis command as a method on a connection. This handler counts a post's views and returns the new count:
 
 ```rust
+use laravel::prelude::*;
 use laravel::redis::{self, Commands};
 
 pub async fn view(Params(id): Params<i64>) -> laravel::Result<Json<isize>> {
@@ -118,7 +119,9 @@ To give a key a lifetime, use `set_ex(key, value, seconds)` or `expire(key, seco
 Redis stores strings, so serialize structured values yourself. These handlers store a user's preferences as JSON and read them back:
 
 ```rust
+use laravel::prelude::*;
 use laravel::redis::{self, Commands};
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
 pub struct Preferences {
@@ -154,12 +157,12 @@ reports.hset("report:42", "status", "done").await?;
 reports.expire("report:42", 3600).await?;
 ```
 
-Every lookup of a name returns a handle to one connection that all requests share, so lookups are cheap. Look connections up where you use them, instead of keeping them in a struct. A lookup doesn't open the connection. Its first command does, so connection errors show up there.
+Lookups are cheap and return a lightweight handle to the shared connection, so look connections up where you need them rather than storing them on structs. Connections open lazily on the first command, where any connection error is surfaced.
 
 <a name="other-commands-and-return-types"></a>
 ### Other commands and return types
 
-To read a value as another type, such as bytes, call the method through `client::AsyncCommands`, which lets you choose the type:
+To decode a reply into a different type, such as raw bytes, invoke the command through `client::AsyncCommands`:
 
 ```rust
 use laravel::redis::{self, client::AsyncCommands};
@@ -169,7 +172,7 @@ let mut redis = redis::default_connection()?;
 let avatar: Option<Vec<u8>> = AsyncCommands::get(&mut redis, "avatar:42").await?;
 ```
 
-For a command that has no method, build it with `command`, add its arguments with `arg`, and await it. Give the reply's type, or write `let () =` when you don't need the reply:
+For commands without a typed helper method, construct the command with `command`, attach arguments with `arg`, and await it. Annotate the expected return type, or bind the reply with `let () =` to ignore it:
 
 ```rust
 let info: String = redis.command("CLIENT").arg("INFO").await?;
@@ -236,6 +239,7 @@ Redis can pass messages from one process to many others. A handler may announce 
 
 ```rust
 use laravel::redis;
+use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
 pub struct OrderShipped {
@@ -273,7 +277,7 @@ Each `Message` has these methods:
 
 To subscribe to several channels, pass a slice, such as `&["orders", "refunds"]`. To subscribe to every channel that matches a pattern, call `psubscribe("users.*")`. Dropping the stream unsubscribes.
 
-If a subscription loses its connection, it tries to reconnect for 30 seconds. If it can't, the stream ends, and so does your `while let` loop. Redis doesn't keep messages for subscribers, so a message published while the subscription reconnects is lost. For messages that must arrive, use a [queue](queues.md) instead.
+If a subscription loses its connection, it attempts to reconnect for up to 30 seconds before ending the stream and exiting your `while let` loop. Because Redis does not buffer messages while a subscriber is disconnected, messages published during a reconnect are lost. For guaranteed delivery, use a [queue](queues.md) instead.
 
 <a name="blocking-commands"></a>
 ## Blocking commands

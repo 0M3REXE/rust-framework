@@ -30,7 +30,7 @@ cargo run -- key:generate
 
 Keep the key secret. Anyone who has it can read your encrypted values, forge your cookies, and create [signed URLs](urls.md#signed-urls) that your application trusts.
 
-The default cipher, AES-256-CBC, is fine for most applications. You may choose `AES-128-CBC`, `AES-128-GCM`, or `AES-256-GCM` with `APP_CIPHER`. Set it before you generate your key, because the AES-128 ciphers take a shorter key. Changing the cipher later makes everything you've encrypted unreadable, even with your old keys in `APP_PREVIOUS_KEYS`.
+By default, Laravel encrypts with `AES-256-CBC`. You can select `AES-128-CBC`, `AES-128-GCM`, or `AES-256-GCM` using `APP_CIPHER`. Configure your cipher before generating `APP_KEY`, since AES-128 ciphers require a shorter key. Changing the cipher later makes existing ciphertext unreadable, even with old keys listed in `APP_PREVIOUS_KEYS`.
 
 <a name="gracefully-rotating-encryption-keys"></a>
 ### Rotating your encryption key
@@ -57,7 +57,7 @@ Values you stored in your database stay encrypted with the old key until you enc
 <a name="encrypting-model-columns"></a>
 ## Encrypting model columns
 
-Most secrets an application stores live in a model, such as the API token a user pastes into a settings page. Declare the field as `Encrypted<String>`, and Laravel encrypts the value whenever a create or an update writes it, and decrypts it whenever a query loads the model. Your code works with the plain value, and the database holds only ciphertext.
+When storing sensitive values on a model, such as a third-party API token entered on a settings page, declare the field as `Encrypted<String>`. Laravel encrypts the value automatically on create and update, and decrypts it when loading the model so your application code works with plaintext while the database stores only ciphertext.
 
 Ciphertext is longer than the value it encrypts, and its length varies, so give the column a `text` type in its migration, such as `table.text("github_token").nullable()`. Then declare the field on the model:
 
@@ -75,7 +75,7 @@ pub struct User {
 }
 ```
 
-Like a [password hash](hashing.md), an encrypted value stays on the server. Its debug output is `Encrypted([redacted])`, it doesn't implement `Serialize`, and the model doesn't compile until you mark the field `#[serde(skip)]`. When a page needs the value, send it yourself.
+Like a [password hash](hashing.md), encrypted values stay off serialized responses by default. `Encrypted<T>` redacts its `Debug` output as `Encrypted([redacted])` and does not implement `Serialize`, so models will not compile unless the field is marked `#[serde(skip)]`. When a response explicitly needs the plaintext value, pass it manually.
 
 A create or update accepts the plain value. For example, this handler stores an API token submitted from a settings form:
 
@@ -138,6 +138,7 @@ To encrypt a struct of your own, derive [`db::Json`](models.md#column-types-of-y
 use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::model::{model, update};
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize, db::Json)]
 pub struct DeployHook {
@@ -167,7 +168,7 @@ The database can't find a row by an encrypted value, because each encryption of 
 <a name="re-encrypting-columns"></a>
 ### Re-encrypting columns with a new key
 
-After you [rotate your key](#gracefully-rotating-encryption-keys), the values in your database stay encrypted with the old key until something writes them again. Setting a value in an update encrypts it with the current key. Otherwise, an update that sets the value a column already holds writes nothing. `uses_previous_key` tells you which values need it, so a command can move every token to the new key before you remove the old one from `APP_PREVIOUS_KEYS`:
+After [rotating your encryption key](#gracefully-rotating-encryption-keys), existing database rows remain encrypted under the old key until rewritten. Assigning the column in an update re-encrypts it with the current key, whereas leaving it unchanged skips writing. Check `uses_previous_key()` to identify rows that still need re-encryption before removing the old key from `APP_PREVIOUS_KEYS`:
 
 ```rust
 use laravel::console::{Console, command};
