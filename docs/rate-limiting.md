@@ -115,7 +115,7 @@ route
 
 When the appropriate limit depends on the caller, such as offering higher API quotas on paid plans, write a [`#[middleware]` function](middleware.md#defining-middleware) that constructs a `Throttle` dynamically and delegates to its `handle` method.
 
-For example, suppose each `User` is a member of a `Team` whose plan sets `api_requests_per_minute`. This middleware applies a shared per-team limit for signed-in users and a lower per-IP limit for guests:
+For example, suppose each `User` is a member of a `Team` whose plan sets `api_requests_per_minute`. This middleware calls `by` to share a per-team limit across all members of a signed-in user's team, and falls back to a lower per-IP limit for guests:
 
 ```rust
 use laravel::auth::Auth;
@@ -137,8 +137,7 @@ pub async fn throttle_api(
             let team = Team::find_or_fail(user.team_id).await?;
 
             Throttle::new(Limit::per_minute(team.api_requests_per_minute))
-                .bucket(format!("team:{}", team.id))
-                .global()
+                .by(format!("team:{}", team.id))
                 .handle(request, next)
                 .await
         }
@@ -151,7 +150,26 @@ pub async fn throttle_api(
 }
 ```
 
-Then attach `throttle_api` to your routes with `.middleware(throttle_api)`.
+Whereas `bucket` names the feature or group of routes being counted, `by` chooses who the counter tracks in place of the authenticated user or IP address, and `global` shares one counter across all clients. You may combine `bucket` and `by` to keep separate counters per feature for the same key, or to carry over a team's usage when their plan limit changes.
+
+Then attach `throttle_api` to your routes or route groups:
+
+```rust
+use laravel::routing::Router;
+
+use crate::http::middleware::throttle_api;
+use crate::http::handlers::projects;
+
+pub fn routes(route: &mut Router) {
+    route
+        .prefix("/api")
+        .middleware(throttle_api)
+        .group(|route| {
+            route.get("/projects", projects::index);
+            route.post("/projects", projects::store);
+        });
+}
+```
 
 <a name="responses"></a>
 ### Responses

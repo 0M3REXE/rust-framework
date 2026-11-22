@@ -108,13 +108,24 @@ async fn throttle_teams(request: Request, next: Next) -> laravel::Result<Respons
         Some(team) => {
             let team = team.to_owned();
             Throttle::new(Limit::per_minute(2))
-                .bucket(format!("team:{team}"))
-                .global()
+                .by(format!("team:{team}"))
                 .handle(request, next)
                 .await
         }
         None => Throttle::new(Limit::per_minute(1)).handle(request, next).await,
     }
+}
+
+/// Throttles each team in its own named bucket at the limit the `x-limit` header names.
+#[middleware]
+async fn throttle_team_exports(request: Request, next: Next) -> laravel::Result<Response> {
+    let team = request.header("x-team").unwrap_or("default").to_owned();
+
+    Throttle::new(Limit::per_minute(2))
+        .bucket("exports")
+        .by(format!("team:{team}"))
+        .handle(request, next)
+        .await
 }
 
 /// Throttles every request in one bucket, at the limit the `x-limit` header names, as a limit that
@@ -170,6 +181,7 @@ fn app() -> Application {
                     .get("/second-and-minute", ok)
                     .middleware(Throttle::new(Limit::per_second(1)).and(Limit::per_minute(3)));
                 route.get("/teams", ok).middleware(throttle_teams);
+                route.get("/team-exports", ok).middleware(throttle_team_exports);
                 route.get("/plan", ok).middleware(throttle_plan);
                 route.middleware(Throttle::new(Limit::per_minute(100))).group(|route| {
                     route.get("/nested", ok).middleware(Throttle::new(Limit::per_minute(2)));
@@ -429,6 +441,23 @@ async fn a_middleware_function_chooses_the_limit_for_each_request() {
         .await
         .assert_status(429);
     app.get("/teams").header("x-team", "blue").await.assert_ok();
+
+    // A separate bucket with the same `by` key gets its own counter.
+    app.get("/team-exports")
+        .header("x-team", "red")
+        .with_ip([10, 0, 0, 1])
+        .await
+        .assert_ok();
+    app.get("/team-exports")
+        .header("x-team", "red")
+        .with_ip([10, 0, 0, 2])
+        .await
+        .assert_ok();
+    app.get("/team-exports")
+        .header("x-team", "red")
+        .with_ip([10, 0, 0, 3])
+        .await
+        .assert_status(429);
 
     for _ in 0..5 {
         app.get("/teams")

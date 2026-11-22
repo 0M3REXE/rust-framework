@@ -44,6 +44,7 @@ pub struct Throttle {
 enum Key {
     Client,
     Global,
+    Custom(String),
 }
 
 impl Throttle {
@@ -68,8 +69,9 @@ impl Throttle {
 
     /// Count requests in this bucket, separate from equal throttles in another bucket or none.
     /// Throttles with the same bucket share counts, and each client still has its own count in the
-    /// bucket unless the throttle is [`global`](Self::global). When a bucket's limit changes, as
-    /// when it comes from a team's plan, the share of the limit each client has used carries over.
+    /// bucket unless the throttle uses [`by`](Self::by) or [`global`](Self::global). When a
+    /// bucket's limit changes, as when it comes from a team's plan, the share of the limit each
+    /// client has used carries over.
     ///
     /// ```
     /// # use laravel::routing::Router;
@@ -85,6 +87,23 @@ impl Throttle {
     #[must_use]
     pub fn bucket(mut self, bucket: impl Into<String>) -> Self {
         self.bucket = Some(bucket.into());
+        self
+    }
+
+    /// Count requests by `key` instead of by the authenticated user or IP address.
+    ///
+    /// Use this inside a custom middleware when a limit is shared across a group of clients, such
+    /// as all members of a team:
+    ///
+    /// ```
+    /// use laravel::http::middleware::Throttle;
+    /// use laravel::rate_limit::Limit;
+    ///
+    /// let throttle = Throttle::new(Limit::per_minute(60)).by("team:42");
+    /// ```
+    #[must_use]
+    pub fn by(mut self, key: impl Into<String>) -> Self {
+        self.key = Key::Custom(key.into());
         self
     }
 
@@ -113,6 +132,9 @@ impl Throttle {
 
         match &self.key {
             Key::Global => key.push_str("|global"),
+            Key::Custom(custom) => {
+                let _ = write!(key, "|by:{custom:?}");
+            }
             Key::Client => match crate::http::identity::user_key(request).await? {
                 Some(id) => {
                     let _ = write!(key, "|user:{id}");
