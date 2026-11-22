@@ -425,22 +425,20 @@ The scheduler dispatches [events](events.md) in `laravel::schedule::events` thro
 | `ScheduledTaskSkipped` | A due task is skipped due to a `when` or `skip` predicate, another runner, or an overlap lock. |
 | `ScheduledTaskFailed` | A task, predicate, lock, or hook fails. |
 
-Register listeners in `src/app.rs` to monitor task execution or alert on failures:
+Define a [listener](events.md#defining-listeners) in `src/listeners/` to monitor task execution or alert on failures:
 
 ```rust
-use laravel::Application;
-use laravel::event::Event;
+use laravel::event::{Event, listener};
 use laravel::schedule::events::ScheduledTaskFailed;
 
-Application::configure().with_events(|events, _| {
-    events.listen(|event: Event<ScheduledTaskFailed>| async move {
-        tracing::error!(
-            task = %event.result.task.name,
-            error = ?event.result.error,
-            "Scheduled task failed"
-        );
-    });
-});
+#[listener]
+pub async fn log_failed_task(event: Event<ScheduledTaskFailed>) {
+    tracing::error!(
+        task = %event.result.task.name,
+        error = ?event.result.error,
+        "Scheduled task failed",
+    );
+}
 ```
 
 While a task runs, Laravel automatically stores its name or command line in the [application context](context.md) under the `scheduled_task` key. Every log entry written during the task includes that field automatically, and any queued job dispatched from the task inherits it as well. You can also read the current task name anywhere inside the task or its hooks:
