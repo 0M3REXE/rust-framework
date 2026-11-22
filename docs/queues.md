@@ -15,7 +15,7 @@
 - [Dispatching jobs](#dispatching-jobs)
     - [Connections, queues, and delays](#connections-queues-and-delays)
     - [Database transactions](#database-transactions)
-    - [Synchronous dispatching](#running-a-job-straight-away)
+    - [Synchronous dispatching](#synchronous-dispatching)
     - [Dispatching jobs in bulk](#dispatching-jobs-in-bulk)
     - [Debounced jobs](#debounced-jobs)
 - [Retries and timeouts](#job-options)
@@ -39,8 +39,9 @@
     - [Pruning batches](#pruning-batches)
 - [Running the worker](#running-the-worker)
     - [Worker options](#worker-options)
-    - [Running jobs at the same time](#running-jobs-at-the-same-time)
+    - [Worker concurrency](#worker-concurrency)
     - [Running workers in production](#running-workers-in-production)
+    - [Running workers on Laravel Cloud](#laravel-cloud-workers)
     - [Restarting workers](#restarting-workers)
     - [Pausing queues](#pausing-queues)
     - [Counting jobs](#counting-jobs)
@@ -52,7 +53,6 @@
     - [Testing a job](#testing-a-job)
     - [Testing chains](#testing-chains)
     - [Testing batches](#testing-batches)
-    - [Testing the worker](#testing-the-worker)
 
 <a name="introduction"></a>
 ## Introduction
@@ -437,7 +437,7 @@ Inside the transaction, `dispatch` returns the `JobId` immediately and pushes th
 
 [Events](events.md#database-transactions) dispatched inside a transaction also wait until the transaction commits before running.
 
-<a name="running-a-job-straight-away"></a>
+<a name="synchronous-dispatching"></a>
 ### Synchronous dispatching
 
 If you want to execute a job immediately within the current process instead of pushing it to a queue, call `dispatch_sync`:
@@ -961,7 +961,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-Batch records are stored on your default database connection regardless of which queue driver runs the jobs, so batching requires a database feature.
+Batch records are stored on your default database connection regardless of which queue driver runs the jobs.
 
 <a name="batch-callbacks"></a>
 ### Batch callbacks
@@ -1146,7 +1146,11 @@ The worker runs continuously until you stop it, printing each job's name without
   the payment service timed out
 ```
 
-Because workers are long-lived processes, they continue running the compiled binary they started with until restarted. In development, `npm run dev` runs a worker alongside your web server and restarts both when your code changes.
+Because workers are long-lived processes, they continue running the compiled binary they started with until restarted. During local development, you can use `npm run dev` instead of managing a separate worker terminal. It starts your web server, queue worker, and Vite dev server together, automatically rebuilding and restarting both the server and worker whenever your Rust code or `.env` file changes:
+
+```shell
+npm run dev
+```
 
 <a name="worker-options"></a>
 ### Worker options
@@ -1170,8 +1174,8 @@ cargo run -- queue:work --queue=high,default
 
 Before exiting, the worker finishes any jobs currently in flight.
 
-<a name="running-jobs-at-the-same-time"></a>
-### Running jobs at the same time
+<a name="worker-concurrency"></a>
+### Worker concurrency
 
 To process multiple jobs concurrently within a single worker process, pass `--concurrency`:
 
@@ -1206,6 +1210,13 @@ WantedBy=multi-user.target
 When the worker receives `SIGTERM`, it stops claiming new jobs and waits for in-flight jobs to finish. Set your supervisor's stop timeout to more than twice your longest job's `timeout` so a job timing out on its final attempt still has time to run its `failed` hook.
 
 If a worker is killed abruptly or its server crashes, another worker reclaims its in-flight jobs roughly a minute later. The interrupted run counts as one attempt.
+
+<a name="laravel-cloud-workers"></a>
+### Running workers on Laravel Cloud
+
+When deploying to [Laravel Cloud](https://cloud.laravel.com) with [managed queues](#laravel-cloud), you don't need to configure systemd, Supervisor, or manually size worker clusters. Laravel Cloud continuously monitors your queues and scales worker concurrency automatically based on queue depth, job latency, and throughput.
+
+During traffic spikes, Cloud spins up additional workers to drain backlogs before wait times build up. When your queues are idle, workers can scale down to zero so you aren't paying for idle compute between bursts. Workers also roll over automatically on every deployment, and the Laravel Cloud dashboard provides real-time visibility into queue depth, throughput, and failed jobs.
 
 <a name="restarting-workers"></a>
 ### Restarting workers
@@ -1280,10 +1291,17 @@ To delete all pending jobs from a queue, run `queue:clear`:
 cargo run -- queue:clear redis --queue=emails
 ```
 
+> [!NOTE]
+> When using [Laravel Cloud managed queues](#laravel-cloud), permanently failed jobs are tracked in the Laravel Cloud dashboard rather than your database's `failed_jobs` table. You can inspect exception details and payloads, retry individual or bulk failed jobs, and delete failed records directly from the dashboard without running CLI commands against your server.
+
 <a name="events"></a>
 ## Events
 
-Workers dispatch [events](events.md) in `laravel::queue::events` as they process jobs. `JobProcessed` fires after each attempt with its outcome and duration, while `JobFailed` fires when a job fails permanently and includes the error. For example, this listener logs a warning whenever a job takes longer than 30 seconds:
+Workers dispatch [events](events.md) in `laravel::queue::events` as they process jobs. Listeners run in the job's context, inheriting any [context values](context.md) it was dispatched with or added during execution.
+
+Both `JobProcessed` and `JobFailed` include an `event.job` field of type `JobInfo` describing the job: `id`, `name`, `connection`, `queue`, and the 1-based `attempt` number.
+
+`JobProcessed` fires after every attempt with `event.duration` and `event.outcome`, which is one of `Succeeded`, `Released`, `Deleted`, `Debounced`, `Retrying`, or `Failed`. For example, this listener logs a warning whenever a job takes longer than 30 seconds:
 
 ```rust
 use laravel::event::{Event, listener};
@@ -1293,21 +1311,243 @@ use laravel::queue::events::JobProcessed;
 #[listener]
 pub async fn warn_about_slow_jobs(event: Event<JobProcessed>) -> laravel::Result<()> {
     if event.duration > 30.seconds() {
-        tracing::warn!(job = %event.job.name, queue = %event.job.queue, duration = %event.duration, "slow job");
+        tracing::warn!(
+            job = %event.job.name,
+            queue = %event.job.queue,
+            duration = %event.duration,
+            "slow job",
+        );
     }
 
     Ok(())
 }
 ```
 
-Because failed jobs are already reported to your [exception handler](errors.md#reporting-errors), listen for `JobFailed` when you want custom handling such as alerting your team. To distinguish timeouts from other failures, check `event.error.is::<JobTimedOut>()`.
+`JobFailed` fires once a job fails permanently, after its `failed` hook has run. Because failed jobs are already reported to your [exception handler](errors.md#reporting-errors), listen for `JobFailed` when you want custom alerting or metrics. Along with `event.job`, it provides `event.error`, which you can inspect with `is::<E>()` or `downcast_ref::<E>()`:
+
+```rust
+use laravel::event::{Event, listener};
+use laravel::queue::events::JobFailed;
+use laravel::queue::{JobTimedOut, MissingModels};
+
+#[listener]
+pub async fn notify_on_job_failure(event: Event<JobFailed>) -> laravel::Result<()> {
+    if event.error.is::<MissingModels>() {
+        return Ok(());
+    }
+
+    let reason = if event.error.is::<JobTimedOut>() {
+        "timed out"
+    } else {
+        "failed"
+    };
+
+    tracing::error!(
+        id = %event.job.id,
+        job = %event.job.name,
+        queue = %event.job.queue,
+        attempt = event.job.attempt,
+        error = %event.error,
+        "job {reason}",
+    );
+
+    Ok(())
+}
+```
+
+Common error types you can match on `event.error` include:
+
+| Error type | Cause |
+| --- | --- |
+| `laravel::queue::JobTimedOut` | The attempt exceeded the job's configured `timeout` |
+| `laravel::queue::MissingModels` | A model field's database record was deleted before the job ran |
+| `laravel::rate_limit::TooManyAttempts` | A rate-limited job could not run before its `retry_for` window expired |
+| Application errors | Any error type returned from `handle` or passed to `attempt.fail(error)` |
 
 The `sync` connection and `dispatch_sync` do not dispatch these events.
 
 <a name="writing-a-driver"></a>
 ## Writing a driver
 
-Packages can support additional queue backends, such as Beanstalkd, by registering a custom driver. Implement the `Driver` trait to push and reserve jobs, and `ReservedJob` to delete or release reserved jobs. Laravel's worker handles retries, timeouts, and failed job recording automatically, so a driver only manages job storage and reservation. See the `Driver` trait's Rustdoc for a complete implementation example and contract details.
+Packages can support additional queue backends, such as Cloudflare Queues, by registering a custom driver. Implement `Driver` to push, reserve, and clear jobs, and `ReservedJob` to manage each reserved job's lease and completion. Laravel's worker handles retries, timeouts, and failed job recording automatically, renewing active reservations every `HEARTBEAT` against a `LEASE` duration so a driver only manages job storage and reservation.
+
+Here is an example driver for Cloudflare Queues' HTTP pull API using Laravel's [HTTP client](http-client.md):
+
+```rust
+use std::time::Duration;
+
+use laravel::http::client::{self, PendingRequest};
+use laravel::queue::{Driver, LEASE, Reservation, ReservedJob};
+use serde::Deserialize;
+use serde_json::json;
+
+#[derive(Debug, Clone)]
+pub struct CloudflareSettings {
+    pub account_id: String,
+    pub token: String,
+}
+
+#[derive(Clone)]
+pub struct CloudflareDriver {
+    settings: CloudflareSettings,
+}
+
+impl CloudflareDriver {
+    fn queue_api(&self, queue: &str) -> PendingRequest {
+        client::base_url(format!(
+            "https://api.cloudflare.com/client/v4/accounts/{}/queues/{queue}",
+            self.settings.account_id
+        ))
+        .token(&self.settings.token)
+        .accept_json()
+        .ensure_successful()
+    }
+}
+
+pub struct CloudflareJob {
+    driver: CloudflareDriver,
+    queue: String,
+    payload: String,
+    attempts: u32,
+    lease_id: String,
+}
+
+#[derive(Deserialize)]
+struct Envelope<T> {
+    result: T,
+}
+
+#[derive(Deserialize)]
+struct PullResult {
+    messages: Vec<PulledMessage>,
+}
+
+#[derive(Deserialize)]
+struct PulledMessage {
+    body: String,
+    attempts: u32,
+    lease_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AckResult {
+    #[serde(default)]
+    ack_count: u64,
+    #[serde(default)]
+    retry_count: u64,
+}
+
+impl Driver for CloudflareDriver {
+    type Job = CloudflareJob;
+
+    async fn push(&self, queue: &str, payload: String, delay: Duration) -> laravel::Result<()> {
+        self.queue_api(queue)
+            .post("/messages")
+            .json(json!({
+                "body": payload,
+                "content_type": "text",
+                "delay_seconds": delay.as_secs(),
+            }))
+            .await?;
+
+        Ok(())
+    }
+
+    async fn reserve(&self, queues: &[String]) -> laravel::Result<Option<CloudflareJob>> {
+        for queue in queues {
+            let response: Envelope<PullResult> = self
+                .queue_api(queue)
+                .post("/messages/pull")
+                .json(json!({
+                    "batch_size": 1,
+                    "visibility_timeout_ms": LEASE.as_millis(),
+                }))
+                .await?
+                .json()?;
+
+            if let Some(message) = response.result.messages.into_iter().next() {
+                return Ok(Some(CloudflareJob {
+                    driver: self.clone(),
+                    queue: queue.clone(),
+                    payload: message.body,
+                    attempts: message.attempts,
+                    lease_id: message.lease_id,
+                }));
+            }
+        }
+
+        Ok(None)
+    }
+
+    async fn clear(&self, queue: &str) -> laravel::Result<u64> {
+        self.queue_api(queue)
+            .post("/purge")
+            .json(json!({ "delete_messages_permanently": true }))
+            .await?;
+
+        Ok(0)
+    }
+}
+
+impl ReservedJob for CloudflareJob {
+    fn queue(&self) -> &str {
+        &self.queue
+    }
+
+    fn payload(&self) -> &str {
+        &self.payload
+    }
+
+    fn attempts(&self) -> u32 {
+        self.attempts
+    }
+
+    async fn renew(&self) -> laravel::Result<Reservation> {
+        // Cloudflare Queues sets the visibility window on pull rather than renewing per lease...
+        Ok(Reservation::Held)
+    }
+
+    async fn delete(&self) -> laravel::Result<Reservation> {
+        let response: Envelope<AckResult> = self
+            .driver
+            .queue_api(&self.queue)
+            .post("/messages/ack")
+            .json(json!({ "acks": [{ "lease_id": self.lease_id }] }))
+            .await?
+            .json()?;
+
+        if response.result.ack_count > 0 {
+            Ok(Reservation::Held)
+        } else {
+            Ok(Reservation::Lost)
+        }
+    }
+
+    async fn release(&self, delay: Duration) -> laravel::Result<Reservation> {
+        let response: Envelope<AckResult> = self
+            .driver
+            .queue_api(&self.queue)
+            .post("/messages/ack")
+            .json(json!({
+                "retries": [{
+                    "lease_id": self.lease_id,
+                    "delay_seconds": delay.as_secs(),
+                }],
+            }))
+            .await?
+            .json()?;
+
+        if response.result.retry_count > 0 {
+            Ok(Reservation::Held)
+        } else {
+            Ok(Reservation::Lost)
+        }
+    }
+}
+```
+
+Return `Reservation::Lost` from `renew`, `delete`, or `release` if the reservation lapsed and another worker claimed the job, signaling the current worker to stop touching it. You may also override `Driver::bulk` for batched pushes, `Driver::sizes` to report `QueueSizes`, and `ReservedJob::fail` if your backend records failed jobs itself.
 
 Register your driver by name in a service provider's `register` method:
 
@@ -1315,12 +1555,12 @@ Register your driver by name in a service provider's `register` method:
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 
-impl ServiceProvider for BeanstalkdServiceProvider {
+impl ServiceProvider for CloudflareQueueServiceProvider {
     fn register(&self, app: &mut Registrar) {
-        app.queue().extend("beanstalkd", async |_app, definition| {
-            let settings = definition.settings::<BeanstalkdSettings>()?;
+        app.queue().extend("cloudflare", async |_app, definition| {
+            let settings = definition.settings::<CloudflareSettings>()?.clone();
 
-            BeanstalkdDriver::connect(&settings.host).await
+            Ok(CloudflareDriver { settings })
         });
     }
 }
@@ -1332,12 +1572,18 @@ Then configure a [custom connection](#defining-your-own-connections) referencing
 use laravel::config::queue::ConnectionConfig;
 
 queue.add_connection(
-    "beanstalkd",
-    ConnectionConfig::custom("beanstalkd")
-        .queue("emails")
-        .settings(BeanstalkdSettings { host: "127.0.0.1:11300".into() }),
+    "cloudflare",
+    ConnectionConfig::custom("cloudflare")
+        .queue("emails-queue-id")
+        .settings(CloudflareSettings {
+            account_id: env.get("CLOUDFLARE_ACCOUNT_ID").unwrap_or_default(),
+            token: env.get("CLOUDFLARE_API_TOKEN").unwrap_or_default(),
+        }),
 );
 ```
+
+> [!NOTE]
+> Laravel invokes your driver factory once per configured connection on first use and caches that instance for the lifetime of the application, sharing it across concurrent requests and workers. Drivers built on TCP protocols should hold a connection pool or reconnecting client internally, while drivers built on `laravel::http::client` share Laravel's pooled HTTP client automatically.
 
 <a name="testing"></a>
 ## Testing
@@ -1427,13 +1673,13 @@ queue.assert_pushed_where::<ShipOrder>(|job| {
 });
 ```
 
-To test a job that [dynamically modifies its chain](#adding-jobs-to-the-chain), run it with [`app.job(..)`](#testing-a-job) and inspect `result.chain()`:
+To test a job that [dynamically modifies its chain](#adding-jobs-to-the-chain), run it with [`app.job(..)`](#testing-a-job) and call `assert_chained` with a job type or tuple of job types:
 
 ```rust
-let result = app.job(ProcessPodcast { podcast }).await;
-
-result.assert_succeeded();
-assert_eq!(result.chain().names(), [TranscribePodcast::NAME]);
+app.job(ProcessPodcast { podcast })
+    .await
+    .assert_succeeded()
+    .assert_chained::<TranscribePodcast>();
 ```
 
 <a name="testing-batches"></a>
@@ -1461,27 +1707,17 @@ Because the fake does not execute batch callbacks, you can test callbacks direct
 app.callback(ImportFinished { import_id: 7 }).total_jobs(3).then().await?;
 ```
 
-To test a job that adds jobs to its batch or cancels it, execute it with `app.job(..).in_batch()` and assert with `added_to_batch()` or `assert_batch_cancelled()`.
-
-<a name="testing-the-worker"></a>
-### Testing the worker
-
-For end-to-end queue tests, create the jobs table in your test database, dispatch jobs to the `database` connection, and run the worker with `--stop-when-empty`:
+To test a job that adds jobs to its batch or cancels it, execute it with `app.job(..).in_batch()` and assert with `added_to_batch()` or `assert_batch_cancelled()`:
 
 ```rust
-use laravel::model::create;
-use laravel::testing::prelude::*;
+let result = app.job(ImportCsv { rows: 1..=100 }).in_batch().await;
 
-#[laravel::test]
-async fn imported_podcasts_are_processed(app: Application) -> laravel::Result<()> {
-    let podcast = create!(Podcast { title: "Episode 1" }).await?;
+result.assert_succeeded();
+assert_eq!(result.added_to_batch().len(), 1);
+assert!(result.added_to_batch().get::<ImportCsv>(0).is_some_and(|job| job.rows == (101..=200)));
 
-    ProcessPodcast { podcast }.dispatch().on_connection("database").await?;
-
-    app.command("queue:work database --stop-when-empty").await.assert_successful();
-
-    Ok(())
-}
+app.job(ImportCsv { rows: 1..=0 })
+    .in_batch()
+    .await
+    .assert_batch_cancelled();
 ```
-
-Because the worker uses Laravel's application clock, you can [travel forward in time](testing.md#time-travel) past a job's backoff delay and invoke the worker again to test retries.

@@ -475,10 +475,28 @@ async fn a_test_attempt_lists_the_jobs_it_added_without_running_them() {
     let app = configure("sync").create();
 
     let result = app.job(step_then("a", "prepend:x")).await;
-    result.assert_succeeded();
+    result.assert_succeeded().assert_chained::<Step>();
     assert_eq!(result.chain().names(), [Step::NAME]);
     assert_eq!(result.chain().get::<Step>(0).unwrap().name, "x");
     assert_eq!(records(&app).await, ["a on sync/default"]);
+
+    app.job(step_then("a", "prepend:x,y"))
+        .await
+        .assert_succeeded()
+        .assert_chained::<(Step, Step)>();
+
+    let wrong = catch_unwind(AssertUnwindSafe(|| {
+        result.assert_chained::<Publish>();
+    }));
+    let message = wrong
+        .unwrap_err()
+        .downcast::<String>()
+        .map_or_else(|_| String::new(), |message| *message);
+    assert!(
+        message.contains("expected job `integration::queue_chains::Step` to chain")
+            && message.contains("integration::queue_chains::Publish"),
+        "{message}"
+    );
 
     app.job(step("b")).await.assert_succeeded();
     assert!(app.job(step("b")).await.chain().is_empty());

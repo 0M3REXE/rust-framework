@@ -7,8 +7,8 @@ use tracing::Instrument;
 
 use crate::context::{Context, Internals};
 use crate::queue::{
-    Batch, BatchId, Callback, Catch, EncodedCallback, EncodedJob, Finally, Job, JobList, Link, Outcome, Payload, Place,
-    Point, Ran, Then,
+    Batch, BatchId, Callback, Catch, EncodedCallback, EncodedJob, Finally, Job, JobList, JobTypes, Link, Outcome,
+    Payload, Place, Point, Ran, Then,
 };
 use crate::{Application, Error};
 
@@ -173,6 +173,26 @@ impl TestJobResult {
     #[must_use]
     pub const fn chain(&self) -> &JobList {
         &self.chain
+    }
+
+    /// Assert that the attempt added these jobs to its chain, in order.
+    ///
+    /// Pass a single job type or a tuple of job types, such as `TranscribePodcast` or
+    /// `(TranscribePodcast, PublishPodcast)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the jobs added to the chain don't match.
+    #[track_caller]
+    pub fn assert_chained<C: JobTypes>(&self) -> &Self {
+        let expected = C::names();
+        let actual = self.chain.names();
+        assert_eq!(
+            actual, expected,
+            "expected job `{}` to chain {expected:?}, but it chained {actual:?}",
+            self.job,
+        );
+        self
     }
 
     /// The jobs the attempt added to its batch with

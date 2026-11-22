@@ -12,7 +12,7 @@
     - [Deleting a run's data](#deleting-a-runs-data)
 - [Steps](#steps)
     - [Retries and timeouts](#retries-and-timeouts)
-    - [Permanent step failures](#when-a-step-fails-for-good)
+    - [Permanent step failures](#permanent-step-failures)
     - [Parallel steps](#parallel-steps)
 - [Sleeping](#sleeping)
 - [Waiting and resuming](#waiting-and-resuming)
@@ -421,7 +421,7 @@ async fn charge_card(&self) -> laravel::Result<()> {
 
 You can also inspect `step.attempt()` to see the 1-based attempt number, such as when adjusting behavior on the final retry.
 
-<a name="when-a-step-fails-for-good"></a>
+<a name="permanent-step-failures"></a>
 ### Permanent step failures
 
 To fail a step immediately without retrying, such as when a card is declined by the bank, wrap the error with `workflow::fatal`:

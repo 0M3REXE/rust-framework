@@ -611,12 +611,18 @@ impl PushedBatch {
     }
 }
 
-/// A tuple of job types, such as `(ShipOrder, RecordShipment)`, naming a chain for
-/// [`QueueFake::assert_chained`].
+/// A job type or tuple of job types, such as `TranscribePodcast` or `(ShipOrder, RecordShipment)`,
+/// naming a chain for [`QueueFake::assert_chained`] and test job chain assertions.
 pub trait JobTypes {
     /// The jobs' names, in order.
     #[doc(hidden)]
     fn names() -> Vec<&'static str>;
+}
+
+impl<J: Job> JobTypes for J {
+    fn names() -> Vec<&'static str> {
+        vec![J::NAME]
+    }
 }
 
 macro_rules! job_types {
