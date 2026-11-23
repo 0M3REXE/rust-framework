@@ -45,7 +45,7 @@ The binary holds your Rust code, but your application still reads a few director
 Start the binary from your application's directory, the one that contains `public/`, `resources/`, and `storage/`. If your process manager starts it from somewhere else, set [`APP_BASE_PATH`](configuration.md#the-base-path) to your application's directory.
 
 > [!NOTE]
-> A local `storage/` directory belongs to one server, and many hosts erase it on every deploy. In production, keep uploads on an [S3-compatible disk](filesystem.md#s3-compatible-disks) instead.
+> A local `storage/` directory belongs to one server, and many hosts erase it on every deploy. In production, keep uploads in [Laravel Cloud Object Storage](filesystem.md#laravel-cloud-object-storage) or on an [S3-compatible disk](filesystem.md#s3-compatible-disks) instead.
 
 <a name="environment-configuration"></a>
 ## Environment configuration

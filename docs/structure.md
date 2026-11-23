@@ -60,7 +60,7 @@ The `resources` directory holds your frontend's source, which Vite builds into `
 
 The `storage` directory holds the files your application writes, and Git ignores what's inside. `storage/app/` is for files your application keeps, such as uploads or a SQLite database. The `public` [disk](filesystem.md) stores its files in `storage/app/public`, and Laravel [serves them](filesystem.md#the-public-disk) at `/storage`, so a user can download an avatar stored at `avatars/1.png` from `/storage/avatars/1.png`. The `local` disk keeps private files in `storage/app/private`.
 
-In production, you'll usually store uploads in S3-compatible object storage instead, so every server sees the same files and they survive a redeploy. Laravel supports [S3-compatible disks](filesystem.md#s3-compatible-disks) with its `s3` feature, including [Laravel Cloud's object storage](https://laravel.com/cloud/docs/resources/object-storage).
+In production, you'll usually store uploads in object storage instead, so every server sees the same files and they survive a redeploy. [Laravel Cloud Object Storage](filesystem.md#laravel-cloud-object-storage) works out of the box with no extra Cargo features, and you can also use any [S3-compatible disk](filesystem.md#s3-compatible-disks) by enabling Laravel's `s3` feature.
 
 `storage/logs/` holds log files when you use the `daily` [log channel](logging.md#channels). By default, logs go to standard error, so the directory stays empty until you change that setting.
 

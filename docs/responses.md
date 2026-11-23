@@ -459,18 +459,7 @@ pub async fn export() -> Download {
 }
 ```
 
-If your stream of chunks can't fail, use `Download::stream` instead:
-
-```rust
-use laravel::http::Download;
-use laravel::stream;
-
-pub async fn export() -> Download {
-    let rows = stream::iter(["name,email\n", "Taylor,taylor@laravel.com\n"]);
-
-    Download::stream("users.csv", rows)
-}
-```
+If your stream of chunks can't fail, use `Download::stream` instead.
 
 <a name="streamed-responses"></a>
 ## Streamed responses
@@ -514,16 +503,7 @@ pub async fn answer() -> Streamed {
 > [!NOTE]
 > Laravel saves the session after your handler returns and before it sends the response body. Make any [session](session.md) changes in the handler before returning the streamed response, not inside the producer closure.
 
-If you already have a `Stream` of chunks, pass it directly to `Streamed::new`. The `laravel::stream` module re-exports the stream utilities you'll need, including `StreamExt` for methods like `map` and `filter`, `stream::iter` for turning an iterator into a stream, and the `stream!` and `try_stream!` macros for building async streams with `yield`:
-
-```rust
-use laravel::http::Streamed;
-use laravel::stream;
-
-pub async fn steps() -> Streamed {
-    Streamed::new(stream::iter(["Building\n", "Migrating\n", "Done\n"]))
-}
-```
+If you already have an infallible `Stream` of bytes or strings (or build one with `stream!`), pass it directly to `Streamed::new`. The `laravel::stream` module re-exports the stream utilities you'll need, including `StreamExt` for methods like `map` and `filter` and the `stream!` and `try_stream!` macros for building async streams with `yield`.
 
 On the frontend, you may consume a streamed response with the `useStream` hook from `@laravel/stream-react` or `@laravel/stream-vue`. Install the package for your frontend:
 
@@ -608,40 +588,7 @@ export default function Users() {
 <a name="event-streams"></a>
 ### Event streams
 
-When you want to push updates to a page as things happen on the server, such as live job progress or new tasks added to a list, return an `EventStream` to send server-sent events (`text/event-stream`). Each item you yield may be text, `Json`, `Html`, or a view, and Laravel sends it as an `update` event by default:
-
-```rust
-use laravel::http::sse::EventStream;
-use laravel::prelude::*;
-use laravel::stream::{self, StreamExt};
-use serde_json::json;
-
-pub async fn progress() -> EventStream {
-    let updates = stream::iter([25, 50, 75, 100])
-        .map(|percent| Json(json!({ "percent": percent })));
-
-    EventStream::new(updates)
-}
-```
-
-If you'd like to give an event a custom name that the browser can listen for separately, wrap its data in an `Event`:
-
-```rust
-use laravel::http::sse::{Event, EventStream};
-use laravel::prelude::*;
-use laravel::stream::{self, StreamExt};
-use serde_json::json;
-
-pub async fn tasks() -> EventStream {
-    let tasks = stream::iter(["Write the docs", "Ship it"]);
-
-    EventStream::new(tasks.map(|title| {
-        Event::new("task-added", Json(json!({ "title": title })))
-    }))
-}
-```
-
-When events are produced over time rather than known up front, use the `stream!` macro from `laravel::stream` to write an async loop that yields events as they happen. Inside `stream!`, `yield` sends an event to the client, and you may `.await` between events. For example, this handler polls an export's progress every second until it reaches 100%:
+When you want to push updates to a page as things happen on the server, such as live job progress or new tasks added to a list, return an `EventStream` to send server-sent events (`text/event-stream`). Use the `stream!` macro from `laravel::stream` to write an async loop that yields events as they happen. Each item you yield may be text, `Json`, `Html`, or a view, and Laravel sends it as an `update` event by default:
 
 ```rust
 use laravel::http::sse::EventStream;
@@ -675,6 +622,16 @@ pub async fn progress(export: Export) -> EventStream {
 ```
 
 When the user leaves the page, Laravel drops the stream and stops the loop at its next `.await`.
+
+If you'd like to give an event a custom name that the browser can listen for separately, wrap its data in an `Event`:
+
+```rust
+use laravel::http::sse::Event;
+
+yield Event::new("export-progress", Json(json!({ "percent": export.percent })));
+```
+
+`EventStream::new` accepts any `Stream`, so you can also pass an existing stream such as a [Redis subscription](redis.md#pubsub) transformed with `StreamExt::map`.
 
 On the frontend, the `useEventStream` hook from `@laravel/stream-react` or `@laravel/stream-vue` listens for `update` events and updates `message` as each one arrives:
 

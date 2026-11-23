@@ -24,7 +24,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Applications store many kinds of files: user avatars, generated invoices, and nightly report exports. The `laravel::storage` module provides a unified API for both local filesystems and S3-compatible object storage, so your code reads and writes files identically whether they live on your server or in the cloud. Once you enable Laravel's `s3` feature, switching from local storage in development to S3 in production requires only updating your `.env` file.
+Applications store many kinds of files: user avatars, generated invoices, and nightly report exports. The `laravel::storage` module provides a unified API across local filesystems, [Laravel Cloud Object Storage](#laravel-cloud-object-storage), and S3-compatible object stores, so your code reads and writes files identically whether they live locally or in the cloud.
 
 <a name="configuration"></a>
 ## Configuration
@@ -86,21 +86,16 @@ If one of your application routes matches the same path as a disk mount, your ro
 <a name="laravel-cloud-object-storage"></a>
 ### Laravel Cloud Object Storage
 
-When you deploy to [Laravel Cloud](https://laravel.com/cloud), you'll usually keep your application's files in [Laravel Cloud Object Storage](https://laravel.com/cloud/docs/resources/object-storage) buckets, because the server's own disk is replaced on every deployment and isn't shared between replicas. Laravel talks to these buckets directly through their S3-compatible API, so they need no Cargo feature and no extra dependencies.
+When deploying to [Laravel Cloud](https://laravel.com/cloud), store uploaded and generated files in [Laravel Cloud Object Storage](https://laravel.com/cloud/docs/resources/object-storage) buckets instead of the local filesystem, since container disks are reset on each deploy and aren't shared across instances. Laravel Cloud Object Storage works out of the box with no extra Cargo features or AWS SDK dependency.
 
-When you attach a bucket to an environment, Laravel Cloud tells your application about it, and Laravel adds a disk for the bucket under the disk name you chose in the Laravel Cloud dashboard. That disk replaces any disk with the same name in your configuration, so you may keep a `local` disk with that name for development. If you mark the bucket as the environment's default disk, it also becomes the default disk:
+When you attach a bucket to an environment in the Laravel Cloud dashboard, Laravel registers it automatically under the disk name you chose. That replaces any built-in disk with the same name (such as `local` or `public`), so your application can keep using local disks in development and switch to Cloud buckets in production without changing your code. If you mark a bucket as the environment's default disk in the dashboard, top-level `laravel::storage` calls target that bucket automatically.
 
-```rust
-use laravel::storage;
+A bucket's visibility applies to all of its files. Files in a public bucket have [public URLs](#file-urls) served from the bucket's public domain, while files in a private bucket are only accessible through signed [temporary URLs](#temporary-urls) (valid for up to seven days). If your application stores both public and private files, attach a private bucket as the default disk and a public bucket named `public`.
 
-storage::put("reports/monthly.csv", "name,total\nTaylor,42\n").await?;
-```
-
-A bucket's visibility applies to all of its files. Files in a public bucket have [public URLs](#file-urls) under the URL Laravel Cloud shows for the bucket, while files in a private bucket are only reachable through [temporary URLs](#temporary-urls), which last at most seven days. If your application stores both kinds of files, attach a private bucket as the default disk and a public bucket named `public`.
-
-If you'd like to reach a bucket from somewhere other than Laravel Cloud, such as your own machine, add a `LaravelCloudDisk` in `src/config/filesystems.rs` with the bucket's name, endpoint, and access key from the dashboard:
+To connect to a Laravel Cloud bucket from outside Laravel Cloud, such as during local development, register a `LaravelCloudDisk` in `src/config/filesystems.rs` using the bucket name, endpoint, and access keys from the dashboard (omit `.public_url(..)` for a private bucket):
 
 ```rust
+// src/config/filesystems.rs
 use laravel::config::filesystems::LaravelCloudDisk;
 
 filesystems.add_disk(
@@ -313,7 +308,7 @@ use laravel::storage;
 let url = storage::disk("public")?.url("avatars/1.png").await?;
 ```
 
-On the `public` disk, this returns `https://example.com/storage/avatars/1.png`. On an S3 disk, it uses `AWS_URL` if configured, or the bucket's URL otherwise.
+On the `public` disk, this returns `https://example.com/storage/avatars/1.png`. On a public Laravel Cloud bucket, it returns a URL under the bucket's public domain. On an S3 disk, it uses `AWS_URL` if configured, or the bucket's URL otherwise.
 
 <a name="temporary-urls"></a>
 ### Temporary URLs
@@ -329,7 +324,7 @@ let url = storage::temporary_url("invoices/1.pdf", 5.minutes()).await?;
 
 On a local disk, Laravel signs the URL with `APP_KEY` and serves it from the disk's [mount](#the-public-disk). On S3 and Laravel Cloud, the presigned URL directs the browser straight to your bucket.
 
-You can also let browsers upload directly to a disk (avoiding routing large files like videos through your application server on S3) using `temporary_upload_url`, which returns the signed URL, HTTP method, and required headers:
+You can also let browsers upload directly to a disk (avoiding routing large files like videos through your application server on S3 or Laravel Cloud) using `temporary_upload_url`, which returns the signed URL, HTTP method, and required headers:
 
 ```rust
 let upload = storage::temporary_upload_url("incoming/video.mp4", 5.minutes()).await?;
