@@ -151,19 +151,6 @@ Laravel determines how new primary keys are generated from the key field's type.
 | `Ulid` | `create` generates a ULID |
 | `String` | Must be provided explicitly when creating the model |
 
-For example, you might use a `String` key for a `settings` table, where each setting's name identifies its row. You may pass a string literal to `find` and `find_or_fail`:
-
-```rust
-#[model]
-pub struct Setting {
-    #[key]
-    pub name: String,
-    pub value: String,
-}
-
-let theme = Setting::find("theme").await?;
-```
-
 A primary key may also be a [`db::Newtype`](#column-types-of-your-own) wrapping one of these types, such as `CustomerId(i64)`, preventing you from accidentally passing a customer's ID where an order's ID is expected. New keys are generated using the same rule as the wrapped type. In addition to the standard column derives, key newtypes must implement `Eq`, `Hash`, and `Display`.
 
 <a name="timestamps"></a>
@@ -338,7 +325,7 @@ let mut order = create!(Order { total: usd(1500), refunded: (Money { amount: 0, 
 update!(order { refunded: usd(500) }).await?;
 ```
 
-`Order::total` exposes a typed column for each embedded field, so you can filter with `Order::total.amount.gt(1000)`, pluck a single column with `pluck(Order::total.currency)`, or compare the whole value with `Order::total.eq(&price)` and `Order::total.ne(&price)`. `ne` matches an order when any of its total's columns differs from `price`. Updates only write the sub-columns that actually changed, and JSON serialization represents the field as a nested object (such as `"total": { "amount": 1500, "currency": "USD" }`).
+`Order::total` exposes a typed column for each embedded field, so you can filter with `Order::total.amount.gt(1000)`, pluck a single column with `pluck(Order::total.currency)`, or compare the whole value with `Order::total.eq(&price)` and `Order::total.ne(&price)`. Updates only write the sub-columns that actually changed, and JSON serialization represents the field as a nested object (such as `"total": { "amount": 1500, "currency": "USD" }`).
 
 <a name="retrieving-models"></a>
 ## Retrieving models
@@ -387,18 +374,6 @@ When you already have a collection of models and need their primary keys, call `
 let users = User::query().order_by(User::name).limit(10).get().await?;
 
 let posts = Post::query().filter(Post::user_id.is_in(users.keys())).get().await?;
-```
-
-`pluck` and `value` also work on a [union](queries.md#unions) of model queries. For example, a moderation page might list the IDs of posts that are either heavily voted or never published. Laravel reads the column from the combined posts, after the union's ordering and limit:
-
-```rust
-let ids = db::union([
-    Post::query().filter(Post::votes.ge(100)),
-    Post::query().filter(Post::published_at.is_null()),
-])
-.order_by(Post::id)
-.pluck(Post::id)
-.await?;
 ```
 
 Because hydrating a model requires every column, model queries always select all columns and do not expose `select` or `add_select`. To include computed values from related records, such as each post's comment count, use [`with_count` and other relationship aggregates](model-relationships.md#counting-related-rows). To select only a subset of columns into a custom struct, use [`db::table`](queries.md#retrieving-rows) instead.
@@ -472,7 +447,7 @@ let average = db::table("posts").select([col("votes").avg()]);
 let popular = Post::query().filter(Post::votes.gt(average)).get().await?;
 ```
 
-Laravel can't check the type of a subquery's column, so make sure the subquery selects exactly one column with the typed column's type. A model query such as `Post::query()` always selects every column, so pass a `db::table` query instead.
+Because a model query always selects every column, pass a `db::table` query that selects a single column matching the model column's type.
 
 When you need a SQL condition that typed columns do not model, combine them with `db::raw!`:
 
@@ -819,22 +794,6 @@ let inserted = User::insert(row!([
 
 `insert` still sets timestamps and hashes `PasswordHash` columns automatically. `row!` verifies required columns at compile time, while fill structs are validated before the statement executes.
 
-Each row may leave out a different set of optional columns. For example, when importing posts, some rows might set `votes` and others might leave it out:
-
-```rust
-use laravel::model::row;
-
-use crate::models::Post;
-
-let inserted = Post::insert(row!([
-    Post { user_id: 1, title: "Hello", votes: 3 },
-    Post { user_id: 1, title: "World" },
-]))
-.await?;
-```
-
-The second post gets the database default for `votes`, just as it would from `create!`. Laravel writes each run of rows that set the same columns with its own statement, inside one transaction, so the rows are still inserted all together or not at all.
-
 <a name="upserts"></a>
 When some incoming rows may already exist, use `upsert` to insert new rows and update existing ones in a single statement. Pass the rows, the unique columns that identify existing records, and the columns to update on conflict (using an array for columns of the same type, or a tuple such as `(User::name, User::email_verified_at)` for mixed types):
 
@@ -855,8 +814,8 @@ Because `insert` and `upsert` write rows without hydrating models, they do not r
 | --- | --- | --- | --- |
 | `create!(Post { .. })` | `creating` and `Created` | One insert, plus any nested related models | The `Post` |
 | `create!([..])` and a query's `create_many` | `creating` and `Created` for each row | One per row inside a transaction | `Vec<Post>` |
-| `Post::insert(rows)` | None | One per run of rows that set the same columns | Number of rows inserted |
-| `Post::upsert(rows, unique_by, updates)` | None | One per run of rows that set the same columns | Number of rows inserted or updated (MySQL counts each updated row as two) |
+| `Post::insert(rows)` | None | One | Number of rows inserted |
+| `Post::upsert(rows, unique_by, updates)` | None | One | Number of rows inserted or updated (MySQL counts each updated row as two) |
 
 All four forms manage `created_at` and `updated_at` automatically, and `upsert` refreshes `updated_at` on any updated rows.
 

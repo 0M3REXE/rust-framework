@@ -376,7 +376,7 @@ If you want to keep all of the table's columns and append the subquery as an ext
 let users = db::table("users").add_select([posts.alias("posts_count")]);
 ```
 
-To sort rows by a subquery's value, call `asc` or `desc` on the subquery and pass the result to `order_by`. For example, this query lists users by their most recent login, starting with the user who logged in last:
+To sort rows by a subquery's value, call `asc` or `desc` on the subquery inside `order_by`. For example, this query lists users by their most recent login, starting with the user who logged in last:
 
 ```rust
 let last_login = db::table("logins")
@@ -546,7 +546,7 @@ db::table("users").order_by(col("created_at").desc()).order_by("name");
 db::table("logins").latest("created_at").limit(10);
 ```
 
-Like `order_by`, `latest` and `oldest` also take an expression. For example, a forum might list its threads by their last activity, which is the time of the latest reply, or the time the thread started when nobody has replied yet:
+Like `order_by`, `latest` and `oldest` also accept column expressions and raw SQL. For example, you might sort forum threads by their most recent reply, falling back to `created_at` when a thread has no replies yet:
 
 ```rust
 db::table("threads").latest(db::raw!("coalesce(last_reply_at, created_at)"));
@@ -652,7 +652,7 @@ You may also pass `db::sub` to `db::table` to query directly from a derived tabl
 <a name="unions"></a>
 ## Unions
 
-Sometimes the rows you need come from two or more queries. For example, a user directory might list every user who hasn't finished their profile, whether they're missing a first name or a last name. Pass the queries to `db::union`, which combines their rows and removes duplicates, or to `db::union_all`, which keeps every row. The clauses you add to the union, such as `order_by`, `limit`, and `filter`, apply to the combined rows:
+You may combine the results of two or more queries using `db::union` (which removes duplicate rows) or `db::union_all` (which keeps all rows). Any clauses you chain onto the union, such as `order_by`, `limit`, or `filter`, apply to the combined result set:
 
 ```rust
 use laravel::db::{self, col};
@@ -663,7 +663,7 @@ let no_last_name = db::table("users").filter(col("last_name").is_null());
 let users = db::union([no_first_name, no_last_name]).order_by("id");
 ```
 
-Each query keeps its own ordering and limit. For example, this query returns the three largest orders and the three smallest:
+Each query in the union may define its own ordering and limit. For example, this query returns the three largest orders alongside the three smallest:
 
 ```rust
 let largest = db::table("orders").order_by(col("total").desc()).limit(3);
@@ -693,7 +693,7 @@ let ranked = db::table("players")
 
 Raw orderings sort in ascending order by default, so chain `.desc()` on `db::raw!` instead of writing `DESC` inside the SQL string.
 
-A raw condition combines with other conditions using `&`, `|`, and `!`, on either side of the operator. For example, this filter keeps the popular posts that aren't drafts:
+You may combine `db::raw!` conditions with other conditions using `&`, `|`, and `!`. For example, this query retrieves popular posts that are not drafts:
 
 ```rust
 let views = 1000;

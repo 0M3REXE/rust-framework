@@ -66,7 +66,7 @@ pub async fn show(Params(id): Params<i64>) -> laravel::Result<Json<User>> {
 
 If the database query fails, `find_or_fail` returns a `500` error. If no user matches the given ID, it returns a `404` because `ModelNotFound` carries a [status of `404`](#errors-with-their-own-status).
 
-Sometimes your own code reaches a state it can't continue from, and no other code needs to tell that error apart from others. For example, an import might find that an uploaded CSV file has no header row. Instead of defining an error type, create the error from a message with `laravel::Error::msg`:
+When you want to return a one-off error without defining a custom error type, create one from a message with `laravel::Error::msg`:
 
 ```rust
 pub fn header_row(contents: &str) -> laravel::Result<&str> {
@@ -78,7 +78,7 @@ pub fn header_row(contents: &str) -> laravel::Result<&str> {
 }
 ```
 
-The error responds with `500` and is a [failure](#failures-and-expected-outcomes), so Laravel logs its message but shows users `"Server Error"` outside debug mode. If your users should see the message, return `laravel::abort_with(500, message)` instead, which includes the message in JSON responses even outside debug mode.
+Laravel treats this error as a `500` [failure](#failures-and-expected-outcomes), logging the message while showing `"Server Error"` to users outside debug mode. If you want the message returned to the client instead, use `laravel::abort_with(500, message)`.
 
 <a name="defining-your-own-errors"></a>
 ### Defining your own errors
