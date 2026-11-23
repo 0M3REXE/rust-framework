@@ -356,14 +356,6 @@ mod tests {
     }
 
     #[test]
-    fn words_that_arent_levels_are_invalid() {
-        let env = Env::from_iter([("LOG_LEVEL", "verbose")]);
-        Logging::from_env(&env);
-
-        assert!(env.validate().is_err());
-    }
-
-    #[test]
     fn php_laravels_levels_are_their_closest_level() {
         for (level, closest) in [
             ("notice", "info"),
@@ -392,12 +384,13 @@ mod tests {
             "warning,my_app=notice".parse::<LogLevel>().unwrap().as_str(),
             "warn,my_app=info"
         );
-        assert!("info,verbose".parse::<LogLevel>().is_err());
     }
 
     #[test]
-    fn filters_that_dont_parse_are_invalid() {
-        assert!("info,my_app=loud".parse::<LogLevel>().is_err());
+    fn words_and_filters_that_arent_levels_are_invalid() {
+        for level in ["verbose", "info,verbose", "info,my_app=loud"] {
+            assert!(level.parse::<LogLevel>().is_err(), "{level}");
+        }
     }
 
     #[test]

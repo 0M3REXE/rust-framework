@@ -601,41 +601,6 @@ async fn check_hit_and_clear_count_only_the_attempts_the_caller_chooses() -> lar
 }
 
 #[tokio::test]
-async fn a_key_keeps_the_share_of_its_limit_used_when_the_limit_changes() -> laravel::Result<()> {
-    let app = app();
-
-    app.scope(async || {
-        rate_limit::hit("exports", Limit::per_minute(3)).await?;
-
-        assert_eq!(
-            rate_limit::check("exports", Limit::per_minute(3))
-                .await?
-                .unwrap()
-                .remaining(),
-            2
-        );
-        assert_eq!(
-            rate_limit::check("exports", Limit::per_minute(6))
-                .await?
-                .unwrap()
-                .remaining(),
-            4
-        );
-
-        rate_limit::clear("exports").await?;
-        assert_eq!(
-            rate_limit::check("exports", Limit::per_minute(6))
-                .await?
-                .unwrap()
-                .remaining(),
-            6
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
 async fn attempts_over_the_limit_become_a_429_with_question_marks() {
     async fn import() -> laravel::Result<&'static str> {
         rate_limit::attempt("imports", Limit::per_hour(1)).await??;

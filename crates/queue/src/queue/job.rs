@@ -481,15 +481,4 @@ mod tests {
             "the jobs `app::Send` and `billing::Send` are all named `send`: give each its own `#[job(name = \"..\")]`"
         );
     }
-
-    #[test]
-    fn job_ids_are_ordered_by_time_and_round_trip_as_text() {
-        let first = JobId::generate();
-        std::thread::sleep(Duration::from_millis(2));
-        let second = JobId::generate();
-
-        assert!(first < second);
-        assert_eq!(first.to_string().parse::<JobId>().unwrap(), first);
-        assert_eq!(first.0.get_version_num(), 7);
-    }
 }

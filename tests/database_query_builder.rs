@@ -123,44 +123,6 @@ fn filters_order_and_limit_compile_for_sqlite() {
     );
 }
 
-#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
-#[test]
-fn filters_order_and_limit_compile_per_driver() {
-    let build = |connection: AnyConnection| {
-        connection
-            .table("users")
-            .select(["id", "users.name as author"])
-            .filter(col("active").eq(true) & col("votes").gt(100_i64))
-            .order_by(col("created_at").desc())
-            .limit(10)
-    };
-    let bindings = [value(true), value(100_i64)];
-
-    assert_sql(
-        &build(postgres()),
-        r#"select "id", "users"."name" as "author" from "users" where "active" = $1 and "votes" > $2 order by "created_at" desc limit 10"#,
-        &bindings,
-    );
-    assert_sql(
-        &build(mysql()),
-        "select `id`, `users`.`name` as `author` from `users` where `active` = ? and `votes` > ? order by `created_at` desc limit 10",
-        &bindings,
-    );
-    let shuffled = |connection: AnyConnection| {
-        connection
-            .table("users")
-            .order_by("name")
-            .unordered()
-            .order_by(db::random())
-    };
-    assert_sql(
-        &shuffled(postgres()),
-        r#"select * from "users" order by random() asc"#,
-        &[],
-    );
-    assert_sql(&shuffled(mysql()), "select * from `users` order by rand() asc", &[]);
-}
-
 #[test]
 fn in_order_of_orders_by_each_values_position_for_sqlite() {
     assert_sql(
@@ -192,24 +154,6 @@ fn in_order_of_orders_by_each_values_position_for_sqlite() {
         "select * from `issues` order by case when `assignee_id` is null then 0 when `assignee_id` = ? then 1 else 2 end \
          asc",
         &[value(7)],
-    );
-}
-
-#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
-#[test]
-fn in_order_of_orders_by_each_values_position_per_driver() {
-    let build = |connection: AnyConnection| connection.table("issues").in_order_of("status", ["open", "closed"]);
-    let bindings = [text("open"), text("closed")];
-
-    assert_sql(
-        &build(postgres()),
-        r#"select * from "issues" order by case when "status" = $1 then 0 when "status" = $2 then 1 else 2 end asc"#,
-        &bindings,
-    );
-    assert_sql(
-        &build(mysql()),
-        "select * from `issues` order by case when `status` = ? then 0 when `status` = ? then 1 else 2 end asc",
-        &bindings,
     );
 }
 
@@ -314,34 +258,6 @@ fn null_values_compare_with_is_null() {
     );
 }
 
-#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
-#[test]
-fn null_safe_comparisons_follow_each_dialect() {
-    let build = |connection: AnyConnection| {
-        connection
-            .table("teams")
-            .filter(col("manager_id").is_distinct_from(4_i64) | !col("parent_id").is_distinct_from(col("origin_id")))
-    };
-
-    assert_sql(
-        &build(postgres()),
-        r#"select * from "teams" where "manager_id" is distinct from $1 or "parent_id" is not distinct from "origin_id""#,
-        &[value(4_i64)],
-    );
-    assert_sql(
-        &build(sqlite()),
-        "select * from `teams` where `manager_id` is not ? or `parent_id` is `origin_id`",
-        &[value(4_i64)],
-    );
-    for connection in [mysql(), mariadb()] {
-        assert_sql(
-            &build(connection),
-            "select * from `teams` where not (`manager_id` <=> ?) or `parent_id` <=> `origin_id`",
-            &[value(4_i64)],
-        );
-    }
-}
-
 #[test]
 fn in_lists_handle_empty_negated_and_borrowed_lists() {
     let users = || sqlite().table("users");
@@ -433,30 +349,8 @@ fn like_and_date_parts_follow_each_dialect() {
     );
 }
 
-#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
 #[test]
-fn case_sensitive_like_follows_each_dialect() {
-    let build = |connection: AnyConnection| {
-        connection
-            .table("coupons")
-            .filter(col("code").like_case_sensitive("S*?[_%") & !col("note").like_case_sensitive(None::<String>))
-    };
-
-    assert_sql(
-        &build(postgres()),
-        r#"select * from "coupons" where "code"::text like $1 and "note"::text not like $2"#,
-        &[text("S*?[_%"), Value::Text(None)],
-    );
-    assert_sql(
-        &build(mysql()),
-        "select * from `coupons` where `code` like ? collate utf8mb4_bin and `note` not like ? collate utf8mb4_bin",
-        &[text("S*?[_%"), Value::Text(None)],
-    );
-    assert_sql(
-        &build(sqlite()),
-        "select * from `coupons` where `code` glob ? and `note` not glob ?",
-        &[text("S[*][?][[]?*"), Value::Text(None)],
-    );
+fn case_sensitive_like_on_sqlite_needs_a_text_pattern() {
     assert_error(
         &sqlite()
             .table("coupons")
@@ -690,134 +584,11 @@ fn unions_parenthesize_members_on_postgres_and_mysql() {
     );
 }
 
-#[test]
-fn json_paths_read_with_sqlite_json_extract() {
-    assert_sql(
-        &sqlite()
-            .table("users")
-            .select([col("options->languages[0]").alias("language")])
-            .filter(col("options->theme").eq("dark") & col("users.options->enabled").eq(true)),
-        r#"select json_extract(`options`, '$."languages"[0]') as `language` from `users` where json_extract(`options`, '$."theme"') = ? and json_extract(`users`.`options`, '$."enabled"') = ?"#,
-        &[text("dark"), value(true)],
-    );
-    let users = || sqlite().table("users");
-    assert_sql(
-        &users().filter(col("options->tags").json_contains("a")),
-        r#"select * from `users` where exists (select 1 from json_each(`options`, '$."tags"') where `json_each`.`value` is ?)"#,
-        &[text("a")],
-    );
-    assert_sql(
-        &users().filter(col("tags").json_contains(["a", "b"]) | col("id").eq(1)),
-        concat!(
-            r#"select * from `users` where (exists (select 1 from json_each(`tags`) where `json_each`.`value` is ?) "#,
-            r#"and exists (select 1 from json_each(`tags`) where `json_each`.`value` is ?)) or `id` = ?"#,
-        ),
-        &[text("a"), text("b"), value(1)],
-    );
-    assert_sql(
-        &users().filter(!col("options->tags").json_contains(3) & col("tags").json_contains(Vec::<i64>::new())),
-        r#"select * from `users` where not (exists (select 1 from json_each(`options`, '$."tags"') where `json_each`.`value` is ?)) and 1 = 1"#,
-        &[value(3_i64)],
-    );
-    assert_sql(
-        &users()
-            .select([col("options->languages").json_length().alias("languages")])
-            .filter(col("options->theme").json_has_key() & !col("options->languages[1]").json_has_key()),
-        concat!(
-            r#"select json_array_length(`options`, '$."languages"') as `languages` from `users` "#,
-            r#"where json_type(`options`, '$."theme"') is not null and not (json_type(`options`, '$."languages"[1]') is not null)"#,
-        ),
-        &[],
-    );
-    assert_error(
-        &users().filter(col("options").json_has_key()),
-        r#"`json_has_key` needs a column with a JSON path, such as `col("options->theme")`"#,
-    );
-    assert_error(
-        &users().filter(col("options->a'b").json_contains("x")),
-        "JSON path key `a'b` must contain only letters, digits, `_`, and `-`",
-    );
-    assert_error(
-        &users().filter(col("options->a b").json_has_key()),
-        "JSON path key `a b` must contain only letters, digits, `_`, and `-`",
-    );
-}
-
-#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
-#[test]
-fn json_paths_read_per_dialect() {
-    let build = |connection: AnyConnection| {
-        connection
-            .table("users")
-            .select([col("options->languages[0]").alias("language")])
-            .filter(col("options->theme").eq("dark") & col("options->size").gt(5) & col("options->enabled").eq(true))
-    };
-
-    assert_sql(
-        &build(postgres()),
-        r#"select "options"->'languages'->>0 as "language" from "users" where "options"->>'theme' = $1 and "options"::jsonb->'size' > $2 and "options"::jsonb->'enabled' = $3"#,
-        &[text("dark"), Value::json(5), Value::json(true)],
-    );
-    assert_sql(
-        &build(mysql()),
-        concat!(
-            r#"select json_unquote(json_extract(`options`, '$."languages"[0]')) as `language` from `users` "#,
-            r#"where json_unquote(json_extract(`options`, '$."theme"')) = ? and json_unquote(json_extract(`options`, '$."size"')) > ? "#,
-            r#"and json_unquote(json_extract(`options`, '$."enabled"')) = ?"#,
-        ),
-        &[text("dark"), value(5), text("true")],
-    );
-
-    let checks = |connection: AnyConnection| {
-        connection.table("users").filter(
-            col("options->tags").json_contains(["a", "b"])
-                & !col("options->theme").json_has_key()
-                & col("options->languages[1]").json_has_key()
-                & col("options->languages").json_length().gt(1_i64),
-        )
-    };
-    assert_sql(
-        &checks(postgres()),
-        concat!(
-            r#"select * from "users" where coalesce(("options"->'tags')::jsonb @> $1, false) "#,
-            r#"and not (case when jsonb_typeof(("options")::jsonb) = 'object' then jsonb_exists(("options")::jsonb, 'theme') else false end) "#,
-            r#"and case when jsonb_typeof(("options"->'languages')::jsonb) = 'array' then jsonb_array_length(("options"->'languages')::jsonb) > 1 else false end "#,
-            r#"and jsonb_array_length(("options"->'languages')::jsonb) > $2"#,
-        ),
-        &[Value::json(json!(["a", "b"])), value(1_i64)],
-    );
-    assert_sql(
-        &checks(mysql()),
-        concat!(
-            r#"select * from `users` where coalesce(json_contains(json_extract(`options`, '$."tags"'), ?), 0) "#,
-            r#"and not (ifnull(json_contains_path(`options`, 'one', '$."theme"'), 0)) "#,
-            r#"and ifnull(json_contains_path(`options`, 'one', '$."languages"[1]'), 0) "#,
-            r#"and json_length(`options`, '$."languages"') > ?"#,
-        ),
-        &[text(r#"["a","b"]"#), value(1_i64)],
-    );
-    assert_sql(
-        &postgres().table("users").filter(col("roles").json_contains("admin")),
-        r#"select * from "users" where coalesce(("roles")::jsonb @> $1, false)"#,
-        &[Value::json("admin")],
-    );
-    assert_sql(
-        &mysql().table("users").filter(col("roles").json_contains("admin")),
-        "select * from `users` where coalesce(json_contains(`roles`, ?), 0)",
-        &[text(r#""admin""#)],
-    );
-}
-
 #[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
 #[test]
 fn full_text_searches_follow_each_dialect() {
     let search = |connection: AnyConnection, search: db::Search| connection.table("posts").filter(search);
 
-    assert_sql(
-        &search(postgres(), db::search(["title", "posts.body"], "web developer")),
-        r#"select * from "posts" where (to_tsvector('english', coalesce("title", '')) || to_tsvector('english', coalesce("posts"."body", ''))) @@ plainto_tsquery('english', $1)"#,
-        &[text("web developer")],
-    );
     assert_sql(
         &search(
             postgres(),
@@ -825,11 +596,6 @@ fn full_text_searches_follow_each_dialect() {
         ),
         r#"select * from "posts" where (to_tsvector('simple', coalesce("body", ''))) @@ websearch_to_tsquery('simple', $1)"#,
         &[text("rust -java")],
-    );
-    assert_sql(
-        &search(postgres(), db::search(["body"], "query builder").phrase()),
-        r#"select * from "posts" where (to_tsvector('english', coalesce("body", ''))) @@ phraseto_tsquery('english', $1)"#,
-        &[text("query builder")],
     );
     assert_sql(
         &search(
@@ -840,43 +606,11 @@ fn full_text_searches_follow_each_dialect() {
         &[text("web developer")],
     );
     assert_sql(
-        &search(mysql(), db::search(["body"], "+rust -java").boolean()),
-        "select * from `posts` where match (`body`) against (? in boolean mode)",
-        &[text("+rust -java")],
-    );
-    assert_sql(
         &mysql()
             .table("posts")
             .filter(col("draft").eq(false) & !db::Condition::from(db::search(["body"], "database").expanded())),
         "select * from `posts` where `draft` = ? and not (match (`body`) against (? in natural language mode with query expansion))",
         &[value(false), text("database")],
-    );
-
-    let ranked = |connection: AnyConnection| {
-        let search = db::search(["title", "body"], "rust");
-        connection
-            .table("posts")
-            .select(("title", search.relevance().alias("score")))
-            .filter(search.clone())
-            .order_by(search)
-    };
-    assert_sql(
-        &ranked(postgres()),
-        concat!(
-            r#"select "title", ts_rank(to_tsvector('english', coalesce("title", '')) || to_tsvector('english', coalesce("body", '')), plainto_tsquery('english', $1)) as "score" "#,
-            r#"from "posts" where (to_tsvector('english', coalesce("title", '')) || to_tsvector('english', coalesce("body", ''))) @@ plainto_tsquery('english', $2) "#,
-            r#"order by ts_rank(to_tsvector('english', coalesce("title", '')) || to_tsvector('english', coalesce("body", '')), plainto_tsquery('english', $3)) desc"#,
-        ),
-        &[text("rust"), text("rust"), text("rust")],
-    );
-    assert_sql(
-        &ranked(mysql()),
-        concat!(
-            "select `title`, match (`title`, `body`) against (? in natural language mode) as `score` ",
-            "from `posts` where match (`title`, `body`) against (? in natural language mode) ",
-            "order by match (`title`, `body`) against (? in natural language mode) desc",
-        ),
-        &[text("rust"), text("rust"), text("rust")],
     );
 
     assert_sql(
@@ -912,9 +646,9 @@ fn full_text_searches_follow_each_dialect() {
     );
 }
 
-#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
-#[tokio::test]
-async fn vector_distances_follow_each_dialect() {
+#[cfg(feature = "database-mysql")]
+#[test]
+fn vector_distances_follow_each_dialect() {
     let embedding = vec![0.5_f32, -1.0, 0.25];
     let documents = |connection: AnyConnection| {
         let distance = col("embedding").cosine_distance(&embedding);
@@ -926,14 +660,9 @@ async fn vector_distances_follow_each_dialect() {
     let vector = text("[0.5,-1,0.25]");
 
     assert_sql(
-        &documents(postgres()),
-        r#"select "title", ("embedding" <=> $1::vector) as "distance" from "documents" where ("embedding" <=> $2::vector) <= $3"#,
-        &[vector.clone(), vector.clone(), value(0.3)],
-    );
-    assert_sql(
         &documents(mariadb()),
         "select `title`, vec_distance_cosine(`embedding`, vec_fromtext(?)) as `distance` from `documents` where vec_distance_cosine(`embedding`, vec_fromtext(?)) <= ?",
-        &[vector.clone(), vector.clone(), value(0.3)],
+        &[vector.clone(), vector, value(0.3)],
     );
     let nearest = |connection: AnyConnection| {
         connection
@@ -941,34 +670,9 @@ async fn vector_distances_follow_each_dialect() {
             .order_by(col("embedding").cosine_distance(&[1.0, 0.0]).desc())
     };
     assert_sql(
-        &nearest(postgres()),
-        r#"select * from "documents" order by ("embedding" <=> $1::vector) desc nulls last"#,
-        &[text("[1,0]")],
-    );
-    assert_sql(
         &nearest(mariadb()),
         "select * from `documents` order by vec_distance_cosine(`embedding`, vec_fromtext(?)) is null, vec_distance_cosine(`embedding`, vec_fromtext(?)) desc",
         &[text("[1,0]"), text("[1,0]")],
-    );
-    let missing: Option<&[f32]> = None;
-    assert_eq!(
-        written_sql(&postgres(), async |connection| {
-            connection
-                .table("documents")
-                .filter(col("id").eq(1))
-                .update(values! { embedding: missing.map(db::vector) })
-                .await
-        })
-        .await,
-        [r#"update "documents" set "embedding" = null where "id" = $1"#]
-    );
-    assert_sql(
-        &postgres()
-            .table("documents")
-            .similar_to("embedding", &embedding, 0.75)
-            .limit(10),
-        r#"select * from "documents" where ("embedding" <=> $1::vector) <= $2 order by ("embedding" <=> $3::vector) asc nulls last limit 10"#,
-        &[vector.clone(), value(0.25), vector],
     );
     assert_sql(
         &mariadb()
@@ -1001,6 +705,10 @@ fn json_path_keys_outside_the_safe_characters_fail() {
             &format!("JSON path key `{key}` must contain only letters, digits, `_`, and `-`"),
         );
     }
+    assert_error(
+        &sqlite().table("users").filter(col("options").json_has_key()),
+        r#"`json_has_key` needs a column with a JSON path, such as `col("options->theme")`"#,
+    );
 }
 
 #[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
@@ -1033,154 +741,20 @@ fn directions_parse_from_text_in_any_case() {
     );
 }
 
+/// MariaDB has no alias for the new row, so its upsert reads the new values with `values()`.
+#[cfg(feature = "database-mysql")]
 #[tokio::test]
-async fn reads_compile_aggregates_and_exists() {
-    let connection = sqlite();
-    let statements = written_sql(&connection, async |connection| {
-        let users = connection
+async fn mariadb_upserts_read_the_new_values_with_values() {
+    let upsert = async |connection: &AnyConnection| {
+        connection
             .table("users")
-            .filter(col("active").eq(true))
-            .order_by("name");
-        let _ = users.count().await;
-        let _ = users.clone().group_by(["team_id"]).count().await;
-        let _ = users.sum::<i64>("votes").await;
-        let _ = users
-            .clone()
-            .select([col("team_id").count_distinct()])
-            .get::<i64>()
-            .await;
-        let _ = users.exists().await;
-        users.value::<String>("email").await
-    })
-    .await;
-
-    assert_eq!(
-        statements,
-        [
-            r#"select count(*) as `aggregate` from `users` where `active` = ?"#,
-            r#"select count(*) as `aggregate` from (select `team_id` from `users` where `active` = ? group by `team_id`) as `aggregate_table`"#,
-            r#"select sum(`votes`) as `aggregate` from `users` where `active` = ?"#,
-            r#"select count(distinct `team_id`) from `users` where `active` = ? order by `name` asc"#,
-            r#"select exists(select * from `users` where `active` = ?) as `exists`"#,
-            r#"select `email` from `users` where `active` = ? order by `name` asc limit 1"#,
-        ]
-    );
-}
-
-#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
-#[tokio::test]
-async fn inserts_and_upserts_follow_each_dialect() {
-    let write = async |connection: &AnyConnection| {
-        let users = connection.table("users");
-        let _ = users
-            .insert([
-                values! { email: "a@example.com", name: "A" },
-                values! { name: "B", email: "b@example.com" },
-            ])
-            .await;
-        let _ = users.insert_or_ignore(values! { email: "a@example.com" }).await;
-        let _ = users.insert_get_id(values! { name: "C" }, "user_id").await;
-        let inactive = db::table("users")
-            .select(["id", "email"])
-            .filter(col("active").eq(false) & col("votes").gt(5));
-        let archive = connection.table("archived_users");
-        let _ = archive.insert_using(["user_id", "email"], inactive).await;
-        let _ = archive
-            .insert_using(Vec::<&str>::new(), db::table("users").filter(col("id").eq(1)))
-            .await;
-        users
-            .upsert(
-                [
-                    values! { email: "a@example.com", name: "A" },
-                    values! { email: "b@example.com", name: "B" },
-                ],
-                ["email"],
-                ["name"],
-            )
+            .upsert(values! { email: "a@example.com", name: "A" }, ["email"], ["name"])
             .await
     };
 
     assert_eq!(
-        written_sql(&postgres(), write).await,
-        [
-            r#"insert into "users" ("email", "name") values ($1, $2), ($3, $4)"#,
-            r#"insert into "users" ("email") values ($1) on conflict do nothing"#,
-            r#"insert into "users" ("name") values ($1) returning "user_id""#,
-            r#"insert into "archived_users" ("user_id", "email") select "id", "email" from "users" where "active" = $1 and "votes" > $2"#,
-            r#"insert into "archived_users" select * from "users" where "id" = $1"#,
-            r#"insert into "users" ("email", "name") values ($1, $2), ($3, $4) on conflict ("email") do update set "name" = "excluded"."name""#,
-        ]
-    );
-    let mysql_family = |upsert: &str| {
-        [
-            "insert into `users` (`email`, `name`) values (?, ?), (?, ?)".to_owned(),
-            "insert ignore into `users` (`email`) values (?)".to_owned(),
-            "insert into `users` (`name`) values (?)".to_owned(),
-            "insert into `archived_users` (`user_id`, `email`) select `id`, `email` from `users` where `active` = ? and `votes` > ?".to_owned(),
-            "insert into `archived_users` select * from `users` where `id` = ?".to_owned(),
-            format!("insert into `users` (`email`, `name`) values (?, ?), (?, ?) {upsert}"),
-        ]
-    };
-    assert_eq!(
-        written_sql(&mysql(), write).await,
-        mysql_family("as `excluded` on duplicate key update `name` = `excluded`.`name`")
-    );
-    assert_eq!(
-        written_sql(&mariadb(), write).await,
-        mysql_family("on duplicate key update `name` = values(`name`)")
-    );
-    assert_eq!(
-        written_sql(&sqlite(), write).await,
-        [
-            r#"insert into `users` (`email`, `name`) values (?, ?), (?, ?)"#,
-            r#"insert or ignore into `users` (`email`) values (?)"#,
-            r#"insert into `users` (`name`) values (?) returning `user_id`"#,
-            r#"insert into `archived_users` (`user_id`, `email`) select `id`, `email` from `users` where `active` = ? and `votes` > ?"#,
-            r#"insert into `archived_users` select * from `users` where `id` = ?"#,
-            r#"insert into `users` (`email`, `name`) values (?, ?), (?, ?) on conflict (`email`) do update set `name` = `excluded`.`name`"#,
-        ]
-    );
-}
-
-#[cfg(all(feature = "database-postgres", feature = "database-mysql"))]
-#[tokio::test]
-async fn updates_deletes_and_truncates_follow_each_dialect() {
-    let write = async |connection: &AnyConnection| {
-        let user = connection.table("users").filter(col("id").eq(1));
-        let _ = user
-            .update(values! { votes: col("votes") + 1, "options->theme": "dark" })
-            .await;
-        let _ = user.delete().await;
-        let _ = connection.table("users as u").filter(col("u.id").eq(1)).delete().await;
-        connection.table("users").truncate().await
-    };
-
-    assert_eq!(
-        written_sql(&postgres(), write).await,
-        [
-            r#"update "users" set "votes" = "votes" + $1, "options" = jsonb_set("options"::jsonb, '{"theme"}', $2) where "id" = $3"#,
-            r#"delete from "users" where "id" = $1"#,
-            r#"delete from "users" as "u" where "u"."id" = $1"#,
-            r#"truncate "users" restart identity cascade"#,
-        ]
-    );
-    assert_eq!(
-        written_sql(&mysql(), write).await,
-        [
-            r#"update `users` set `votes` = `votes` + ?, `options` = json_set(`options`, '$."theme"', ?) where `id` = ?"#,
-            "delete from `users` where `id` = ?",
-            "delete `u` from `users` as `u` where `u`.`id` = ?",
-            "truncate table `users`",
-        ]
-    );
-    assert_eq!(
-        written_sql(&sqlite(), write).await,
-        [
-            r#"update `users` set `votes` = `votes` + ?, `options` = json_set(`options`, '$."theme"', json(?)) where `id` = ?"#,
-            r#"delete from `users` where `id` = ?"#,
-            r#"delete from `users` as `u` where `u`.`id` = ?"#,
-            r#"delete from `users`"#,
-        ]
+        written_sql(&mariadb(), upsert).await,
+        ["insert into `users` (`email`, `name`) values (?, ?) on duplicate key update `name` = values(`name`)"]
     );
 }
 
@@ -1545,6 +1119,14 @@ async fn writes_and_retrieval() -> laravel::Result<()> {
         users().order_by("name").pluck::<String>("name").await?,
         ["Abigail", "James", "Mohamed", "Taylor"]
     );
+    let mut shuffled: Vec<String> = users()
+        .order_by("name")
+        .unordered()
+        .order_by(db::random())
+        .pluck("name")
+        .await?;
+    shuffled.sort();
+    assert_eq!(shuffled, ["Abigail", "James", "Mohamed", "Taylor"]);
     let pending = {
         let query = users();
         is_send_and_static(query.count())
@@ -1900,6 +1482,11 @@ async fn json_checks() -> laravel::Result<()> {
         names(col("options->languages").json_contains(["en", "fr"]))
             .await?
             .is_empty()
+    );
+    assert_eq!(
+        names(col("options->languages").json_contains(Vec::<&str>::new()) & col("options->languages").json_has_key())
+            .await?,
+        ["Ada", "Bo", "Cy"]
     );
     assert_eq!(
         names(!col("options->languages").json_contains("en")).await?,

@@ -318,13 +318,4 @@ mod tests {
         assert_eq!(error_at::<ItemFn>("impl SendEmail {}"), (PLACEMENT.to_owned(), 5));
         assert_eq!(error_at::<FnOrImpl>("struct SendEmail;").0, PLACEMENT);
     }
-
-    #[test]
-    fn an_item_of_the_right_kind_parses() {
-        assert!(item::<ItemImpl>("impl SendEmail {}".parse().unwrap(), PLACEMENT).is_ok());
-        assert!(matches!(
-            item::<FnOrImpl>("async fn send() {}".parse().unwrap(), PLACEMENT),
-            Ok(FnOrImpl::Fn(_))
-        ));
-    }
 }

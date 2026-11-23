@@ -255,10 +255,6 @@ mod tests {
     #[test]
     fn looks_up_dot_paths_through_objects_and_arrays() {
         assert_eq!(get(&user(), "user.roles.0"), Some(&json!("admin")));
-    }
-
-    #[test]
-    fn missing_dot_paths_are_none() {
         assert_eq!(get(&user(), "user.missing"), None);
     }
 

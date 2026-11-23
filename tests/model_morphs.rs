@@ -1,5 +1,6 @@
 use std::sync::{Arc, Mutex};
 
+use crate::support::on_each_database;
 use laravel::config::database::ConnectionConfig;
 use laravel::db;
 use laravel::model::{
@@ -1167,49 +1168,6 @@ async fn a_morph_enum_finds_the_model_a_type_and_key_name(app: Application) -> l
         .assert_status(422);
 
     Ok(())
-}
-
-/// One test per scenario and database: SQLite in memory, and a fresh database named `$database`
-/// on the PostgreSQL and MySQL servers the environment names.
-macro_rules! on_each_database {
-    ($($scenario:ident => $database:literal,)*) => {
-        mod sqlite {
-            $(
-                #[tokio::test]
-                async fn $scenario() -> laravel::Result<()> {
-                    let mut connection = super::ConnectionConfig::new("sqlite::memory:");
-                    connection.max_connections = 1;
-                    super::$scenario(super::app(connection)).await
-                }
-            )*
-        }
-
-        #[cfg(feature = "database-postgres")]
-        mod postgres {
-            $(
-                #[tokio::test]
-                #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
-                async fn $scenario() -> laravel::Result<()> {
-                    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
-                    let connection = crate::support::fresh_database(&url, $database).await?;
-                    super::$scenario(super::app(connection)).await
-                }
-            )*
-        }
-
-        #[cfg(feature = "database-mysql")]
-        mod mysql {
-            $(
-                #[tokio::test]
-                #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
-                async fn $scenario() -> laravel::Result<()> {
-                    let url = crate::support::mysql_or_mariadb_url().await?;
-                    let connection = crate::support::fresh_database(&url, $database).await?;
-                    super::$scenario(super::app(connection)).await
-                }
-            )*
-        }
-    };
 }
 
 on_each_database! {

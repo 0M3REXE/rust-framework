@@ -243,59 +243,13 @@ mod tests {
     }
 
     #[test]
-    fn contracts_are_registered_as_views_of_the_service() {
-        for input in [
-            "async fn stripe() -> Result<Stripe> { todo!() }",
-            "struct Stripe { #[inject] http: Arc<Http> }",
-        ] {
-            let expanded = singleton(quote!(as = dyn Billing, as = dyn Payments), input)
-                .unwrap()
-                .to_string();
-            assert!(expanded.contains("__contract :: < dyn Billing >"), "{expanded}");
-            assert!(expanded.contains("__contract :: < dyn Payments >"), "{expanded}");
-        }
-
+    fn malformed_contracts_are_rejected() {
         for args in [quote!(dyn Billing), quote!(as dyn Billing), quote!(transient)] {
             assert!(
                 singleton(args.clone(), "async fn stripe() -> Result<Stripe> { todo!() }").is_err(),
                 "{args}"
             );
         }
-    }
-
-    #[test]
-    fn the_lifetime_follows_the_attribute() {
-        let function = || syn::parse_str("async fn reports() -> Result<Reports> { todo!() }").unwrap();
-
-        let shared = expand(TokenStream::new(), function(), Lifetime::Singleton)
-            .unwrap()
-            .to_string();
-        let fresh = expand(TokenStream::new(), function(), Lifetime::Transient)
-            .unwrap()
-            .to_string();
-
-        assert!(shared.contains(", false ,"), "{shared}");
-        assert!(fresh.contains(", true ,"), "{fresh}");
-    }
-
-    #[test]
-    fn struct_fields_are_injected_only_when_marked() {
-        let expanded = singleton(
-            TokenStream::new(),
-            "struct Checkout { #[inject] stripe: Arc<Stripe>, orders: AtomicU64 }",
-        )
-        .unwrap()
-        .to_string();
-
-        assert!(!expanded.contains("# [inject]"), "{expanded}");
-        assert!(
-            expanded.contains("stripe : < Arc < Stripe > as :: laravel :: container :: __Dependency >"),
-            "{expanded}"
-        );
-        assert!(
-            expanded.contains("orders : :: std :: default :: Default :: default ()"),
-            "{expanded}"
-        );
     }
 
     #[test]

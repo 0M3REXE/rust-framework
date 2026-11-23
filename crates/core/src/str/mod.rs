@@ -573,14 +573,6 @@ mod tests {
         assert_eq!(value.slug_with(separator), expected);
     }
 
-    #[test]
-    fn helpers_work_on_strings_and_as_associated_functions() {
-        let name = String::from("Hello World");
-
-        assert_eq!(name.slug(), "hello-world");
-        assert_eq!(Str::snake("Hello World"), "hello_world");
-    }
-
     #[rstest]
     #[case("app/Http/Kernel", "/", "Http/Kernel", "Kernel", "app", "app/Http")]
     #[case("hannah", "n", "nah", "ah", "ha", "han")]

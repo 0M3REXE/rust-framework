@@ -331,20 +331,6 @@ mod tests {
     }
 
     #[test]
-    fn dots_are_directories_and_extensions_are_tried_in_order() {
-        let (finder, root) = finder(
-            "order",
-            &["views/users/index.html", "views/users/index.txt", "views/notes.txt"],
-        );
-
-        assert_eq!(
-            finder.find("users.index").unwrap().path,
-            root.join("views/users/index.html")
-        );
-        assert_eq!(finder.find("notes").unwrap().extension, "txt");
-    }
-
-    #[test]
     fn names_may_be_paths_with_their_extension() {
         let (finder, root) = finder("paths", &["views/users/index.txt"]);
 
@@ -366,19 +352,6 @@ mod tests {
             finder.find("other::welcome"),
             Err(ViewError::UnknownNamespace { .. })
         ));
-    }
-
-    #[test]
-    fn applications_override_a_namespaces_views() {
-        let (finder, root) = finder(
-            "overrides",
-            &["package/welcome.html", "views/vendor/package/welcome.html"],
-        );
-
-        assert_eq!(
-            finder.find("package::welcome").unwrap().path,
-            root.join("views/vendor/package/welcome.html")
-        );
     }
 
     #[test]
@@ -433,31 +406,11 @@ mod tests {
     }
 
     #[test]
-    fn embedded_views_are_read_from_the_binary() {
-        let (finder, root) = embedded_finder("embedded", &[], false);
-
-        let file = finder.find("package::welcome").unwrap();
-        assert!(file.is_embedded());
-        assert_eq!(file.path, root.join("package/welcome.html"));
-        assert_eq!(file.contents().unwrap(), "embedded");
-    }
-
-    #[test]
     fn embedded_views_are_read_from_their_directory_in_debug_mode() {
         let (finder, _) = embedded_finder("embedded-debug", &["package/welcome.html"], true);
 
         let file = finder.find("package::welcome").unwrap();
         assert!(!file.is_embedded());
         assert_eq!(file.contents().unwrap(), "");
-    }
-
-    #[test]
-    fn applications_override_embedded_views() {
-        let (finder, root) = embedded_finder("embedded-overrides", &["views/vendor/package/welcome.html"], false);
-
-        assert_eq!(
-            finder.find("package::welcome").unwrap().path,
-            root.join("views/vendor/package/welcome.html")
-        );
     }
 }

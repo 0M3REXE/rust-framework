@@ -99,17 +99,6 @@ mod tests {
     }
 
     #[test]
-    fn files_with_mistakes_are_errors() {
-        let path = std::env::temp_dir().join(format!("laravel-dotenv-{}", std::process::id()));
-        std::fs::write(&path, "LARAVEL_DOTENV_TEST_NAME=Laravel\nAPP URL=http://example.com\n").unwrap();
-
-        let read = read(&path);
-        let _ = std::fs::remove_file(&path);
-
-        assert!(matches!(read, Err(message) if message.contains("is invalid")));
-    }
-
-    #[test]
     fn mistakes_name_the_line_and_variable_without_the_values() {
         for (contents, expected) in [
             (

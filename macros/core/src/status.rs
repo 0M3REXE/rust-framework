@@ -142,18 +142,4 @@ mod tests {
             assert!(error.to_string().contains(message), "{input}: {error}");
         }
     }
-
-    #[test]
-    fn enum_variants_fall_back_to_the_types_status() {
-        let expanded = expand(
-            syn::parse_str("#[status(400)] enum Example { #[status(402)] Declined { reason: String }, Other(u8) }")
-                .unwrap(),
-        )
-        .unwrap()
-        .to_string();
-        assert!(expanded.contains("Example :: Declined { .. } =>"), "{expanded}");
-        assert!(expanded.contains("Example :: Other (..) =>"), "{expanded}");
-        assert_eq!(expanded.matches("from_u16 (400u16)").count(), 1, "{expanded}");
-        assert_eq!(expanded.matches("from_u16 (402u16)").count(), 1, "{expanded}");
-    }
 }

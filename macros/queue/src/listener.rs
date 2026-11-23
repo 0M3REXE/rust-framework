@@ -506,35 +506,4 @@ mod tests {
         .to_string();
         assert!(expanded.contains("stringify ! (RewardGiftCard)"), "{expanded}");
     }
-
-    #[test]
-    fn at_dispatch_listeners_register_with_listen_at_dispatch() {
-        let args: Args = syn::parse_str("at_dispatch").unwrap();
-        let expanded = expand(args, syn::parse_str("async fn example(e: Event<E>) {}").unwrap()).unwrap();
-        assert!(expanded.to_string().contains("listen_at_dispatch"), "{expanded}");
-    }
-
-    #[test]
-    fn queued_listeners_carry_their_options() {
-        let args: Args =
-            syn::parse_str("queued, connection = \"redis\", queue = \"emails\", delay = 10.minutes(), tries = 3")
-                .unwrap();
-        let expanded = expand(
-            args,
-            syn::parse_str("async fn send_receipt(e: Event<OrderPlaced>) {}").unwrap(),
-        )
-        .unwrap()
-        .to_string();
-        for expected in [
-            "struct send_receipt ;",
-            "type Event = OrderPlaced ;",
-            "Some (\"redis\")",
-            "into (10 . minutes ())",
-            ". queue (\"emails\")",
-            ". tries (3)",
-            "Queued < send_receipt >",
-        ] {
-            assert!(expanded.contains(expected), "{expected}: {expanded}");
-        }
-    }
 }

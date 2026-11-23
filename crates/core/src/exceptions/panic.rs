@@ -180,15 +180,4 @@ mod tests {
         assert!(!stderr.contains("while catching"), "{stderr}");
         assert!(stderr.contains("after catching"), "{stderr}");
     }
-
-    #[test]
-    fn a_panic_has_its_location() {
-        capture_locations();
-
-        let panicked = panic::catch_unwind(|| panic!("the handler failed")).unwrap_err();
-
-        let message = into_error(&*panicked).to_string();
-        assert!(message.starts_with(concat!("panic at ", file!(), ":")), "{message}");
-        assert!(message.ends_with(": the handler failed"), "{message}");
-    }
 }

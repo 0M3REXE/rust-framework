@@ -1,6 +1,7 @@
 //! Model writes and relation loading on each database. Eager loading builds window functions,
 //! joins, grouped counts, and correlated subqueries, whose SQL differs by database.
 
+use crate::support::on_each_database;
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Json, col};
 use laravel::model::{BelongsTo, BelongsToMany, HasMany, HasOne, ModelList, Relation, create, model, row, update};
@@ -340,7 +341,7 @@ fn names<'a>(models: impl IntoIterator<Item = &'a Member>) -> Vec<&'a str> {
     models.into_iter().map(|member| member.name.as_str()).collect()
 }
 
-async fn contract(app: Application) -> laravel::Result<()> {
+async fn models_write_and_load_relations(app: Application) -> laravel::Result<()> {
     app.scope(async || {
         create_tables().await?;
 
@@ -510,7 +511,7 @@ async fn contract(app: Application) -> laravel::Result<()> {
 
 /// Query updates and `doesnt_have_where`, whose SQL differs by database: MySQL can't update a
 /// table that a subquery reads, unless the subquery reads it through a derived table.
-async fn query_contract(app: Application) -> laravel::Result<()> {
+async fn query_updates_and_doesnt_have_where(app: Application) -> laravel::Result<()> {
     app.travel_to("2026-11-12T09:00:00Z".parse::<Timestamp>().unwrap());
     app.scope(async || {
         create_tables().await?;
@@ -664,7 +665,7 @@ async fn query_contract(app: Application) -> laravel::Result<()> {
 
 /// Aggregates group by each database's key type, and read sums and averages that PostgreSQL and
 /// MySQL return as decimals, and timestamps.
-async fn aggregate_contract(app: Application) -> laravel::Result<()> {
+async fn aggregates_and_count_filters(app: Application) -> laravel::Result<()> {
     app.scope(async || {
         create_tables().await?;
         let red = create!(Team {
@@ -768,7 +769,7 @@ async fn profile(app: &Application, id: i64) -> laravel::Result<(String, Option<
 }
 
 /// A `Sometimes` field fills its column only when the request sends it, and a sent `null` clears it.
-async fn sometimes_contract(app: Application) -> laravel::Result<()> {
+async fn sometimes_fields_fill_only_what_the_request_sends(app: Application) -> laravel::Result<()> {
     app.scope(async || create_tables().await).await?;
     app.post("/profiles")
         .json(json!({ "name": "Taylor", "bio": "Builds Laravel" }))
@@ -877,114 +878,9 @@ async fn sometimes_contract(app: Application) -> laravel::Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn models_write_and_load_relations_on_sqlite() -> laravel::Result<()> {
-    let mut connection = ConnectionConfig::new("sqlite::memory:");
-    connection.max_connections = 1;
-
-    contract(app(connection)).await
-}
-
-#[cfg(feature = "database-postgres")]
-#[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
-async fn models_write_and_load_relations_on_postgres() -> laravel::Result<()> {
-    let connection = crate::support::fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_models").await?;
-
-    contract(app(connection)).await
-}
-
-#[cfg(feature = "database-mysql")]
-#[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
-async fn models_write_and_load_relations_on_mysql() -> laravel::Result<()> {
-    let connection =
-        crate::support::fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_models").await?;
-
-    contract(app(connection)).await
-}
-
-#[tokio::test]
-async fn sometimes_fields_fill_only_what_the_request_sends_on_sqlite() -> laravel::Result<()> {
-    let mut connection = ConnectionConfig::new("sqlite::memory:");
-    connection.max_connections = 1;
-
-    sometimes_contract(app(connection)).await
-}
-
-#[cfg(feature = "database-postgres")]
-#[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
-async fn sometimes_fields_fill_only_what_the_request_sends_on_postgres() -> laravel::Result<()> {
-    let connection =
-        crate::support::fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_model_sometimes").await?;
-
-    sometimes_contract(app(connection)).await
-}
-
-#[cfg(feature = "database-mysql")]
-#[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
-async fn sometimes_fields_fill_only_what_the_request_sends_on_mysql() -> laravel::Result<()> {
-    let connection =
-        crate::support::fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_model_sometimes").await?;
-
-    sometimes_contract(app(connection)).await
-}
-
-#[tokio::test]
-async fn query_updates_and_doesnt_have_where_on_sqlite() -> laravel::Result<()> {
-    let mut connection = ConnectionConfig::new("sqlite::memory:");
-    connection.max_connections = 1;
-
-    query_contract(app(connection)).await
-}
-
-#[cfg(feature = "database-postgres")]
-#[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
-async fn query_updates_and_doesnt_have_where_on_postgres() -> laravel::Result<()> {
-    let connection =
-        crate::support::fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_model_queries").await?;
-
-    query_contract(app(connection)).await
-}
-
-#[cfg(feature = "database-mysql")]
-#[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
-async fn query_updates_and_doesnt_have_where_on_mysql() -> laravel::Result<()> {
-    let connection =
-        crate::support::fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_model_queries").await?;
-
-    query_contract(app(connection)).await
-}
-
-#[tokio::test]
-async fn aggregates_and_count_filters_on_sqlite() -> laravel::Result<()> {
-    let mut connection = ConnectionConfig::new("sqlite::memory:");
-    connection.max_connections = 1;
-
-    aggregate_contract(app(connection)).await
-}
-
-#[cfg(feature = "database-postgres")]
-#[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
-async fn aggregates_and_count_filters_on_postgres() -> laravel::Result<()> {
-    let connection =
-        crate::support::fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_model_aggregates").await?;
-
-    aggregate_contract(app(connection)).await
-}
-
-#[cfg(feature = "database-mysql")]
-#[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
-async fn aggregates_and_count_filters_on_mysql() -> laravel::Result<()> {
-    let connection =
-        crate::support::fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_model_aggregates")
-            .await?;
-
-    aggregate_contract(app(connection)).await
+on_each_database! {
+    models_write_and_load_relations => "omega_models",
+    sometimes_fields_fill_only_what_the_request_sends => "omega_model_sometimes",
+    query_updates_and_doesnt_have_where => "omega_model_queries",
+    aggregates_and_count_filters => "omega_model_aggregates",
 }

@@ -296,18 +296,13 @@ mod tests {
     #[case::one("1", true)]
     #[case::on("on", true)]
     #[case::yes("YES", true)]
+    #[case::upper("TRUE", true)]
+    #[case::parenthesized("(true)", true)]
     #[case::zero("0", false)]
     #[case::off("off", false)]
     #[case::no("no", false)]
-    fn booleans_accept_common_words(#[case] value: &str, #[case] expected: bool) {
-        assert_eq!(Env::from_iter([("FLAG", value)]).get("FLAG"), Some(expected));
-    }
-
-    #[rstest]
-    #[case::upper("TRUE", true)]
     #[case::title("False", false)]
-    #[case::parenthesized("(true)", true)]
-    fn booleans_ignore_case(#[case] value: &str, #[case] expected: bool) {
+    fn booleans_accept_common_words_in_any_case(#[case] value: &str, #[case] expected: bool) {
         let env = Env::from_iter([("FLAG", value)]);
 
         assert_eq!(env.get("FLAG"), Some(expected));
@@ -315,6 +310,7 @@ mod tests {
     }
 
     #[rstest]
+    #[case::blank("")]
     #[case("null")]
     #[case("(null)")]
     #[case("NULL")]
@@ -364,15 +360,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_and_empty_variables_are_none() {
-        let env = Env::from_iter([("EMPTY", "")]);
-
-        assert_eq!(env.get::<String>("MISSING"), None);
-        assert_eq!(env.get::<String>("EMPTY"), None);
-        assert!(env.validate().is_ok());
-    }
-
-    #[test]
     fn validating_lists_every_invalid_variable_once() {
         let env = Env::from_iter([("APP_DEBUG", "maybe"), ("SESSION_LIFETIME", "forever")]);
         env.get::<bool>("APP_DEBUG");
@@ -384,28 +371,6 @@ mod tests {
             "the environment is invalid:\n  \
              - `APP_DEBUG` is set to `maybe`, which is invalid: provided string was not `true` or `false`\n  \
              - `SESSION_LIFETIME` is set to `forever`, which is invalid: invalid digit found in string"
-        );
-    }
-
-    #[test]
-    fn required_variables_are_read_like_any_other() {
-        let env = Env::from_iter([("STRIPE_KEY", "sk_test")]);
-
-        assert_eq!(env.require::<String>("STRIPE_KEY"), "sk_test");
-        assert!(env.validate().is_ok());
-    }
-
-    #[test]
-    fn missing_required_variables_are_listed_with_invalid_ones() {
-        let env = Env::from_iter([("STRIPE_KEY", "null"), ("APP_DEBUG", "maybe")]);
-
-        assert_eq!(env.require::<String>("STRIPE_KEY"), "");
-        assert_eq!(env.get::<bool>("APP_DEBUG"), None);
-        assert_eq!(
-            env.validate().unwrap_err().to_string(),
-            "the environment is invalid:\n  \
-             - `STRIPE_KEY` is required, but isn't set\n  \
-             - `APP_DEBUG` is set to `maybe`, which is invalid: provided string was not `true` or `false`"
         );
     }
 

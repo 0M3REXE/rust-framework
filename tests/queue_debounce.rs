@@ -47,30 +47,6 @@ impl RebuildSitemap {
     }
 }
 
-#[tokio::test]
-async fn the_sync_connection_runs_every_dispatch_straight_away() {
-    let app = Application::configure()
-        .replace_env(Env::default())
-        .with_config(|config, _| config.queue.default = "sync".into())
-        .with_services(|services| {
-            services.instance(Records::default());
-        })
-        .create();
-
-    app.scope(async || {
-        Reindex::new(1, "first").dispatch().await?;
-        Reindex::new(1, "second").dispatch().await?;
-        Reindex::new(1, "third").dispatch_sync().await
-    })
-    .await
-    .unwrap();
-
-    assert_eq!(
-        app.resolve::<Records>().await.all(),
-        ["reindexed 1 at first", "reindexed 1 at second", "reindexed 1 at third"]
-    );
-}
-
 /// A store whose writes give way to other tasks once they're done, as a shared store's round
 /// trips do.
 #[derive(Default)]
@@ -120,14 +96,18 @@ async fn concurrent_dispatches_on_the_sync_connection_all_run() {
             Reindex::new(1, "first").dispatch(),
             Reindex::new(1, "second").dispatch()
         );
-        first.and(second)
+        first.and(second)?;
+        Reindex::new(1, "third").dispatch_sync().await
     })
     .await
     .unwrap();
 
     let mut records = app.resolve::<Records>().await.all();
-    records.sort();
-    assert_eq!(records, ["reindexed 1 at first", "reindexed 1 at second"]);
+    records[..2].sort();
+    assert_eq!(
+        records,
+        ["reindexed 1 at first", "reindexed 1 at second", "reindexed 1 at third"]
+    );
 }
 
 #[derive(Queueable)]

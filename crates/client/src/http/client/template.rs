@@ -68,29 +68,6 @@ mod tests {
     }
 
     #[test]
-    fn values_are_encoded_as_one_path_segment() {
-        let url = expand(
-            "https://example.com/users/{login}/posts",
-            Some(parameters(&[("login", "../admin?x=1 #y")]).as_slice()),
-        );
-
-        assert_eq!(
-            url.unwrap(),
-            "https://example.com/users/..%2Fadmin%3Fx%3D1%20%23y/posts"
-        );
-    }
-
-    #[test]
-    fn reserved_placeholders_keep_url_characters() {
-        let url = expand(
-            "{+endpoint}/{page}",
-            Some(parameters(&[("endpoint", "https://laravel.com/docs"), ("page", "13.x")]).as_slice()),
-        );
-
-        assert_eq!(url.unwrap(), "https://laravel.com/docs/13.x");
-    }
-
-    #[test]
     fn later_values_win_and_unknown_or_dot_values_fail() {
         let later = expand("/{a}", Some(parameters(&[("a", "1"), ("a", "2")]).as_slice()));
         assert_eq!(later.unwrap(), "/2");

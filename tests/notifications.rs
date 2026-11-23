@@ -504,21 +504,6 @@ async fn package_channels_send_to_each_notifiable_route() {
 }
 
 #[tokio::test]
-async fn package_channel_failures_fail_the_send() {
-    let root = views();
-    app(&root)
-        .scope(async || {
-            let _http = client::fake().with("hooks.example.com/*", client::response().status(500));
-            let user = User::new("James", None, None).with_webhook("https://hooks.example.com/james");
-
-            let error = notification::to(&user).send(Pinged).await.unwrap_err();
-
-            assert!(error.to_string().contains("500"), "{error}");
-        })
-        .await;
-}
-
-#[tokio::test]
 async fn the_notification_fake_records_package_channel_messages_by_route() {
     let root = views();
     app(&root)

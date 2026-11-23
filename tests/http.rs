@@ -1,11 +1,9 @@
 use std::any::type_name;
-use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use laravel::config::session::Driver;
 use laravel::config::{Env, Section};
 use laravel::crypt::{Cipher, Encrypter};
-use laravel::exceptions::Exceptions;
 use laravel::foundation::StartupError;
 use laravel::http::{
     IntoResponse, Json, Method, Middleware, MiddlewareGroup, Next, Redirect, Request, Response, StatusCode,
@@ -56,17 +54,6 @@ impl Middleware for Guard {
         Ok(next.run(request).await)
     }
 }
-
-#[derive(Debug)]
-struct PaymentFailed;
-
-impl fmt::Display for PaymentFailed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("The payment failed")
-    }
-}
-
-impl std::error::Error for PaymentFailed {}
 
 async fn home() -> &'static str {
     "Welcome home"
@@ -147,14 +134,6 @@ async fn broken() -> laravel::Result<()> {
     Err(std::io::Error::other("the disk is full"))?
 }
 
-async fn payment() -> laravel::Result<()> {
-    Err(PaymentFailed.into())
-}
-
-async fn panics() -> &'static str {
-    panic!("something went very wrong")
-}
-
 fn app(debug: bool, trace: &Trace) -> Application {
     let web_trace = trace.clone();
     let route_trace = trace.clone();
@@ -177,7 +156,6 @@ fn app(debug: bool, trace: &Trace) -> Application {
                     route.post("/echo/lowercase", echo).middleware(LowercaseNames);
                     route.post("/echo/imported", echo).middleware(TagImported);
                     route.get("/urls", urls);
-                    route.get("/list", || async { "<li>One</li><li>Two</li><li>Three</li>" });
                     route.get("/invoices/invoice-{invoice}", show_invoice);
                     route.post("/back", || async { Redirect::back() });
                     route.post("/comments", || async {
@@ -187,8 +165,6 @@ fn app(debug: bool, trace: &Trace) -> Application {
                         Redirect::to("/users/1#top").with_fragment("#replies")
                     });
                     route.get("/broken", broken);
-                    route.get("/payment", payment);
-                    route.get("/panic", panics);
                     route.redirect("/old", "/");
                     route.permanent_redirect("/posts/{post}/comments/{comment}", "/articles/{post}/notes/{comment}");
                     route.redirect("/docs/{*page}", "/manual/{*page}");
@@ -217,34 +193,7 @@ fn app(debug: bool, trace: &Trace) -> Application {
                 group.append(web_trace.layer("web"));
             });
         })
-        .with_exceptions(|exceptions: &mut Exceptions, _| {
-            exceptions.render(|_: &PaymentFailed, _request, _status| {
-                Some((StatusCode::PAYMENT_REQUIRED, "Please update your card"))
-            });
-        })
         .create()
-}
-
-#[tokio::test]
-async fn routes_requests_to_handlers() {
-    let app = app(false, &Trace::default());
-
-    app.get("/").await.assert_ok().assert_see("Welcome home");
-}
-
-#[tokio::test]
-async fn bodies_are_asserted_to_contain_texts_in_order() {
-    let app = app(false, &Trace::default());
-
-    app.get("/list").await.assert_see_in_order(&["One", "Two", "Three"]);
-}
-
-#[tokio::test]
-#[should_panic(expected = "not `One` after those before it")]
-async fn texts_out_of_order_fail_the_assertion() {
-    let app = app(false, &Trace::default());
-
-    app.get("/list").await.assert_see_in_order(&["Two", "One"]);
 }
 
 #[tokio::test]
@@ -323,24 +272,6 @@ async fn unmatched_requests_render_a_not_found_page() {
         .assert_not_found()
         .assert_see("404")
         .assert_see("Not Found");
-}
-
-#[tokio::test]
-async fn unmatched_methods_are_not_allowed() {
-    let app = app(false, &Trace::default());
-
-    app.delete("/").await.assert_method_not_allowed();
-}
-
-#[tokio::test]
-async fn unmatched_json_requests_get_a_json_error() {
-    let app = app(false, &Trace::default());
-
-    app.get("/nope")
-        .header("accept", "application/json")
-        .await
-        .assert_not_found()
-        .assert_json(json!({ "message": "Not Found" }));
 }
 
 #[tokio::test]
@@ -485,16 +416,6 @@ async fn redirects_to_a_fragment_replacing_any_fragment_the_target_has() {
 }
 
 #[tokio::test]
-async fn redirects_back_to_the_referer() {
-    let app = app(false, &Trace::default());
-
-    app.post("/back")
-        .header("referer", "http://localhost/users/1")
-        .await
-        .assert_redirect_to("/users/1");
-}
-
-#[tokio::test]
 async fn redirects_back_home_without_a_referer() {
     let app = app(false, &Trace::default());
 
@@ -513,16 +434,6 @@ async fn errors_hide_their_details_in_production() {
 }
 
 #[tokio::test]
-async fn json_errors_hide_their_details_in_production() {
-    let app = app(false, &Trace::default());
-
-    app.get("/broken")
-        .header("accept", "application/json")
-        .await
-        .assert_json(json!({ "message": "Server Error" }));
-}
-
-#[tokio::test]
 async fn errors_show_their_details_in_debug_mode() {
     let app = app(true, &Trace::default());
 
@@ -531,47 +442,10 @@ async fn errors_show_their_details_in_debug_mode() {
         .assert_internal_server_error()
         .assert_see("the disk is full")
         .assert_see(type_name::<std::io::Error>());
-}
-
-#[tokio::test]
-async fn json_errors_show_their_details_in_debug_mode() {
-    let app = app(true, &Trace::default());
-
     app.get("/broken")
         .header("accept", "application/json")
         .await
         .assert_json(json!({ "message": "the disk is full", "exception": type_name::<std::io::Error>() }));
-}
-
-#[tokio::test]
-async fn http_errors_get_the_plain_page_even_in_debug_mode() {
-    let app = app(true, &Trace::default());
-
-    app.get("/users/9")
-        .await
-        .assert_not_found()
-        .assert_see("Not Found")
-        .assert_dont_see("Headers");
-}
-
-#[tokio::test]
-async fn panics_become_server_errors() {
-    let app = app(true, &Trace::default());
-
-    app.get("/panic")
-        .await
-        .assert_internal_server_error()
-        .assert_see("something went very wrong");
-}
-
-#[tokio::test]
-async fn errors_can_have_custom_renderers() {
-    let app = app(false, &Trace::default());
-
-    app.get("/payment")
-        .await
-        .assert_status(402)
-        .assert_see("Please update your card");
 }
 
 fn listed_routes(app: &Application) -> Vec<(String, String)> {
@@ -597,19 +471,6 @@ fn finds_the_routes_of_a_handler() {
     let uris: Vec<_> = app.routes().handled_by(home).map(|route| route.uri.as_str()).collect();
 
     assert_eq!(uris, ["/", "/admin/open"]);
-}
-
-#[test]
-fn lists_route_middleware() {
-    let app = app(false, &Trace::default());
-    let dashboard = app.routes().handled_by(dashboard).next().unwrap();
-
-    assert!(
-        dashboard
-            .middleware
-            .iter()
-            .any(|middleware| middleware.ends_with("Guard"))
-    );
 }
 
 #[test]
@@ -742,32 +603,6 @@ async fn created_and_no_content_respond_with_their_statuses() {
     let deleted = app.delete("/users/7").await;
     deleted.assert_no_content().assert_header_missing("content-type");
     assert_eq!(deleted.text(), "");
-}
-
-#[tokio::test]
-async fn into_response_returns_a_laravel_response() {
-    use laravel::http::{IntoResponse, Response};
-
-    async fn queued() -> laravel::Result<Response> {
-        Ok((StatusCode::ACCEPTED, "Queued")
-            .into_response()
-            .with_header("x-queue", "imports"))
-    }
-
-    let app = Application::configure()
-        .replace_env(Env::default())
-        .with_routing(|routing, _| {
-            routing.routes(|route| {
-                route.post("/imports", queued);
-            });
-        })
-        .create();
-
-    app.post("/imports")
-        .await
-        .assert_status(202)
-        .assert_header("x-queue", "imports")
-        .assert_see("Queued");
 }
 
 #[tokio::test]

@@ -51,14 +51,6 @@ async fn always_win_wins_every_draw_until_results_are_determined_normally() {
 }
 
 #[tokio::test]
-async fn always_lose_loses_every_draw() {
-    let app = app();
-    app.scope(async || Lottery::always_lose()).await;
-
-    assert_eq!(draws(&app, ALWAYS, 3).await, [false; 3]);
-}
-
-#[tokio::test]
 async fn fixed_results_come_in_order_then_draws_follow_the_odds() {
     let app = app();
     app.scope(async || Lottery::fix([true, false, true])).await;

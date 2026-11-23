@@ -30,17 +30,11 @@ fn app(providers: impl FnOnce(&mut laravel::foundation::Providers)) -> Applicati
 
 #[tokio::test]
 async fn health_checks_are_answered_once_the_app_is_up() {
-    app(|_| {}).get("/up").await.assert_ok().assert_see("Application up");
-}
+    let app = app(|_| {});
 
-#[tokio::test]
-async fn health_checks_answer_head_requests() {
-    app(|_| {}).request(http::Method::HEAD, "/up").await.assert_ok();
-}
-
-#[tokio::test]
-async fn health_checks_are_answered_for_any_host() {
-    app(|_| {}).get("/up").header("host", "10.0.0.5:8000").await.assert_ok();
+    app.get("/up").await.assert_ok().assert_see("Application up");
+    app.request(http::Method::HEAD, "/up").await.assert_ok();
+    app.get("/up").header("host", "10.0.0.5:8000").await.assert_ok();
 }
 
 #[tokio::test]

@@ -565,19 +565,14 @@ mod tests {
     }
 
     #[test]
-    fn removes_layers_by_their_own_type() {
-        let mut group = group();
-        group.remove::<Identity>();
+    fn removes_layers_by_their_own_type_or_as_layer() {
+        let mut by_type = group();
+        by_type.remove::<Identity>();
+        assert!(!by_type.contains::<Identity>());
 
-        assert!(!group.contains::<Identity>());
-    }
-
-    #[test]
-    fn removes_layers_as_layer() {
-        let mut group = group();
-        group.remove::<Layer<Identity>>();
-
-        assert!(!group.names().any(|name| name == type_name::<Identity>()));
+        let mut as_layer = group();
+        as_layer.remove::<Layer<Identity>>();
+        assert!(!as_layer.names().any(|name| name == type_name::<Identity>()));
     }
 
     #[test]

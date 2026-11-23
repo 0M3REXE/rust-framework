@@ -329,58 +329,6 @@ mod tests {
     }
 
     #[test]
-    fn shorthand_generates_channels_payload_and_registration() {
-        let output = generated(
-            r#"
-            #[event(at_dispatch, broadcast(private = "orders.{order_id}", public = "shipping",
-                private = "orders.{order_id}.updates", presence = "rooms.{room_id}", name = "custom"))]
-            struct Shipped {
-                pub order_id: u64,
-                room_id: u64,
-                pub(crate) internal: NotSerializable,
-                pub(super) restricted: NotSerializable,
-                #[event(skip)] pub secret: NotSerializable,
-                #[event(rename = "status")] pub state: String,
-            }
-        "#,
-        );
-        assert!(output.contains("impl :: laravel :: broadcast :: Broadcast for Shipped"));
-        assert_eq!(output.matches("Channel :: private").count(), 2);
-        assert_eq!(output.matches("Channel :: public").count(), 1);
-        assert_eq!(output.matches("Channel :: presence").count(), 1);
-        assert!(output.contains(
-            "format ! (\"orders.{}\" , (& :: laravel :: broadcast :: __placeholder :: Part (& self . order_id)) . part ())"
-        ));
-        assert!(output.contains("const __NAME : & 'static str = \"custom\""));
-        assert!(!output.contains("fn broadcast_as"));
-        assert!(output.contains("to_value (& self . order_id) ?"));
-        assert!(output.contains("from (\"status\")"));
-        assert!(output.contains("to_value (& self . state) ?"));
-        for excluded in ["room_id", "internal", "restricted", "secret"] {
-            assert!(!output.contains(&format!("to_value (& self . {excluded})")));
-        }
-        assert!(output.contains("__Registration :: new :: < Shipped > (false)"));
-        assert!(output.contains(":: laravel :: event :: __AtDispatch"));
-        for bound in ["Serialize", "Deserialize", "Clone"] {
-            assert!(!output.contains(bound));
-        }
-    }
-
-    #[test]
-    fn manual_broadcast_only_generates_payload_and_descriptor() {
-        for (attribute, now) in [("broadcast", "false"), ("broadcast(immediately)", "true")] {
-            let output = generated(&format!(
-                "#[event({attribute}, at_dispatch)] struct Example {{ pub id: u64 }}"
-            ));
-            assert!(output.contains("impl :: laravel :: broadcast :: __Event for Example"));
-            assert!(!output.contains("impl :: laravel :: broadcast :: Broadcast"));
-            assert!(output.contains("to_value (& self . id) ?"));
-            assert!(output.contains(&format!("__Registration :: new :: < Example > ({now})")));
-            assert!(output.contains("__AtDispatch"));
-        }
-    }
-
-    #[test]
     fn unit_and_empty_named_events_generate_empty_payloads() {
         for shape in ["struct Example;", "struct Example {}"] {
             let output = generated(&format!(

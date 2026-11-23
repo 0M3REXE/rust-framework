@@ -402,7 +402,12 @@ async fn mail_views_rendered_during_a_web_request_never_read_its_session() {
 #[tokio::test]
 async fn views_render_the_html_body_and_generate_the_text_body() {
     let root = views();
-    let app = configure(&root).with_env("APP_URL", "https://acme.test").create();
+    let app = configure(&root)
+        .with_envs([
+            ("APP_URL", "https://acme.test"),
+            ("MAIL_LOGO_URL", "https://acme.test/logo.png"),
+        ])
+        .create();
     app.scope(async || {
         let delivered = || {
             view(
@@ -429,6 +434,10 @@ async fn views_render_the_html_body_and_generate_the_text_body() {
         let html = email.html().unwrap();
         assert!(html.starts_with("<!DOCTYPE html>"), "{html}");
         assert!(
+            html.contains(r#"<img src="https://acme.test/logo.png" alt="Acme""#),
+            "{html}"
+        );
+        assert!(
             html.contains(r#"<a href="https://acme.test/track?a=1&amp;b=2" class="button button-primary""#),
             "{html}"
         );
@@ -444,36 +453,6 @@ async fn views_render_the_html_body_and_generate_the_text_body() {
         ] {
             assert_eq!(mail::render(message).unwrap().text(), Some("Mine"));
         }
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn the_mail_header_shows_the_configured_logo() {
-    let root = views();
-    let app = configure(&root)
-        .with_envs([
-            ("APP_URL", "https://acme.test"),
-            ("MAIL_LOGO_URL", "https://acme.test/logo.png"),
-        ])
-        .create();
-    app.scope(async || {
-        let email = mail::render(Message::new().view(view(
-            "mail.delivered",
-            data! { name => "Ann", url => "https://acme.test" },
-        )))
-        .unwrap();
-
-        let html = email.html().unwrap();
-        assert!(
-            html.contains(r#"<img src="https://acme.test/logo.png" alt="Acme""#),
-            "{html}"
-        );
-        assert!(
-            email.text().unwrap().starts_with("Acme: https://acme.test\n\n"),
-            "{:?}",
-            email.text()
-        );
     })
     .await;
 }
@@ -539,6 +518,15 @@ async fn invalid_messages_fail_before_any_transport_runs() {
                 )
                 .await,
                 "the content ID `logo` is used by more than one inline image",
+            ),
+            (
+                send(Message::new().attach(Attachment::from_bytes("", "a\r\nb.pdf"))).await,
+                "an attachment's file name `a\\r\\nb.pdf` can't contain line breaks",
+            ),
+            (
+                send(Message::new().attach(Attachment::from_bytes("", "a.pdf").content_type("text/plain\r\nX: y")))
+                    .await,
+                "an attachment's content type `text/plain\\r\\nX: y` can't contain line breaks",
             ),
             (
                 send(Message::new().attach(Attachment::from_url("http://cdn.acme.test/a.pdf"))).await,
@@ -747,10 +735,21 @@ async fn queued_email_is_rendered_by_the_sender_and_delivered_by_the_worker() {
             .queue(OrderShipped { order_id: 7 })
             .await
             .unwrap();
+        mail::to("taylor@laravel.com")
+            .queue(
+                Message::new()
+                    .text("Attached")
+                    .attach(Attachment::from_bytes(vec![0, 159, 146, 150], "data.bin")),
+            )
+            .await
+            .unwrap();
 
         let body = resend_body(&http.sent()[0]);
         assert_eq!(body["subject"], "Order #7 has shipped");
         assert_eq!(body["html"], "<p>Order #7 is on its way.</p>");
+        let attachment = &resend_body(&http.sent()[1])["attachments"][0];
+        assert_eq!(attachment["filename"], "data.bin");
+        assert_eq!(attachment["content"], STANDARD.encode([0, 159, 146, 150]));
     })
     .await;
 }

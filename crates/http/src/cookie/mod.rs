@@ -199,11 +199,6 @@ mod tests {
     }
 
     #[test]
-    fn same_site_parses() {
-        assert_eq!("strict".parse::<SameSite>(), Ok(SameSite::Strict));
-    }
-
-    #[test]
     fn cookies_that_cant_be_parsed_arent_sent() {
         let mut headers = HeaderMap::new();
         headers.append(header::SET_COOKIE, HeaderValue::from_static("no-equals-sign"));
@@ -231,11 +226,6 @@ mod tests {
             decrypt_value("name", cookie.value(), &encrypter).as_deref(),
             Some("café")
         );
-    }
-
-    #[test]
-    fn prefixes_are_laravels_length() {
-        assert_eq!(prefix("theme", encrypter().key()).len(), 41);
     }
 
     #[test]

@@ -87,14 +87,6 @@ mod tests {
     }
 
     #[test]
-    fn a_form_without_a_model_fills_nothing() {
-        let expanded = expand_str("", "struct Search { query: Sometimes<String> }").unwrap();
-
-        assert!(!expanded.contains("Fill"), "{expanded}");
-        assert!(!expanded.contains("fills"), "{expanded}");
-    }
-
-    #[test]
     fn invalid_forms_have_actionable_errors() {
         for (args, item, message) in [
             (

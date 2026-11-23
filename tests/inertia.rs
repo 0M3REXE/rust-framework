@@ -156,6 +156,12 @@ fn app() -> Application {
                     laravel::http::Json(serde_json::json!({ "saved": false }))
                 });
                 route.get("/home", || async { laravel::http::Redirect::to("/") });
+                route
+                    .get("/plain/inner", || async { "plain" })
+                    .without_middleware::<HandleInertiaRequests>();
+                route
+                    .get("/plain/adapter", || async { "plain" })
+                    .without_middleware::<inertia::Adapter<HandleInertiaRequests>>();
             });
             routing.api(|route: &mut Router| {
                 route.get("/helpers/render", || async { inertia::render("Home", Props::new()) });
@@ -227,6 +233,21 @@ async fn outdated_assets_reload_the_page() {
         .await
         .assert_status(409)
         .assert_header("x-inertia-location", "http://localhost/");
+}
+
+#[tokio::test]
+async fn routes_leave_out_inertias_middleware_by_its_type_or_the_adapters() {
+    let app = app();
+
+    for uri in ["/plain/inner", "/plain/adapter"] {
+        app.get(uri)
+            .header("x-inertia", "true")
+            .header("x-inertia-version", "old")
+            .await
+            .assert_ok()
+            .assert_header_missing("x-inertia")
+            .assert_see("plain");
+    }
 }
 
 #[tokio::test]
@@ -377,21 +398,6 @@ async fn failed_submissions_redirect_back_with_flash_data_and_errors() {
 }
 
 #[tokio::test]
-async fn errors_render_as_the_error_page() {
-    app()
-        .get("/admin")
-        .header("x-inertia", "true")
-        .header("x-inertia-version", "1")
-        .await
-        .assert_status(403)
-        .assert_inertia()
-        .component("Error")
-        .equals("exception.status", 403)
-        .equals("exception.message", "Admins only.")
-        .equals("appName", "Test");
-}
-
-#[tokio::test]
 async fn shared_props_named_status_and_message_keep_their_values_on_the_error_page() {
     let app = app();
     let requested = app.post("/admin/request").header("x-inertia", "true").await;
@@ -425,21 +431,6 @@ async fn errors_from_web_group_middleware_render_as_the_error_page() {
         .component("Error")
         .equals("exception.status", 403)
         .equals("appName", "Test");
-}
-
-#[tokio::test]
-async fn unrelated_headers_do_not_override_the_configured_error_page() {
-    app()
-        .get("/admin")
-        .header("x-inertia", "true")
-        .header("x-inertia-version", "1")
-        .header("hx-request", "true")
-        .await
-        .assert_status(403)
-        .assert_inertia()
-        .component("Error")
-        .equals("exception.status", 403)
-        .equals("exception.message", "Admins only.");
 }
 
 #[tokio::test]

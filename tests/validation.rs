@@ -36,8 +36,13 @@ struct Address {
 // Without `#[serde(default)]`, so the framework's decoder tells a missing field from an empty one...
 #[derive(Deserialize, Validate)]
 #[validate(anyone)]
-struct Rename {
+struct EditProfile {
+    #[validate(required, max_length = 5)]
+    name: Sometimes<String>,
+    #[validate(max_length = 5)]
+    bio: Sometimes<Option<String>>,
     nickname: Sometimes<String>,
+    age: Sometimes<u8>,
 }
 
 async fn store(Valid(user): Valid<NewUser>) -> Json<NewUser> {
@@ -74,8 +79,23 @@ fn app() -> Application {
                 route.get("/users", store);
                 route.post("/manual", manual);
                 route.post("/login", login);
-                route.post("/nicknames", |Valid(rename): Valid<Rename>| async move {
-                    Json(json!({ "nickname": rename.nickname.present() }))
+                route.post("/profile", |Valid(profile): Valid<EditProfile>| async move {
+                    let missing: Vec<_> = [
+                        ("name", profile.name.is_missing()),
+                        ("bio", profile.bio.is_missing()),
+                        ("nickname", profile.nickname.is_missing()),
+                        ("age", profile.age.is_missing()),
+                    ]
+                    .into_iter()
+                    .filter_map(|(name, missing)| missing.then_some(name))
+                    .collect();
+                    Json(json!({
+                        "missing": missing,
+                        "name": profile.name.present(),
+                        "bio": profile.bio.present(),
+                        "nickname": profile.nickname.present(),
+                        "age": profile.age.present(),
+                    }))
                 });
                 route.post(
                     "/addresses",
@@ -166,30 +186,54 @@ async fn blank_and_null_strings_without_rules_are_required() {
 }
 
 #[tokio::test]
-async fn a_sometimes_string_without_rules_is_required_only_when_sent() {
+async fn sometimes_fields_check_only_what_the_request_sends() {
     let app = app();
-    let required = json!({ "nickname": ["The nickname field is required."] });
 
-    app.post("/api/nicknames")
-        .form([("nickname", "")])
-        .await
-        .assert_status(422)
-        .assert_json_path("errors", &required);
-    app.post("/api/nicknames")
-        .json(json!({ "nickname": null }))
-        .await
-        .assert_status(422)
-        .assert_json_path("errors", &required);
-    app.post("/api/nicknames")
-        .form([("other", "")])
+    app.post("/api/profile")
+        .json(json!({}))
         .await
         .assert_ok()
-        .assert_exact_json(json!({ "nickname": null }));
-    app.post("/api/nicknames")
-        .form([("nickname", "Taylor")])
+        .assert_exact_json(json!({
+            "missing": ["name", "bio", "nickname", "age"],
+            "name": null, "bio": null, "nickname": null, "age": null,
+        }));
+    app.post("/api/profile")
+        .json(json!({ "bio": null }))
         .await
         .assert_ok()
-        .assert_exact_json(json!({ "nickname": "Taylor" }));
+        .assert_exact_json(json!({
+            "missing": ["name", "nickname", "age"],
+            "name": null, "bio": null, "nickname": null, "age": null,
+        }));
+    app.post("/api/profile")
+        .form([("name", "Ann"), ("bio", ""), ("nickname", "Tay"), ("age", "40")])
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({ "missing": [], "name": "Ann", "bio": null, "nickname": "Tay", "age": 40 }));
+    app.post("/api/profile")
+        .form([("name", ""), ("bio", "too long"), ("nickname", ""), ("age", "forty")])
+        .await
+        .assert_status(422)
+        .assert_json_path(
+            "errors",
+            json!({
+                "name": ["The name field is required."],
+                "bio": ["The bio field must not be greater than 5 characters."],
+                "nickname": ["The nickname field is required."],
+                "age": ["The age field must be an integer."],
+            }),
+        );
+    app.post("/api/profile")
+        .json(json!({ "name": null, "nickname": null }))
+        .await
+        .assert_status(422)
+        .assert_json_path(
+            "errors",
+            json!({
+                "name": ["The name field is required."],
+                "nickname": ["The nickname field is required."],
+            }),
+        );
 }
 
 #[tokio::test]

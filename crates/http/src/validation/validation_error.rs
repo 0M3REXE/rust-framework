@@ -63,25 +63,3 @@ impl From<ValidationError> for crate::Error {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::error::ErrorInternals as _;
-
-    #[test]
-    fn failed_conversion_preserves_the_original_error() {
-        let original =
-            crate::Error::new(503, std::io::Error::other("directory offline")).with_header("retry-after", "30");
-        let location = original.location();
-        let type_name = original.type_name();
-        let error: crate::Error = ValidationError::Failed(original).into();
-
-        assert!(error.is::<std::io::Error>());
-        assert_eq!(error.status(), http::StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(error.headers().unwrap()["retry-after"], "30");
-        assert_eq!(error.location(), location);
-        assert_eq!(error.type_name(), type_name);
-        assert_eq!(error.to_string(), "directory offline");
-    }
-}

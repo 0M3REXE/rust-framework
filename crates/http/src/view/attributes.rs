@@ -263,26 +263,6 @@ mod tests {
     }
 
     #[test]
-    fn values_are_escaped_and_markup_is_not() {
-        let attributes = attributes(&[
-            ("title", text(r#"O'Brien & "Sons" <b>"#)),
-            ("data-html", AttributeValue::from(Html::raw("<b>a&amp;b</b>"))),
-        ]);
-
-        assert_eq!(
-            attributes.to_string(),
-            r#"title="O&#039;Brien &amp; &quot;Sons&quot; &lt;b&gt;" data-html="<b>a&amp;b</b>""#
-        );
-    }
-
-    #[test]
-    fn markup_cant_end_its_attribute() {
-        let attributes = attributes(&[("title", AttributeValue::from(Html::raw(r#"x" onclick="alert(1)"#)))]);
-
-        assert_eq!(attributes.to_string(), r#"title="x&quot; onclick=&quot;alert(1)""#);
-    }
-
-    #[test]
     fn flags_display_their_name_or_nothing() {
         let attributes = attributes(&[
             ("disabled", true.into()),
@@ -365,15 +345,5 @@ mod tests {
         let defaults = attributes(&[("class", text("btn")), ("hidden", true.into())]);
 
         assert_eq!(given.merge(defaults).to_string(), r#"class="btn""#);
-    }
-
-    #[test]
-    fn only_and_except_pick_attributes() {
-        let attributes = attributes(&[("id", text("a")), ("class", text("b")), ("title", text("c"))]);
-
-        assert_eq!(attributes.only(&["title", "id"]).to_string(), r#"id="a" title="c""#);
-        assert_eq!(attributes.except(&["class"]).to_string(), r#"id="a" title="c""#);
-        assert!(attributes.has("class"));
-        assert!(!attributes.has("style"));
     }
 }

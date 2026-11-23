@@ -17,13 +17,33 @@ async fn only_lasting_refusals_are_undeliverable() {
         .create()
         .scope(async || {
             let refusal = |error: &str| client::response().json(json!({ "ok": false, "error": error }));
-            for (response, undeliverable) in [
-                (refusal("channel_not_found"), true),
-                (refusal("invalid_auth"), true),
-                (refusal("ratelimited"), false),
-                (refusal("internal_error"), false),
-                (client::response().status(429), false),
-                (client::response().status(503), false),
+            for (response, undeliverable, reason) in [
+                (
+                    refusal("channel_not_found"),
+                    true,
+                    "Slack refused the message: channel_not_found",
+                ),
+                (refusal("invalid_auth"), true, "Slack refused the message: invalid_auth"),
+                (
+                    refusal("ratelimited"),
+                    false,
+                    "Slack couldn't post the message: ratelimited",
+                ),
+                (
+                    refusal("internal_error"),
+                    false,
+                    "Slack couldn't post the message: internal_error",
+                ),
+                (
+                    client::response().status(429),
+                    false,
+                    "Slack refused the message with HTTP 429",
+                ),
+                (
+                    client::response().status(503),
+                    false,
+                    "Slack refused the message with HTTP 503",
+                ),
             ] {
                 let _http = client::fake().with("slack.com/*", response);
 
@@ -31,6 +51,7 @@ async fn only_lasting_refusals_are_undeliverable() {
 
                 let found = error.chain().any(|source| source.is::<Refused>());
                 assert_eq!(found, undeliverable, "{error}");
+                assert_eq!(error.to_string(), reason);
             }
             for (status, undeliverable) in [(404, true), (400, true), (429, false), (500, false)] {
                 let _http = client::fake().with("hooks.slack.com/*", client::response().status(status));

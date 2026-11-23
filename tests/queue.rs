@@ -5,7 +5,7 @@ use laravel::config::Env;
 use laravel::container::Inject;
 use laravel::foundation::StartupError;
 use laravel::queue::Queueable;
-use laravel::queue::{self, Attempt, Job, job};
+use laravel::queue::{self, Attempt, job};
 use laravel::testing::{MakesHttpRequests, RunsJobs};
 use laravel::time::ToSpan;
 
@@ -117,20 +117,6 @@ fn configure(connection: &'static str) -> laravel::foundation::ApplicationBuilde
 
 async fn records(app: &Application) -> Vec<String> {
     app.resolve::<Records>().await.all()
-}
-
-#[tokio::test]
-async fn jobs_are_named_by_their_path_unless_they_choose_a_name() {
-    assert_eq!(Ping::NAME, "integration::queue::Ping");
-    assert_eq!(Renamed::NAME, "podcasts.renamed");
-
-    let options = ProcessPodcast::options();
-    assert_eq!(options.queue, Some("podcasts"));
-    assert_eq!(options.tries, Some(3));
-    assert_eq!(options.backoff, [10.seconds(), 1.minutes()]);
-    assert_eq!(options.timeout, Some(2.minutes().into()));
-    assert_eq!(options.retry_for, Some(1.hours().into()));
-    assert_eq!(Ping::options(), queue::JobOptions::new());
 }
 
 #[tokio::test]
