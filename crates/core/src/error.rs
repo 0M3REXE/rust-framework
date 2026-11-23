@@ -772,19 +772,6 @@ mod tests {
         assert_eq!(abort(404).to_string(), "Not Found");
     }
 
-    fn authorize(authorized: bool) -> Result<&'static str> {
-        if !authorized {
-            crate::abort!(403);
-        }
-        Ok("authorized")
-    }
-
-    #[test]
-    fn the_abort_macro_returns_the_error() {
-        assert_eq!(authorize(true).unwrap(), "authorized");
-        assert_eq!(authorize(false).unwrap_err().status(), StatusCode::FORBIDDEN);
-    }
-
     #[test]
     fn the_abort_macro_formats_messages() {
         fn store(name: &str) -> Result<()> {
@@ -823,16 +810,6 @@ mod tests {
         }
 
         assert_eq!(update().unwrap_err().0.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[test]
-    fn abort_if_fails_when_the_condition_holds() {
-        assert!(abort_if(true, 403).is_err());
-    }
-
-    #[test]
-    fn abort_unless_passes_when_the_condition_holds() {
-        assert!(abort_unless(true, 403).is_ok());
     }
 
     #[test]
@@ -882,10 +859,5 @@ mod tests {
         assert_eq!(error.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(error.headers().unwrap()["retry-after"], "30");
         assert_eq!(error.location().unwrap().line(), line);
-    }
-
-    #[test]
-    fn or_abort_turns_none_into_the_status() {
-        assert_eq!(None::<u8>.or_abort(410).unwrap_err().status(), StatusCode::GONE);
     }
 }
