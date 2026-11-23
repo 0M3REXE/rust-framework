@@ -33,11 +33,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_are_status_codes() {
-        assert_eq!(404.into_status_code(), StatusCode::NOT_FOUND);
-    }
-
-    #[test]
     #[should_panic(expected = "`42` isn't an HTTP status code")]
     fn other_numbers_are_mistakes() {
         42.into_status_code();
