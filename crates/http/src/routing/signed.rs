@@ -411,8 +411,10 @@ mod tests {
             ..retired.clone()
         };
 
-        assert_eq!(signing_key(&retired), None);
-        assert_eq!(signing_key(&rotated), Some(b"base64:a-new-key".as_slice()));
+        let path = "/invoices/1?expires=2000000000";
+
+        assert!(sign_path(&retired, "http://localhost", path).is_err());
+        assert_ne!(sign_path(&rotated, "http://localhost", path).unwrap(), LARAVEL);
     }
 
     #[test]

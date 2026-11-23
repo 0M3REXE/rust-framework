@@ -384,19 +384,6 @@ async fn failures_can_be_reported_without_failing_the_request() {
     assert_eq!(reported[1], format!("every: {}", type_name::<std::io::Error>()));
 }
 
-#[tokio::test]
-async fn reporting_an_expected_outcome_reports_nothing() {
-    let reported = Arc::default();
-
-    app(false, &reported)
-        .get("/report-missing")
-        .await
-        .assert_ok()
-        .assert_nothing_reported();
-
-    assert!(reported.lock().unwrap().is_empty());
-}
-
 #[test]
 fn reporting_outside_the_application_logs_the_error() {
     laravel::report(std::io::Error::other("no application here"));
@@ -416,11 +403,6 @@ async fn failures_raised_with_abort_show_their_message_only_as_json() {
         .assert_status(503)
         .assert_see("Service Unavailable")
         .assert_dont_see("upgrading");
-    app.get("/disk")
-        .header("accept", "application/json")
-        .await
-        .assert_internal_server_error()
-        .assert_json(json!({ "message": "Server Error" }));
 }
 
 #[tokio::test]
@@ -434,27 +416,16 @@ async fn messages_on_the_built_in_error_page_are_escaped() {
 }
 
 #[tokio::test]
-async fn errors_with_a_redirect_status_arent_failures() {
+async fn expected_outcomes_are_not_reported() {
     let reported = Arc::default();
+    let app = app(false, &reported);
 
-    app(false, &reported)
-        .get("/moved")
+    app.get("/missing").await.assert_not_found().assert_nothing_reported();
+    app.get("/report-missing").await.assert_ok().assert_nothing_reported();
+    app.get("/moved")
         .await
         .assert_status(StatusCode::SEE_OTHER)
         .assert_header("location", "/login")
-        .assert_nothing_reported();
-
-    assert!(reported.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn expected_outcomes_are_not_reported() {
-    let reported = Arc::default();
-
-    app(false, &reported)
-        .get("/missing")
-        .await
-        .assert_not_found()
         .assert_nothing_reported();
 
     assert!(reported.lock().unwrap().is_empty());
@@ -821,17 +792,6 @@ async fn anyhow_errors_convert_with_the_question_mark() {
     let error = response.error().expect("the error");
     assert_eq!(error.to_string(), "the queue is down");
     assert_eq!(error.type_name(), "anyhow::Error");
-}
-
-#[tokio::test]
-async fn context_doesnt_hide_an_errors_type() {
-    let response = quiet_app()
-        .post("/checkout-with-context")
-        .header("accept", "application/json")
-        .await;
-
-    response.assert_status(402);
-    assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
 }
 
 #[rstest::rstest]

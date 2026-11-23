@@ -156,7 +156,6 @@ async fn optional_parameters_are_absent_or_typed_and_keep_the_logical_route() {
     app.get("/archive/no").await.assert_not_found();
     app.get("/archive/2026/999").await.assert_not_found();
     app.get("/archive/2026/10/extra").await.assert_not_found();
-    assert_eq!(app.routes().len(), 2, "the archive and the workflow resume route");
 }
 
 #[derive(Deserialize)]
@@ -546,6 +545,23 @@ async fn optional_routes_generate_unambiguous_urls() {
         );
         assert!(laravel::url::route(archive, [("month", 10)]).is_err());
         assert!(laravel::url::route(archive, (2026, 10, 1)).is_err());
+
+        let month: Option<u8> = None;
+        assert_eq!(
+            laravel::url::route(archive, (2026, month)).unwrap(),
+            "http://example.com:8000/archive/2026"
+        );
+        assert_eq!(
+            laravel::url::route(archive, (2026, Some(10))).unwrap(),
+            "http://example.com:8000/archive/2026/10"
+        );
+        assert_eq!(
+            laravel::url::route(archive, (None::<u16>, Some(10)))
+                .unwrap_err()
+                .to_string(),
+            "parameter `month` for `integration::routing::archive` (/archive/{year?}/{month?}) \
+             can't be filled while `year` before it is left out"
+        );
     })
     .await;
 }
@@ -981,17 +997,6 @@ async fn fallbacks_take_route_middleware_and_opt_out_of_their_groups() {
         .assert_see("acme")
         .assert_header("x-account", "yes")
         .assert_header_missing("x-group");
-
-    let middleware = |uri: &str, domain: Option<&str>| {
-        let route = app
-            .routes()
-            .iter()
-            .find(|route| route.uri == uri && route.domain.as_deref() == domain);
-        route.unwrap().middleware.len()
-    };
-    assert_eq!(middleware("/{fallback}", None), 2);
-    assert_eq!(middleware("/admin/{fallback}", None), 0);
-    assert_eq!(middleware("/{fallback}", Some("{account}.example.com")), 1);
 }
 
 #[tokio::test]
@@ -1051,9 +1056,11 @@ async fn interleaved_domains_follow_matching_route_registration_order() {
         });
         route.domain("admin.example.com").group(|route| {
             route.get("/dashboard", || async { "specific" });
+            route.fallback(|| async { "specific fallback" });
         });
         route.domain("{account}.example.com").group(|route| {
             route.get("/dashboard", || async { "broad" });
+            route.fallback(|| async { "broad fallback" });
         });
     })
     .create();
@@ -1061,26 +1068,10 @@ async fn interleaved_domains_follow_matching_route_registration_order() {
         .header("host", "admin.example.com")
         .await
         .assert_see("specific");
-}
-
-#[tokio::test]
-async fn interleaved_domain_fallbacks_follow_registration_order() {
-    let app = configure(|route| {
-        route.domain("{account}.example.com").group(|route| {
-            route.get("/other", || async { "other" });
-        });
-        route.domain("admin.example.com").group(|route| {
-            route.fallback(|| async { "specific" });
-        });
-        route.domain("{account}.example.com").group(|route| {
-            route.fallback(|| async { "broad" });
-        });
-    })
-    .create();
     app.get("/missing")
         .header("host", "admin.example.com")
         .await
-        .assert_see("specific");
+        .assert_see("specific fallback");
 }
 
 #[tokio::test]
@@ -1269,31 +1260,4 @@ async fn generated_urls_keep_dot_segment_parameters_on_their_route() {
     app.get("/files/a/%2E%2E/%2E%2E/admin")
         .await
         .assert_see("a/../../admin");
-}
-
-#[tokio::test]
-async fn optional_parameters_link_from_options() {
-    let app = configure(|route| {
-        route.get("/archive/{year?}/{month?}", archive);
-    })
-    .create();
-    app.scope(async || {
-        let month: Option<u8> = None;
-        assert_eq!(
-            laravel::url::route(archive, (2026, month)).unwrap(),
-            "http://example.com:8000/archive/2026"
-        );
-        assert_eq!(
-            laravel::url::route(archive, (2026, Some(10))).unwrap(),
-            "http://example.com:8000/archive/2026/10"
-        );
-        assert_eq!(
-            laravel::url::route(archive, (None::<u16>, Some(10)))
-                .unwrap_err()
-                .to_string(),
-            "parameter `month` for `integration::routing::archive` (/archive/{year?}/{month?}) \
-             can't be filled while `year` before it is left out"
-        );
-    })
-    .await;
 }

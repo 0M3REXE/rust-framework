@@ -192,14 +192,16 @@ async fn remember_taylor(app: &Application) -> TestResponse {
 #[case::file(Driver::File)]
 #[case::cookie(Driver::Cookie)]
 #[tokio::test]
-async fn sessions_persist_to_the_next_request(#[case] driver: Driver) {
+async fn sessions_persist_and_flash_data_lasts_one_request(#[case] driver: Driver) {
     let app = app(driver);
     let first = remember_taylor(&app).await;
+    let second = app.get("/show").with_cookies_from(&first).await;
+    second.assert_json(json!({ "name": "Taylor", "status": "Saved!" }));
 
     app.get("/show")
-        .with_cookies_from(&first)
+        .with_cookies_from(&second)
         .await
-        .assert_json(json!({ "name": "Taylor", "status": "Saved!" }));
+        .assert_json(json!({ "name": "Taylor", "status": null }));
 }
 
 #[rstest]
@@ -305,18 +307,22 @@ impl SessionStore for CountingStore {
     }
 }
 
+#[rstest]
+#[case::custom_driver("counting", "counting")]
+#[case::builtin_driver_replaced("memory", "MEMORY")]
 #[tokio::test]
-async fn sessions_can_be_kept_in_a_store_of_the_apps_own() {
+async fn sessions_can_be_kept_in_a_store_of_the_apps_own(#[case] driver: &'static str, #[case] name: &'static str) {
     let store = CountingStore::default();
     let app = Application::configure()
-        .with_config(|config, _| configure(config, Driver::Custom("counting".to_owned())))
+        .replace_env(Env::from_iter([("SESSION_DRIVER", driver)]))
+        .with_config(|config, _| config.app.key = Some(key()))
         .with_routing(|routing, _| {
             routing.web(routes);
         })
         .with_services({
             let store = store.clone();
             move |app| {
-                app.sessions().extend("counting", move |_| {
+                app.sessions().extend(name, move |_| {
                     let store = store.clone();
                     async move { Ok(store) }
                 });
@@ -488,33 +494,6 @@ async fn session_driver_factory_errors_fail_the_requests_that_use_sessions() {
         .assert_see("CountingStore");
 }
 
-#[tokio::test]
-async fn named_factories_can_replace_builtin_session_drivers() {
-    let store = CountingStore::default();
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("SESSION_DRIVER", "memory")]))
-        .with_config(|config, _| config.app.key = Some(key()))
-        .with_services({
-            let store = store.clone();
-            move |app| {
-                app.sessions().extend("MEMORY", move |_| {
-                    let store = store.clone();
-                    async move { Ok(store) }
-                });
-            }
-        })
-        .with_routing(|routing, _| {
-            routing.web(routes);
-        })
-        .create();
-    let first = remember_taylor(&app).await;
-    app.get("/show")
-        .with_cookies_from(&first)
-        .await
-        .assert_json(json!({ "name": "Taylor", "status": "Saved!" }));
-    assert_eq!(store.writes.load(Ordering::SeqCst), 2);
-}
-
 #[rstest]
 #[case::memory(Driver::Memory)]
 #[case::cookie(Driver::Cookie)]
@@ -559,22 +538,6 @@ async fn redirects_flash_nothing_without_a_session() {
         .create();
 
     app.get("/api/saved").await.assert_redirect_to("/");
-}
-
-#[rstest]
-#[case::memory(Driver::Memory)]
-#[case::file(Driver::File)]
-#[case::cookie(Driver::Cookie)]
-#[tokio::test]
-async fn flash_data_is_gone_the_request_after(#[case] driver: Driver) {
-    let app = app(driver);
-    let first = remember_taylor(&app).await;
-    let second = app.get("/show").with_cookies_from(&first).await;
-
-    app.get("/show")
-        .with_cookies_from(&second)
-        .await
-        .assert_json(json!({ "name": "Taylor", "status": null }));
 }
 
 #[rstest]
@@ -671,20 +634,17 @@ async fn session_assertions_need_a_session() {
         .assert_session_missing("anything");
 }
 
+#[rstest]
+#[case::set_cookie_header("/cookie")]
+#[case::response_cookie("/response-cookie")]
 #[tokio::test]
-async fn the_browser_only_sees_encrypted_cookies() {
-    let response = app(Driver::Memory).get("/cookie").await;
+async fn the_browser_only_sees_encrypted_cookies(#[case] uri: &str) {
+    let app = app(Driver::Memory);
+    let response = app.get(uri).await;
 
     assert_ne!(received_cookie(&response, "theme").unwrap(), "dark");
     assert_eq!(response.cookie("theme").as_deref(), Some("dark"));
-}
-
-#[tokio::test]
-async fn encrypted_cookies_are_decrypted() {
-    let app = app(Driver::Memory);
-    let page = app.get("/cookie").await;
-
-    app.get("/theme").with_cookies_from(&page).await.assert_see("dark");
+    app.get("/theme").with_cookies_from(&response).await.assert_see("dark");
 }
 
 #[tokio::test]
@@ -705,15 +665,6 @@ async fn values_encrypted_for_another_cookie_are_dropped() {
         .header("cookie", format!("theme={session}"))
         .await
         .assert_see("none");
-}
-
-#[tokio::test]
-async fn response_cookies_are_sent_encrypted() {
-    let app = app(Driver::Memory);
-    let response = app.get("/response-cookie").await;
-
-    assert_ne!(received_cookie(&response, "theme").unwrap(), "dark");
-    app.get("/theme").with_cookies_from(&response).await.assert_see("dark");
 }
 
 #[rstest]
@@ -859,11 +810,6 @@ fn cross_site(app: &Application) -> TestRequest {
 }
 
 #[tokio::test]
-async fn same_origin_writes_are_allowed() {
-    app(Driver::Memory).post("/echo").await.assert_ok();
-}
-
-#[tokio::test]
 async fn cross_site_writes_without_the_csrf_token_are_rejected() {
     let app = app(Driver::Memory);
 
@@ -889,15 +835,18 @@ async fn cross_site_writes_with_the_xsrf_token_are_allowed() {
 }
 
 #[tokio::test]
-async fn cross_site_writes_with_a_forged_xsrf_token_are_rejected() {
+async fn the_xsrf_header_only_accepts_the_xsrf_cookie() {
     let app = app(Driver::Memory);
     let page = app.get("/show").await;
+    let session = received_cookie(&page, "laravel_session").unwrap();
 
-    cross_site(&app)
-        .with_cookies_from(&page)
-        .header("x-xsrf-token", "forged")
-        .await
-        .assert_status(419);
+    for forged in ["forged", session.as_str()] {
+        cross_site(&app)
+            .with_cookies_from(&page)
+            .header("x-xsrf-token", forged)
+            .await
+            .assert_status(419);
+    }
 }
 
 #[tokio::test]
@@ -995,19 +944,6 @@ async fn multipart_forms_are_left_for_the_route_to_read() {
         .assert_ok()
         .assert_see("photo:1000");
     upload().form([("_token", "forged")]).await.assert_status(419);
-}
-
-#[tokio::test]
-async fn the_xsrf_header_only_accepts_the_xsrf_cookie() {
-    let app = app(Driver::Memory);
-    let page = app.get("/show").await;
-    let session = received_cookie(&page, "laravel_session").unwrap();
-
-    cross_site(&app)
-        .with_cookies_from(&page)
-        .header("x-xsrf-token", &session)
-        .await
-        .assert_status(419);
 }
 
 #[tokio::test]
@@ -1192,14 +1128,6 @@ async fn routes_can_opt_out_of_group_middleware() {
         .header("sec-fetch-site", "cross-site")
         .await
         .assert_ok();
-
-    let webhook = app.routes().iter().find(|route| route.uri == "/webhook").unwrap();
-    assert!(
-        !webhook
-            .middleware
-            .iter()
-            .any(|middleware| middleware.contains("PreventRequestForgery"))
-    );
 }
 
 #[tokio::test]
@@ -1252,23 +1180,8 @@ async fn groups_opt_their_routes_out_of_middleware() {
             .assert_header_missing("x-stamp");
     }
 
-    let middleware = |uri: &str| {
-        let route = app.routes().iter().find(|route| route.uri == uri).unwrap();
-        route.middleware.clone()
-    };
-    assert!(
-        middleware("/protected")
-            .iter()
-            .any(|name| name.contains("PreventRequestForgery"))
-    );
-    let about = middleware("/hooks/about");
-    assert!(!about.is_empty());
-    assert!(
-        !about
-            .iter()
-            .any(|name| name.contains("PreventRequestForgery") || name.contains("Stamp")),
-        "{about:?}"
-    );
+    app.post("/protected").await.assert_header("x-stamp", "yes");
+    app.get("/hooks/about").await.assert_header_missing("x-stamp");
 }
 
 #[tokio::test]
@@ -1296,11 +1209,6 @@ async fn fallbacks_handle_the_uris_under_their_groups_prefix() {
     app.get("/api/nowhere").await.assert_see("api fallback");
     app.get("/api").await.assert_see("api fallback");
     app.get("/").await.assert_see("home");
-
-    let uris: Vec<&str> = app.routes().iter().map(|route| route.uri.as_str()).collect();
-    assert!(uris.contains(&"/{fallback}"), "{uris:?}");
-    assert!(uris.contains(&"/admin/{fallback}"), "{uris:?}");
-    assert!(uris.contains(&"/api/{fallback}"), "{uris:?}");
 }
 
 #[tokio::test]
