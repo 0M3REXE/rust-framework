@@ -951,14 +951,21 @@ async fn seen_text_matches_escaped_values_and_a_templates_own_text() {
         })
         .create();
 
-    app.get("/")
-        .await
+    let response = app.get("/").await;
+    response
         .assert_see("O'Reilly & Sons")
         .assert_see("Don't wait")
         .assert_see_in_order(&["O'Reilly", "Don't"])
         .assert_dont_see("O'Reilly & Daughters")
         .assert_see_html("<p>O&#039;Reilly")
         .assert_dont_see_html("O'Reilly");
+
+    let out_of_order = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        response.assert_see_in_order(&["Don't", "O'Reilly"]);
+    }))
+    .expect_err("texts out of order should fail the assertion");
+    let message = out_of_order.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(message.contains("not `O'Reilly` after those before it"), "{message}");
 }
 
 async fn awaited_failure(future: impl std::future::IntoFuture) -> String {
