@@ -370,7 +370,7 @@ let posts = db::table("posts").select([col("*").count()]).filter(col("posts.user
 let users = db::table("users").select(("name", posts.alias("posts_count")));
 ```
 
-To keep every column of each user and add the count, pass the subquery to `add_select` on a query that selects nothing else:
+If you want to keep all of the table's columns and append the subquery as an extra column, pass the subquery to `add_select`:
 
 ```rust
 let users = db::table("users").add_select([posts.alias("posts_count")]);
@@ -405,7 +405,7 @@ db::table("users").filter(!col("options->theme").json_has_key());
 db::table("users").filter(col("options->languages").json_length().gt(1));
 ```
 
-On PostgreSQL, MySQL, and MariaDB, `json_contains` also matches part of a JSON object, such as `col("options").json_contains(json!({ "theme": "dark" }))`. On SQLite, it checks only a single value or an array of values, and a query with an object fails when it runs.
+On PostgreSQL, MySQL, and MariaDB, `json_contains` can also match partial JSON objects, such as `col("options").json_contains(json!({ "theme": "dark" }))`. SQLite supports only single values and arrays of values, so passing a JSON object returns an error.
 
 A selected JSON path decodes into a `String` when it holds text. PostgreSQL, MySQL, and MariaDB return extracted JSON numbers and booleans as text, whereas SQLite returns them as numbers (`1` or `0` for booleans), so compare non-text JSON values in a condition rather than selecting them directly.
 
@@ -808,18 +808,7 @@ db::table("users")
 
 Because `update_or_insert` checks for a matching row before writing, two concurrent requests may both insert. Prefer [`upsert`](#upserts) when you need atomic conflict handling.
 
-Table-level updates and deletes cannot include joins, `having`, unions, ordering, or limits. If you need to constrain a write using those clauses, filter by a subquery such as `col("id").is_in(db::table(..))` instead. MySQL rejects a write whose subquery reads the table being written, and MySQL and MariaDB reject a `limit` inside `is_in`, so read the keys through a derived table with `db::sub`:
-
-```rust
-let oldest = db::table("posts").select(["id"]).oldest("created_at").limit(1000);
-
-db::table("posts")
-    .filter(col("id").is_in(db::table(db::sub(oldest, "oldest")).select(["id"])))
-    .delete()
-    .await?;
-```
-
-[Model queries](models.md#deleting-models) wrap the query in a subquery for you automatically, so they support joins, ordering, and limits directly.
+Table-level updates and deletes cannot include joins, `having`, unions, ordering, or limits. If you need to constrain a write using those clauses, filter by a subquery such as `col("id").is_in(db::table(..))` instead. [Model queries](models.md#deleting-models) wrap the query in a subquery for you automatically, so they support joins, ordering, and limits directly.
 
 <a name="deletes"></a>
 ## Deletes

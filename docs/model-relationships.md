@@ -301,7 +301,7 @@ pub latest_order: HasOne<Option<Order>>,
 pub largest_order: HasOne<Option<Order>>,
 ```
 
-`of_many` accepts either `max` or `min`. Ties go to the larger primary key for `max` and `latest_of_many`, and to the smaller one for `min` and `oldest_of_many`. Rows where the ordering column is `NULL` are excluded. `#[morph_one]` and `#[has_one_through]` accept the same options, such as `#[morph_one(Image::imageable, latest_of_many)]`.
+`of_many` accepts either `max` or `min`. Ties are broken by the larger primary key for `max` and `latest_of_many`, and by the smaller primary key for `min` and `oldest_of_many`. Rows where the ordering column is `NULL` are excluded. `#[morph_one]` and `#[has_one_through]` accept the same options, such as `#[morph_one(Image::imageable, latest_of_many)]`.
 
 A has-one-of-many relationship works like any other `#[has_one]` with `with`, `with_count`, and `has_where`. Conditions apply specifically to the single selected row, so this query finds users whose latest order is pending rather than users who have any pending order:
 
