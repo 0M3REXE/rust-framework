@@ -194,7 +194,7 @@ impl Compiler<'_> {
                 self.union_member(|compiler| compiler.select(&union.query))?;
             }
         }
-        self.order_by(&query.order_by)?;
+        self.order_by(&query.order_by, !query.unions.is_empty())?;
         self.limit_offset(query.limit, query.offset);
         if let Some(lock) = query.lock {
             self.lock(lock);
@@ -259,7 +259,10 @@ impl Compiler<'_> {
 
     /// A row without a vector has no distance, so it sorts after every row that has one, in both
     /// directions. MariaDB sorts NULL first in ascending order, so it orders by `is null` first.
-    fn order_by(&mut self, orders: &[Order]) -> Result<()> {
+    ///
+    /// A union's ordering sorts the combined rows, which have no table, so a column such as a model's
+    /// `"posts"."id"` loses its table there.
+    fn order_by(&mut self, orders: &[Order], union: bool) -> Result<()> {
         for (index, order) in orders.iter().enumerate() {
             self.sql.push_str(if index == 0 { " order by " } else { ", " });
             let distance = matches!(order.expr.0, ExprKind::CosineDistance(..));
@@ -267,7 +270,13 @@ impl Compiler<'_> {
                 self.expr(&order.expr)?;
                 self.sql.push_str(" is null, ");
             }
-            self.expr(&order.expr)?;
+            match &order.expr.0 {
+                ExprKind::Column(column) if union => self.column_name(&ColumnRef {
+                    qualifiers: Vec::new(),
+                    name: column.name.clone(),
+                }),
+                _ => self.expr(&order.expr)?,
+            }
             self.sql.push_str(match order.direction {
                 Direction::Asc => " asc",
                 Direction::Desc => " desc",
@@ -705,7 +714,7 @@ impl Compiler<'_> {
                     self.separator(index, ", ");
                     self.expr(expr)?;
                 }
-                self.order_by(order)?;
+                self.order_by(order, false)?;
                 self.sql.push(')');
             }
             ExprKind::Raw(raw) => self.raw(raw)?,

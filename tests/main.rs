@@ -92,6 +92,8 @@ mod model_lifecycle;
 #[cfg(feature = "database-sqlite")]
 mod model_morphs;
 #[cfg(feature = "database-sqlite")]
+mod model_queries;
+#[cfg(feature = "database-sqlite")]
 mod model_relations;
 #[cfg(feature = "database-sqlite")]
 mod model_through;
