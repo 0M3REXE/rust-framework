@@ -1189,35 +1189,6 @@ const BUTTON: (&str, &str) = (
 );
 
 #[tokio::test]
-async fn components_merge_the_attributes_theyre_given() {
-    let root = root(
-        "attributes",
-        &[
-            BUTTON,
-            (
-                "resources/views/order.html",
-                concat!(
-                    r#"{% from "components.button" import button %}"#,
-                    r#"{% call button(variant="ghost", attrs={"class": "mr-2", "type": "submit", "data-order": order.id, "title": "Ship to " ~ order.customer, "disabled": not order.can_ship, "hx-post": "/orders/" ~ order.id ~ "/ship", "hidden": order.hidden}) %}Ship{% endcall %}"#,
-                    r#"|{% call button() %}Plain{% endcall %}"#,
-                ),
-            ),
-        ],
-    );
-    let order = data! { id => 42, customer => r#"O'Brien & "Sons""#, can_ship => false };
-
-    let html = render(&root, view("order", data! { order })).await.unwrap();
-
-    assert_eq!(
-        html,
-        concat!(
-            r#"<button type="submit" class="btn btn-ghost mr-2" data-order="42" title="Ship to O&#039;Brien &amp; &quot;Sons&quot;" disabled hx-post="/orders/42/ship">Ship</button>"#,
-            r#"|<button type="button" class="btn btn-primary">Plain</button>"#,
-        )
-    );
-}
-
-#[tokio::test]
 async fn safe_attributes_are_markup_that_cant_end_the_attribute() {
     let root = root(
         "attributes-safe",
@@ -1342,6 +1313,7 @@ async fn the_component_attribute_guide_is_accurate() {
     "data-order": order.id,
     "title": "Ship to " ~ order.customer,
     "disabled": not order.can_ship,
+    "hidden": order.hidden,
 }) %}
     Ship order
 {% endcall %}
