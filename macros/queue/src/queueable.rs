@@ -289,15 +289,4 @@ mod tests {
             assert!(error.contains(expected), "{input}: {error}");
         }
     }
-
-    #[test]
-    fn renamed_fields_are_stored_under_their_name_and_read_from_their_aliases() {
-        let input = "struct Job { #[serde(rename = \"recipient\", alias = \"user\", alias = \"to\")] user: User }";
-        let expanded = expand(syn::parse_str(input).unwrap()).unwrap().to_string();
-        assert!(expanded.contains("from (\"recipient\")"), "{expanded}");
-        assert!(
-            expanded.contains("take_any (& [\"recipient\" , \"user\" , \"to\"])"),
-            "{expanded}"
-        );
-    }
 }

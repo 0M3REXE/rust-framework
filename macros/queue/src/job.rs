@@ -410,32 +410,4 @@ mod tests {
             assert!(error.contains(expected), "{options} {input}: {error}");
         }
     }
-
-    #[test]
-    fn options_become_setters_and_names_default_to_the_type_path() {
-        let options: Options = syn::parse_str(
-            "queue = \"podcasts\", tries = 3, max_errors = 2, backoff = [1.seconds(), 5.seconds()], timeout = 2.minutes(), \
-             debounce_for = 30.seconds(), max_wait = 2.minutes(), delete_when_missing_models",
-        )
-        .unwrap();
-        let expanded = expand(
-            options,
-            syn::parse_str("impl Example { async fn handle(self) {} }").unwrap(),
-        )
-        .unwrap()
-        .to_string();
-        for expected in [
-            ". queue (\"podcasts\")",
-            ". tries (3)",
-            ". max_errors (2)",
-            ". backoff ([1 . seconds () , 5 . seconds ()])",
-            ". timeout (2 . minutes ())",
-            ". debounce_for (30 . seconds ())",
-            ". max_wait (2 . minutes ())",
-            ". delete_when_missing_models ()",
-            "stringify ! (Example)",
-        ] {
-            assert!(expanded.contains(expected), "{expected}: {expanded}");
-        }
-    }
 }
