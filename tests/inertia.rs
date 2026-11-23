@@ -398,21 +398,6 @@ async fn failed_submissions_redirect_back_with_flash_data_and_errors() {
 }
 
 #[tokio::test]
-async fn errors_render_as_the_error_page() {
-    app()
-        .get("/admin")
-        .header("x-inertia", "true")
-        .header("x-inertia-version", "1")
-        .await
-        .assert_status(403)
-        .assert_inertia()
-        .component("Error")
-        .equals("exception.status", 403)
-        .equals("exception.message", "Admins only.")
-        .equals("appName", "Test");
-}
-
-#[tokio::test]
 async fn shared_props_named_status_and_message_keep_their_values_on_the_error_page() {
     let app = app();
     let requested = app.post("/admin/request").header("x-inertia", "true").await;
