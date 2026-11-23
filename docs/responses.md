@@ -514,7 +514,7 @@ pub async fn answer() -> Streamed {
 > [!NOTE]
 > Laravel saves the session after your handler returns and before it sends the response body. Make any [session](session.md) changes in the handler before returning the streamed response, not inside the producer closure.
 
-If you already have a `Stream` of chunks, pass it directly to `Streamed::new`. The `laravel::stream` module re-exports the stream utilities you'll need, including `StreamExt` for methods like `map` and `filter` and `stream::iter` for turning an iterator into a stream:
+If you already have a `Stream` of chunks, pass it directly to `Streamed::new`. The `laravel::stream` module re-exports the stream utilities you'll need, including `StreamExt` for methods like `map` and `filter`, `stream::iter` for turning an iterator into a stream, and the `stream!` and `try_stream!` macros for building async streams with `yield`:
 
 ```rust
 use laravel::http::Streamed;
@@ -576,7 +576,7 @@ pub async fn users() -> JsonStream {
 }
 ```
 
-If the query fails part way, Laravel [reports](errors.md#reporting-errors) the error and ends the response abruptly, so the client sees incomplete JSON rather than a list that looks finished. If your stream can't fail, use `JsonStream::new` instead.
+If the query fails part way, Laravel [reports](errors.md#reporting-errors) the error and ends the response abruptly, so the client sees incomplete JSON rather than a list that looks finished. If your stream can't fail, use `JsonStream::new` instead. To build a fallible stream yourself instead of using a query cursor, use `try_stream!` from `laravel::stream`, which lets you use `?` inside the stream body and `yield` each item as it becomes ready.
 
 On the frontend, the `useJsonStream` hook from `@laravel/stream-react` or `@laravel/stream-vue` reads the streamed response and parses the JSON once the stream finishes:
 
@@ -641,7 +641,7 @@ pub async fn tasks() -> EventStream {
 }
 ```
 
-The events in these examples are known up front, but a real job's progress changes while the job runs. To send each update as it happens, write the stream as a loop with `stream!`. Inside the loop, `yield` sends an event, and you may `.await` between events, such as to check on the job again a second later. For example, this handler sends an export's progress until the export reaches 100 percent:
+When events are produced over time rather than known up front, use the `stream!` macro from `laravel::stream` to write an async loop that yields events as they happen. Inside `stream!`, `yield` sends an event to the client, and you may `.await` between events. For example, this handler polls an export's progress every second until it reaches 100%:
 
 ```rust
 use laravel::http::sse::EventStream;
@@ -653,23 +653,28 @@ use serde_json::json;
 use crate::models::Export;
 
 pub async fn progress(export: Export) -> EventStream {
-    let id = export.id;
-
     EventStream::new(stream! {
-        while let Ok(Some(export)) = Export::find(id).await {
+        let mut export = export;
+
+        loop {
             yield Json(json!({ "percent": export.percent }));
 
-            if export.percent == 100 {
+            if export.percent >= 100 {
                 break;
             }
 
             task::sleep(1.seconds()).await;
+
+            match Export::find(export.id).await {
+                Ok(Some(updated)) => export = updated,
+                _ => break,
+            }
         }
     })
 }
 ```
 
-The loop also stops if the export is deleted or the query fails. When the user closes the page, Laravel drops the stream, so the loop stops at its next `.await`.
+When the user leaves the page, Laravel drops the stream and stops the loop at its next `.await`.
 
 On the frontend, the `useEventStream` hook from `@laravel/stream-react` or `@laravel/stream-vue` listens for `update` events and updates `message` as each one arrives:
 

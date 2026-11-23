@@ -323,33 +323,41 @@ If your application also serves other hosts, list them. The list replaces the de
 <a name="security-headers"></a>
 ### Security headers
 
-Browsers have a few behaviors that other sites can turn against your users. Another site could show one of your pages inside a hidden frame on its own page, and trick your users into clicking buttons they can't see. A browser could also guess that a file a user uploaded is a script, and run it, even though you sent it as plain text. So Laravel adds two headers to every response, including error pages and files from `public/`:
+Laravel automatically adds two security headers to every response, including error pages and static files in `public/`, to protect your users against clickjacking and MIME-type sniffing:
 
 | Header | What it does |
 | --- | --- |
-| `X-Frame-Options: SAMEORIGIN` | Lets only your own pages show your pages in a frame. |
-| `X-Content-Type-Options: nosniff` | Makes browsers use the `Content-Type` you send instead of guessing one. |
+| `X-Frame-Options: SAMEORIGIN` | Prevents other sites from embedding your pages in an `<iframe>`, while still allowing framing from your own origin. |
+| `X-Content-Type-Options: nosniff` | Tells browsers to honor the `Content-Type` header you send instead of guessing a response's type from its content. |
 
-If a response already has one of these headers, Laravel keeps the response's value.
+If a response already sets either header, Laravel keeps the value you provided. If your reverse proxy or CDN already manages security headers for you, you may disable `SecurityHeaders` globally with `middleware.remove::<SecurityHeaders>()`.
 
-Sometimes a page needs to appear inside other sites, such as an embeddable widget. `SecurityHeaders` is global middleware, so a route can't exclude it. Instead, move it into the `web` group in `src/app.rs`, then exclude it from the widget's route with `without_middleware`:
+Sometimes a specific page needs to be embedded on other sites, such as a public widget. Because `SecurityHeaders` is global middleware, an individual route can't skip it with `without_middleware`. Instead, move `SecurityHeaders` from the global stack into the `web` group (and `api` if you'd like API responses to keep the headers) in `src/app.rs`:
 
 ```rust
+// src/app.rs
 use laravel::http::middleware::SecurityHeaders;
 
 .with_middleware(|middleware, _| {
-    middleware.remove::<SecurityHeaders>().web(|web| {
-        web.prepend(SecurityHeaders);
-    });
+    middleware
+        .remove::<SecurityHeaders>()
+        .web(|web| {
+            web.prepend(SecurityHeaders);
+        })
+        .api(|api| {
+            api.prepend(SecurityHeaders);
+        });
 })
 ```
+
+Then exclude `SecurityHeaders` from the embeddable route in `src/routes/web.rs`:
 
 ```rust
 // src/routes/web.rs
 route.get("/widget", widget::show).without_middleware::<SecurityHeaders>();
 ```
 
-Once you've moved `SecurityHeaders` this way, only routes in the `web` group get the headers. Your API routes, files from `public/`, and `404` pages for URIs that match no route go without them. If you'd like your API routes to keep the headers, add `SecurityHeaders` to the `api` group too.
+Keep in mind that moving `SecurityHeaders` out of global middleware means static files from `public/` and `404` responses for unmatched routes will no longer include these headers.
 
 <a name="limits"></a>
 ## Limits
