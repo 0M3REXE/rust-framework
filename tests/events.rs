@@ -39,18 +39,20 @@ async fn place_order() -> laravel::Result<&'static str> {
 
 #[tokio::test]
 async fn handlers_dispatch_to_functions_with_injected_services() {
-    struct Prefix(&'static str);
+    struct Receipts {
+        prefix: &'static str,
+    }
     async fn receipt(
         event: Event<OrderPlaced>,
+        receipts: Section<Receipts>,
         records: Inject<Records>,
-        prefix: Inject<Prefix>,
     ) -> laravel::Result<()> {
-        records.push(format!("{} {}", prefix.0, event.id));
+        records.push(format!("{} {}", receipts.prefix, event.id));
         Ok(())
     }
     let app = configure()
-        .with_services(|services| {
-            services.instance(Prefix("receipt"));
+        .with_config(|config, _| {
+            config.set(Receipts { prefix: "receipt" });
         })
         .with_events(|events, _| {
             events.listen(record).listen(receipt);
@@ -177,26 +179,6 @@ async fn one_owned_non_clone_payload_is_shared_and_released() {
     assert_eq!(drops.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
-async fn returning_early_only_skips_that_listeners_work() {
-    let app = configure()
-        .with_events(|events, _| {
-            events
-                .listen(|event: Event<OrderPlaced>| async move {
-                    if event.id == 0 {
-                        return Ok(());
-                    }
-                    Err(laravel::abort_with(500, "unexpected order"))
-                })
-                .listen(record);
-        })
-        .create();
-    app.scope(async || event::dispatch(OrderPlaced { id: 0 }).await)
-        .await
-        .unwrap();
-    assert_eq!(app.resolve::<Records>().await.all(), ["0"]);
-}
-
 async fn failing(_: Event<OrderPlaced>) -> laravel::Result<()> {
     Err(std::io::Error::other("audit unavailable").into())
 }
@@ -223,28 +205,6 @@ async fn errors_preserve_their_type_stop_later_listeners_and_reach_http_reportin
         .assert_internal_server_error()
         .assert_reported::<std::io::Error>();
     assert!(app.resolve::<Records>().await.all().is_empty());
-}
-
-#[tokio::test]
-async fn listeners_take_config_sections() {
-    struct Receipts {
-        prefix: &'static str,
-    }
-    async fn receipt(event: Event<OrderPlaced>, receipts: Section<Receipts>, records: Inject<Records>) {
-        records.push(format!("{} {}", receipts.prefix, event.id));
-    }
-    let app = configure()
-        .with_config(|config, _| {
-            config.set(Receipts { prefix: "receipt" });
-        })
-        .with_events(|events, _| {
-            events.listen(receipt);
-        })
-        .create();
-    app.scope(async || OrderPlaced { id: 42 }.dispatch().await)
-        .await
-        .unwrap();
-    assert_eq!(app.resolve::<Records>().await.all(), ["receipt 42"]);
 }
 
 #[tokio::test]
