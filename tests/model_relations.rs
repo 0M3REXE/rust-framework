@@ -132,7 +132,7 @@ mod similar_relation_names {
         pub id: i64,
         pub user_id: i64,
         pub title: String,
-        #[belongs_to_many(table = "post_tag", parent_column = "post_id")]
+        #[belongs_to_many(table = "post_tag", foreign_join_key = "post_id")]
         pub tags: BelongsToMany<Tag>,
     }
 }

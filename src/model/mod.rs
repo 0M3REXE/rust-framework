@@ -332,7 +332,7 @@ pub use laravel_rust_model_macros::join_row;
 /// | `#[embed]` | A [`db::Embed`](crate::db::Embed) field, a column per field of its struct, named after the field, as `total_amount` for `total`. Takes `prefix = ".."` |
 /// | `#[belongs_to]` | A [`BelongsTo`] field. Takes `foreign_key` and `owner_key` |
 /// | `#[has_one]`, `#[has_many]` | A [`HasOne`] or [`HasMany`] field. Takes `foreign_key` and `local_key`. `#[has_one]` also takes one of `latest_of_many`, `oldest_of_many`, and `of_many` |
-/// | `#[belongs_to_many]` | A [`BelongsToMany`] field. Takes `table`, `parent_column`, and `related_column` |
+/// | `#[belongs_to_many]` | A [`BelongsToMany`] field. Takes `table`, `foreign_join_key`, and `related_join_key` |
 /// | `#[has_one_through(A::first, B::second)]`, `#[has_many_through(..)]` | A [`HasOneThrough`] or [`HasManyThrough`] field, which reaches its rows through the model's relation `first` and the intermediate model's relation `second`. `#[has_one_through]` takes `latest_of_many`, `oldest_of_many`, and `of_many` |
 ///
 /// A relation that holds one model may pick one of many related rows. `latest_of_many` and

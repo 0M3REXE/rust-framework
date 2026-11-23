@@ -136,13 +136,13 @@ impl Kind {
             Self::BelongsTo => &["foreign_key", "owner_key", FILTER],
             Self::HasOne => &["foreign_key", "local_key", LATEST, OLDEST, OF_MANY, FILTER],
             Self::HasMany => &["foreign_key", "local_key", FILTER],
-            Self::BelongsToMany => &["table", "parent_column", "related_column", FILTER],
+            Self::BelongsToMany => &["table", "foreign_join_key", "related_join_key", FILTER],
             Self::MorphTo => &[],
             Self::HasManyThrough => &[FILTER],
             Self::MorphOne => &["local_key", LATEST, OLDEST, OF_MANY, FILTER],
             Self::MorphMany => &["local_key", FILTER],
-            Self::MorphToMany => &["related_column", FILTER],
-            Self::MorphedByMany => &["parent_column", FILTER],
+            Self::MorphToMany => &["related_join_key", FILTER],
+            Self::MorphedByMany => &["foreign_join_key", FILTER],
             Self::HasOneThrough => &[LATEST, OLDEST, OF_MANY, FILTER],
         }
     }
@@ -887,11 +887,11 @@ impl Relation {
                 };
                 let join = self.join.as_ref().map_or_else(|| quote!(_), |join| quote!(#join));
                 let table = if self.kind == Kind::MorphToMany {
-                    let related_column = option("related_column", format!("{related_name}_id"));
-                    quote_spanned!(path.span()=> ::laravel::model::JoinTable::morph_to_many::<#join, #morphed, _>(#path, #related_column))
+                    let related_join_key = option("related_join_key", format!("{related_name}_id"));
+                    quote_spanned!(path.span()=> ::laravel::model::JoinTable::morph_to_many::<#join, #morphed, _>(#path, #related_join_key))
                 } else {
-                    let parent_column = option("parent_column", format!("{parent}_id"));
-                    quote_spanned!(path.span()=> ::laravel::model::JoinTable::morphed_by_many::<#join, #morphed, _>(#path, #parent_column))
+                    let foreign_join_key = option("foreign_join_key", format!("{parent}_id"));
+                    quote_spanned!(path.span()=> ::laravel::model::JoinTable::morphed_by_many::<#join, #morphed, _>(#path, #foreign_join_key))
                 };
                 let key_ident = &key.ident;
                 quote! {
@@ -913,16 +913,16 @@ impl Relation {
                 let mut names = [parent.clone(), related_name.clone()];
                 names.sort();
                 let model_trait = quote!(::laravel::model::Model);
-                let parent_column = option("parent_column", format!("{parent}_id"));
-                let related_column = option("related_column", format!("{related_name}_id"));
-                if parent_column.value() == related_column.value() {
+                let foreign_join_key = option("foreign_join_key", format!("{parent}_id"));
+                let related_join_key = option("related_join_key", format!("{related_name}_id"));
+                if foreign_join_key.value() == related_join_key.value() {
                     return Err(syn::Error::new_spanned(
                         ident,
                         format!(
                             "`{}` gives both of its join table's columns the name `{}`; name the related model's \
-                             column, such as `#[belongs_to_many(related_column = \"friend_id\")]`",
+                             column, such as `#[belongs_to_many(related_join_key = \"friend_id\")]`",
                             ident.unraw(),
-                            parent_column.value()
+                            foreign_join_key.value()
                         ),
                     ));
                 }
@@ -937,11 +937,11 @@ impl Relation {
                                 ),
                             ));
                         }
-                        quote!(::laravel::model::JoinTable::of::<#join>(#parent_column, #related_column))
+                        quote!(::laravel::model::JoinTable::of::<#join>(#foreign_join_key, #related_join_key))
                     }
                     None => {
                         let table = option("table", names.join("_"));
-                        quote!(::laravel::model::JoinTable::new(#table, #parent_column, #related_column))
+                        quote!(::laravel::model::JoinTable::new(#table, #foreign_join_key, #related_join_key))
                     }
                 };
                 let key_ident = &key.ident;

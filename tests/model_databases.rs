@@ -23,7 +23,7 @@ pub struct Team {
     pub members: HasMany<Member>,
     #[has_one(foreign_key = "team_uuid", local_key = "uuid")]
     pub captain: HasOne<Option<Member>>,
-    #[belongs_to_many(parent_column = "team_uuid", related_column = "label_code")]
+    #[belongs_to_many(foreign_join_key = "team_uuid", related_join_key = "label_code")]
     pub labels: BelongsToMany<Label, Pin>,
 }
 

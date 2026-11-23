@@ -2,8 +2,8 @@
 
 - [Introduction](#introduction)
 - [Declaring relationships](#declaring-relationships)
-    - [Belongs to](#belongs-to)
     - [Has one and has many](#has-one-and-has-many)
+    - [Belongs to](#belongs-to)
     - [Belongs to many](#belongs-to-many)
     - [Has one of many](#has-one-of-many)
     - [Filtered relationships](#filtered-relationships)
@@ -36,7 +36,7 @@
 
 Tables are often related to each other: a blog post has an author and many comments. Relationships let you declare these connections on your [models](models.md) once, then load, filter, and create related models without writing join queries by hand.
 
-A relationship is a field on a model annotated with an attribute such as `#[has_many]`. This `Post` is owned by a user and has many comments:
+A relationship is a field on a model annotated with an attribute such as `#[belongs_to]` or `#[has_many]`. For example, this `Post` belongs to a user and has many comments:
 
 ```rust
 // src/models/post.rs
@@ -63,112 +63,35 @@ pub struct Post {
 }
 ```
 
-```rust
-// src/models/comment.rs
-use laravel::model::{BelongsTo, model};
-
-use crate::models::User;
-
-#[model]
-pub struct Comment {
-    pub id: i64,
-    pub post_id: i64,
-    pub user_id: i64,
-    pub body: String,
-    #[default]
-    pub approved: bool,
-
-    #[belongs_to]
-    pub user: BelongsTo<User>,
-}
-```
-
-Declaring a relationship gives you three ways to interact with it:
-
-| Expression | Purpose |
-| --- | --- |
-| `post.comments` | The eager-loaded comments on the model; reading them runs no query |
-| `post.comments()` | A query builder scoped to this post's comments |
-| `Post::comments` | The relationship descriptor passed to `with`, `has`, and `with_count`, with `.count()` for filtering by related count |
-
-This handler uses all three, eager loading the post's author and comments and counting approved comments in a separate query:
+Once a relationship is declared, you can eager-load it when querying the model:
 
 ```rust
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 
-use crate::models::{Comment, Post};
+use crate::models::Post;
 
 pub async fn show(Params(id): Params<i64>) -> laravel::Result<inertia::Response> {
-    let post = Post::query().with((Post::user, Post::comments)).find_or_fail(id).await?;
+    let post = Post::query()
+        .with((Post::user, Post::comments))
+        .find_or_fail(id)
+        .await?;
 
-    let author = post.user.name.clone();
-    let approved = post.comments().filter(Comment::approved.eq(true)).count().await?;
-
-    inertia::render("Posts/Show", props! { post, author, approved })
+    inertia::render("Posts/Show", props! { post })
 }
 ```
 
-Reading a relationship field never runs a query. Every query has an `.await`, so you can always see where one runs.
+Relationships are never lazy-loaded behind the scenes. Load the relationships you need up front with `with` (or query them directly through methods such as `post.comments()`), preventing accidental N+1 queries by design.
 
 <a name="declaring-relationships"></a>
 ## Declaring relationships
 
-Annotate a model field with the relationship attribute and matching wrapper type:
-
-| Attribute | Field type | Reads like |
-| --- | --- | --- |
-| `#[belongs_to]` | `BelongsTo<User>` or `BelongsTo<Option<User>>` | `User` or `Option<User>` |
-| `#[has_one]` | `HasOne<Profile>` or `HasOne<Option<Profile>>` | `Profile` or `Option<Profile>` |
-| `#[has_many]` | `HasMany<Post>` | `[Post]` |
-| `#[belongs_to_many]` | `BelongsToMany<Tag>`, or `BelongsToMany<Role, Membership>` with [join-row columns](#reading-join-row-columns) | `[Tag]`, or `[Joined<Role, Membership>]` |
-| `#[has_one(latest_of_many)]` | `HasOne<Option<Order>>`, with [one row picked from many](#has-one-of-many) | `Option<Order>` |
-| `#[has_one_through(Mechanic::car, Car::owner)]` | `HasOneThrough<Owner>` or `HasOneThrough<Option<Owner>>` | `Owner` or `Option<Owner>` |
-| `#[has_many_through(Project::environments, Environment::deployments)]` | `HasManyThrough<Deployment>` | `[Deployment]` |
-| `#[morph_to]` | `MorphTo<Commentable>` or `MorphTo<Option<Commentable>>` using a [`#[morph]` enum](#polymorphic-relationships) | `Commentable` or `Option<Commentable>` |
-| `#[morph_one(Image::imageable)]` | `MorphOne<Image>` or `MorphOne<Option<Image>>` | `Image` or `Option<Image>` |
-| `#[morph_many(Comment::commentable)]` | `MorphMany<Comment>` | `[Comment]` |
-| `#[morph_to_many(Tagging::taggable)]` | `MorphToMany<Tag>` or `MorphToMany<Tag, Tagging>` | `[Tag]` or `[Joined<Tag, Tagging>]` |
-| `#[morphed_by_many(Tagging::taggable)]` | `MorphedByMany<Post>` or `MorphedByMany<Post, Tagging>` | `[Post]` or `[Joined<Post, Tagging>]` |
-
-Relationship fields are not database columns, and queries return them unloaded by default until you request them through [eager loading](#eager-loading).
-
-<a name="belongs-to"></a>
-### Belongs to
-
-A `#[belongs_to]` relationship links a foreign key column on the current model to another model's primary key. By convention, Laravel appends `_id` to the field name, so `user` reads `user_id`:
-
-```rust
-use laravel::model::{BelongsTo, model};
-
-use crate::models::User;
-
-#[model]
-pub struct Post {
-    pub id: i64,
-    pub user_id: i64,
-    pub editor_id: Option<i64>,
-
-    #[belongs_to]
-    pub user: BelongsTo<User>,
-    #[belongs_to]
-    pub editor: BelongsTo<Option<User>>,
-}
-```
-
-Use `BelongsTo<Option<User>>` whenever the foreign key is nullable (like `editor_id` above) or the referenced record might not exist, since eager loading a non-optional `BelongsTo<User>` returns an error if the parent row is missing.
-
-If your table uses non-standard column names, specify them explicitly. `foreign_key` is the column on this model, and `owner_key` is the referenced column on the related model. Here, `author` matches the post's `author_email` column against the user's `email` column:
-
-```rust
-#[belongs_to(foreign_key = "author_email", owner_key = "email")]
-pub author: BelongsTo<User>,
-```
+Annotate a model field with the relationship attribute and its matching wrapper type (such as `#[belongs_to]` with `BelongsTo<User>` or `#[has_many]` with `HasMany<Comment>`). Relationship fields are not database columns, and queries return them unloaded by default until you request them through [eager loading](#eager-loading).
 
 <a name="has-one-and-has-many"></a>
 ### Has one and has many
 
-A `#[has_many]` relationship is the inverse of `#[belongs_to]`. For example, a user has many posts where each post's `user_id` column stores the user's primary key. By default, Laravel expects the foreign key on the child table to match the parent struct's snake-case name plus `_id` (`user_id` for `User`, `blog_post_id` for `BlogPost`):
+A `#[has_many]` relationship connects a parent model to any number of child records. For example, a user has many posts where each post's `user_id` column stores the user's primary key. By default, Laravel expects the foreign key on the child table to match the parent struct's snake-case name plus `_id` (`user_id` for `User`, `blog_post_id` for `BlogPost`):
 
 ```rust
 // src/models/user.rs
@@ -204,6 +127,38 @@ If the foreign key or parent key uses a non-default column name, override them w
 pub authored_posts: HasMany<Post>,
 ```
 
+<a name="belongs-to"></a>
+### Belongs to
+
+A `#[belongs_to]` relationship is the inverse of `#[has_one]` and `#[has_many]`, linking a foreign key column on the current model to another model's primary key. By convention, Laravel appends `_id` to the field name, so `user` reads `user_id`:
+
+```rust
+use laravel::model::{BelongsTo, model};
+
+use crate::models::User;
+
+#[model]
+pub struct Post {
+    pub id: i64,
+    pub user_id: i64,
+    pub editor_id: Option<i64>,
+
+    #[belongs_to]
+    pub user: BelongsTo<User>,
+    #[belongs_to]
+    pub editor: BelongsTo<Option<User>>,
+}
+```
+
+Use `BelongsTo<Option<User>>` whenever the foreign key is nullable (like `editor_id` above) or the referenced record might not exist, since eager loading a non-optional `BelongsTo<User>` returns an error if the parent row is missing.
+
+If your table uses non-standard column names, specify them explicitly. `foreign_key` is the column on this model, and `owner_key` is the referenced column on the related model. Here, `author` matches the post's `author_email` column against the user's `email` column:
+
+```rust
+#[belongs_to(foreign_key = "author_email", owner_key = "email")]
+pub author: BelongsTo<User>,
+```
+
 <a name="belongs-to-many"></a>
 ### Belongs to many
 
@@ -236,13 +191,7 @@ pub struct Tag {
 }
 ```
 
-By default, Laravel infers the join table and foreign key column names as follows:
-
-| Option | Default | For `Post` and `Tag` |
-| --- | --- | --- |
-| `table` | Both model names in snake case, sorted alphabetically and joined by `_` | `post_tag` |
-| `parent_column` | This model's snake-case name plus `_id` | `post_id` |
-| `related_column` | The related model's snake-case name plus `_id` | `tag_id` |
+By default, Laravel determines the join table name by joining both models' snake-case names in alphabetical order with an underscore (so `Post` and `Tag` use `post_tag`), and expects foreign key columns named after each model plus `_id` (`post_id` and `tag_id`).
 
 Create the join table in a [migration](migrations.md), adding a unique index on the pair of foreign keys so the same tag cannot be attached to a post twice:
 
@@ -265,7 +214,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 To customize the join table or column names, pass them as attribute arguments:
 
 ```rust
-#[belongs_to_many(table = "role_user", parent_column = "member_id", related_column = "role_id")]
+#[belongs_to_many(table = "role_user", foreign_join_key = "member_id", related_join_key = "role_id")]
 pub roles: BelongsToMany<Role>,
 ```
 
@@ -1426,7 +1375,7 @@ pub struct Post {
 }
 ```
 
-The relationship inherits the join table name from `Tagging` and expects the related key column to be `tag_id` (override it with `related_column` on `#[morph_to_many]` or `parent_column` on `#[morphed_by_many]`). On `Tag`, declare one `#[morphed_by_many]` field per taggable model type.
+The relationship inherits the join table name from `Tagging` and expects the related key column to be `tag_id` (override it with `related_join_key` on `#[morph_to_many]` or `foreign_join_key` on `#[morphed_by_many]`). On `Tag`, declare one `#[morphed_by_many]` field per taggable model type.
 
 Polymorphic many-to-many relationships support the same query and write methods as [`#[belongs_to_many]`](#belongs-to-many), automatically scoping every query and write by `taggable_type` so syncing a video's tags never touches a post's tags:
 

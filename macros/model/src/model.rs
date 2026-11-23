@@ -1700,7 +1700,7 @@ mod tests {
             ),
             (
                 "",
-                "struct User { id: i64, #[belongs_to_many(related_column = \"user_id\")] friends: BelongsToMany<User> }",
+                "struct User { id: i64, #[belongs_to_many(related_join_key = \"user_id\")] friends: BelongsToMany<User> }",
                 "`friends` gives both of its join table's columns the name `user_id`",
             ),
             (
