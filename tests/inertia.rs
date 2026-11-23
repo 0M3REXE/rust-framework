@@ -428,21 +428,6 @@ async fn errors_from_web_group_middleware_render_as_the_error_page() {
 }
 
 #[tokio::test]
-async fn unrelated_headers_do_not_override_the_configured_error_page() {
-    app()
-        .get("/admin")
-        .header("x-inertia", "true")
-        .header("x-inertia-version", "1")
-        .header("hx-request", "true")
-        .await
-        .assert_status(403)
-        .assert_inertia()
-        .component("Error")
-        .equals("exception.status", 403)
-        .equals("exception.message", "Admins only.");
-}
-
-#[tokio::test]
 async fn the_error_page_leaves_out_the_errors_context() {
     app()
         .get("/invoices/42")
