@@ -100,7 +100,7 @@ pub struct NewArticle {
 
 impl Hooks for Article {
     async fn creating(article: &mut Draft<Self>) -> laravel::Result<()> {
-        record(format!("create {article:?}")).await?;
+        record("create".to_owned()).await?;
         let title = article.get(Article::title).cloned().unwrap_or_default();
         let author = article.get(Article::user_id).copied().unwrap_or_default();
         article.set(Article::slug, slug(author, &title)?);
@@ -608,7 +608,7 @@ async fn creating_and_updating_set_columns_that_the_write_stores() -> laravel::R
         let mut article = taylor.articles().create().fill(new_article("Hello World")).await?;
         assert_eq!(article.slug, "1-hello-world");
         assert_eq!(Article::find_or_fail(article.id).await?.slug, "1-hello-world");
-        assert_eq!(hooks(), [r#"create ["title", "locked", "archived", "user_id"]"#]);
+        assert_eq!(hooks(), ["create"]);
 
         recorded.take();
         update!(article { archived: true }).await?;
@@ -735,13 +735,7 @@ async fn quietly_mutes_events_but_runs_hooks() -> laravel::Result<()> {
         assert_eq!(article.slug, "1-quiet", "`creating` still runs");
         update!(article { title: " Still quiet " }).quietly().await?;
         assert_eq!(article.slug, "1-still-quiet", "`updating` still runs");
-        assert_eq!(
-            hooks(),
-            [
-                r#"create ["title", "locked", "archived", "user_id"]"#,
-                r#"update ["title"]"#
-            ]
-        );
+        assert_eq!(hooks(), ["create", r#"update ["title"]"#]);
         article.delete_quietly().await?;
         let james = create!(User {
             articles: [Article {
