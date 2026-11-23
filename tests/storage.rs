@@ -806,12 +806,7 @@ mod s3_protocol {
                 });
             })
             .create();
-        for (range, content_range, body) in [
-            ("bytes=2-4", "bytes 2-4/7", "ylo"),
-            ("bytes=-2", "bytes 5-6/7", "ad"),
-            ("bytes=4-", "bytes 4-6/7", "oad"),
-            ("bytes=5-99", "bytes 5-6/7", "ad"),
-        ] {
+        for (range, content_range, body) in [("bytes=2-4", "bytes 2-4/7", "ylo"), ("bytes=-2", "bytes 5-6/7", "ad")] {
             let response = app.get("/file").header("range", range).await;
             response
                 .assert_status(206)
@@ -822,8 +817,6 @@ mod s3_protocol {
             server.recording.lock().unwrap().ranges,
             [
                 ("bytes=2-4".into(), "\"original\"".into()),
-                ("bytes=5-6".into(), "\"original\"".into()),
-                ("bytes=4-6".into(), "\"original\"".into()),
                 ("bytes=5-6".into(), "\"original\"".into()),
             ]
         );

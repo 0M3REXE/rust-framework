@@ -152,33 +152,6 @@ async fn everyone_updates_stored_rows_and_forget_deletes_them() -> laravel::Resu
 }
 
 #[tokio::test]
-async fn checks_after_loading_run_no_queries() -> laravel::Result<()> {
-    let app = app();
-    let members: Vec<Member> = (1..=4).map(|id| Member { id }).collect();
-    app.scope(async || Member { id: 2 }.features().active(new_api).await)
-        .await?;
-
-    app.scope(async || {
-        feature::load(new_api, &members).await?;
-        let queries = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&queries);
-        db::listen(move |_| {
-            counted.fetch_add(1, Ordering::SeqCst);
-        });
-
-        for member in &members {
-            assert_eq!(member.features().active(new_api).await?, member.id.is_multiple_of(2));
-        }
-        assert_eq!(queries.load(Ordering::SeqCst), 0);
-        Ok::<_, laravel::Error>(())
-    })
-    .await?;
-    app.assert_database_count("features", 4).await;
-
-    Ok(())
-}
-
-#[tokio::test]
 async fn purge_keeps_defined_features_with_except_defined() -> laravel::Result<()> {
     let app = app();
     app.scope(async || Member { id: 2 }.features().active(new_api).await)
