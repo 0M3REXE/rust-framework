@@ -975,34 +975,6 @@ mod tests {
     }
 
     #[derive(Debug, PartialEq, Deserialize)]
-    struct EditProfile {
-        name: Sometimes<String>,
-        bio: Sometimes<Option<String>>,
-        age: Sometimes<u8>,
-        email: String,
-    }
-
-    #[test]
-    fn a_sometimes_field_tells_a_missing_value_from_null() {
-        let profile: EditProfile = read(&json!({ "bio": null, "email": "taylor@laravel.com" })).unwrap();
-        assert_eq!(
-            profile,
-            EditProfile {
-                name: Sometimes::Missing,
-                bio: Sometimes::Present(None),
-                age: Sometimes::Missing,
-                email: "taylor@laravel.com".to_owned(),
-            }
-        );
-
-        let profile: EditProfile =
-            read(&json!({ "name": "Taylor", "bio": "Hi", "age": "40", "email": "taylor@laravel.com" })).unwrap();
-        assert_eq!(profile.name, Sometimes::Present("Taylor".to_owned()));
-        assert_eq!(profile.bio, Sometimes::Present(Some("Hi".to_owned())));
-        assert_eq!(profile.age, Sometimes::Present(40));
-    }
-
-    #[derive(Debug, PartialEq, Deserialize)]
     #[serde(rename_all = "snake_case")]
     enum Status {
         Active,

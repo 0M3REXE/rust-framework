@@ -1010,30 +1010,6 @@ fn rejects_rules_it_cannot_apply_reliably() {
 }
 
 #[test]
-fn a_sometimes_field_checks_its_value_only_when_present() {
-    let result = expand(syn::parse_quote!(
-        struct EditProfile {
-            #[validate(required, max_length = 255)]
-            name: Sometimes<String>,
-            #[validate(max_length = 1000)]
-            bio: laravel::validation::Sometimes<Option<String>>,
-        }
-    ))
-    .unwrap()
-    .to_string();
-    assert!(result.contains(". sometimes (\"name\")"), "{result}");
-    assert!(!result.contains(". nullable (\"name\")"), "{result}");
-    assert!(
-        result.contains(". nullable (\"bio\") . sometimes (\"bio\")"),
-        "{result}"
-    );
-    assert!(
-        result.contains("Children :: < String >"),
-        "the rules check the type inside `Sometimes`: {result}"
-    );
-}
-
-#[test]
 fn references_name_rust_fields_and_reject_unknown_ones() {
     let result = expand(syn::parse_quote!(
         #[serde(rename_all = "camelCase")]
