@@ -9,7 +9,7 @@
 - [Running migrations](#running-migrations)
     - [Creating a missing database](#creating-a-missing-database)
     - [Checking which migrations have run](#checking-which-migrations-have-run)
-    - [Dropping all tables](#dropping-all-tables)
+    - [Rebuilding the database](#rebuilding-the-database)
     - [Choosing a connection](#choosing-a-connection)
     - [Running migrations in production](#running-migrations-in-production)
 - [Registering migrations](#registering-migrations)
@@ -70,7 +70,7 @@ MySQL and MariaDB issue an implicit commit whenever a DDL statement such as `CRE
 <a name="changing-a-migration-that-has-run"></a>
 ### Changing a migration that has run
 
-Migrations are forward-only: there is no `down` function or rollback command. To modify or undo a previous migration, generate a new migration, such as one that drops a column added earlier:
+Migrations are forward-only: there is no `down` function or rollback command. Rolling back a schema change in production is often unsafe because dropping tables or columns risks losing live data, so modifying or undoing a previous migration in a live application is done by writing a new forward migration (such as dropping a column added earlier):
 
 ```rust
 // database/migrations/2026_11_02_090000_drop_posts_published_at.rs
@@ -85,7 +85,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-Laravel tracks each migration by its filename (without `.rs`). Once a migration has run in a shared or production environment, never edit or rename it: an edited migration will not run again, and a renamed migration will run a second time. During local development, you may edit a migration freely and rebuild your database with [`migrate:fresh`](#dropping-all-tables).
+Laravel tracks each migration by its filename (without `.rs`). Once a migration has run in a shared or production environment, never edit or rename it: an edited migration will not run again, and a renamed migration will run a second time. During local development before your application has launched (or before a new migration has been deployed), you can modify the table's existing migration directly and run [`migrate:fresh`](#rebuilding-the-database) to rebuild your local database from scratch.
 
 <a name="running-a-migration-without-a-transaction"></a>
 ### Running a migration without a transaction
@@ -170,8 +170,8 @@ Migration                                  Batch  Status
 
 `Pending, out of order` indicates a pending migration with an earlier timestamp than one that has already run (such as a migration merged from another branch); `migrate` will still execute it. `Ran, not registered` indicates a migration recorded in the database that is no longer present in your application, usually because its file was renamed or deleted.
 
-<a name="dropping-all-tables"></a>
-### Dropping all tables
+<a name="rebuilding-the-database"></a>
+### Rebuilding the database
 
 During local development, you may want to rebuild your database from scratch. The `migrate:fresh` command drops every table and view in the database and then runs all migrations from the beginning:
 
@@ -206,6 +206,9 @@ Because migrations can alter or drop production data, `migrate` and `migrate:fre
 ```
 
 When deploying across multiple servers, run `migrate` from a single server or deployment step. Because `migrate` does not acquire a distributed lock, running it concurrently from multiple instances can cause two servers to execute the same migration at once.
+
+> [!NOTE]
+> When deploying on [Laravel Cloud](https://laravel.com/cloud), deployment commands automatically run once per deployment, so you do not need to coordinate this yourself.
 
 <a name="registering-migrations"></a>
 ## Registering migrations
