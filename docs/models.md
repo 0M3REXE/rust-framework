@@ -35,6 +35,7 @@
     - [Updating many rows](#updating-many-rows)
     - [Reloading from the database](#reloading-from-the-database)
 - [Deleting models](#deleting-models)
+- [Serializing models](#serializing-models)
 - [Hooks](#hooks)
 - [Events](#events)
     - [Muting events](#muting-events)
@@ -103,7 +104,7 @@ pub async fn index() -> laravel::Result<inertia::Response> {
 
 Apply `#[model]` to a struct with named fields. Each field's Rust type determines how its column is read and written. In addition to standard primitives (`i64`, `f64`, `bool`, `String`), fields may use `Json<T>`, `PasswordHash`, `RememberToken`, [`Encrypted<T>`](encryption.md#encrypting-model-columns), `Decimal`, `Uuid`, `Ulid`, `laravel::time` types, or [Rust enums](#enum-columns). Wrap nullable columns in `Option<T>`.
 
-The `#[model]` macro derives `Clone`, `Debug`, and `Serialize` automatically, so you do not need to derive them yourself. Because every column is included when a model is serialized to JSON or an Inertia page, mark sensitive columns with `#[serde(skip)]` (as the default `User` model does for `password` and `remember_token`). Sensitive wrappers like `PasswordHash`, `RememberToken`, and `Encrypted<T>` do not implement `Serialize`, so forgetting `#[serde(skip)]` produces a compile error. Derive `Deserialize` only if you need to deserialize the model back from JSON, such as when storing it in the [cache](cache.md).
+The `#[model]` macro derives `Clone`, `Debug`, and `Serialize` automatically, so you do not need to derive them yourself. To control which fields appear in JSON and Inertia responses, check out [Serializing models](#serializing-models).
 
 <a name="table-and-column-names"></a>
 ### Table and column names
@@ -1326,6 +1327,72 @@ let deleted = Post::query().oldest(Post::created_at).limit(1000).delete().await?
 ```rust
 let drafts = Post::query().filter(Post::published_at.is_null()).oldest(Post::created_at).limit(10);
 update!(drafts { published_at: laravel::now() }).await?;
+```
+
+<a name="serializing-models"></a>
+## Serializing models
+
+Because `#[model]` derives `Serialize` automatically, you can return models directly from JSON endpoints (`Json(post)`) or pass them to Inertia pages (`props! { post }`) and views (`data! { post }`). By default, every column on your struct is included in the serialized output.
+
+To hide a column from serialized responses, such as an internal note or billing identifier, annotate it with `#[serde(skip)]` (or `#[serde(skip_serializing)]` if the model also derives `Deserialize`):
+
+```rust
+use laravel::auth::RememberToken;
+use laravel::crypt::Encrypted;
+use laravel::hash::PasswordHash;
+use laravel::model::model;
+
+#[model]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    #[serde(skip)]
+    pub password: PasswordHash,
+    #[serde(skip)]
+    pub remember_token: Option<RememberToken>,
+    #[serde(skip)]
+    pub api_secret: Option<Encrypted<String>>,
+    #[serde(skip)]
+    pub internal_notes: Option<String>,
+}
+```
+
+Sensitive wrapper types (`PasswordHash`, `RememberToken`, and `Encrypted<T>`) deliberately do not implement `Serialize`, and `#[model]` rejects them at compile time unless they are marked `#[serde(skip)]`, preventing secrets from leaking to the frontend by accident.
+
+A few fields are skipped automatically without any attribute:
+
+- **Unloaded relationships:** `BelongsTo`, `HasOne`, `HasMany`, and other relationship fields are omitted from JSON unless you eager-load them with `with` (and relationship aggregates such as `posts_count` appear only when requested with `with_count`).
+- **Framework metadata:** Internal fields added by `#[model]`, such as the database connection the record was loaded from, are always skipped.
+
+Standard Serde attributes also work on models: use `#[serde(rename = "...")]` on a column, `#[serde(rename_all = "camelCase")]` on the struct (which renames columns, loaded relationships, and relationship aggregates), or `#[serde(skip_serializing_if = "Option::is_none")]` to omit `None` values. Derive `Deserialize` on a model only when you need to deserialize it back from JSON, such as when storing it in the [cache](cache.md).
+
+When an endpoint needs a different JSON shape than your model, such as exposing extra fields only to administrators or including computed properties, define a dedicated response struct deriving `Serialize` and return it with `Json`:
+
+```rust
+use laravel::prelude::*;
+use serde::Serialize;
+
+use crate::models::User;
+
+#[derive(Serialize)]
+pub struct PublicProfile {
+    pub id: i64,
+    pub name: String,
+}
+
+impl From<User> for PublicProfile {
+    fn from(user: User) -> Self {
+        Self {
+            id: user.id,
+            name: user.name,
+        }
+    }
+}
+
+pub async fn show(user: User) -> Json<PublicProfile> {
+    Json(user.into())
+}
 ```
 
 <a name="hooks"></a>
