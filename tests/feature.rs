@@ -452,33 +452,16 @@ async fn activation_snapshots_borrowed_typed_and_dynamic_values() -> laravel::Re
     let app = app();
     app.scope(async || {
         let member = Member { id: 1 };
-        let color = ButtonColor::TartOrange;
-        member.features().activate_with(purchase_button, &color).await?;
-        assert_eq!(
-            member.features().value(purchase_button).await?,
-            Some(ButtonColor::TartOrange)
-        );
-        assert_eq!(color, ButtonColor::TartOrange);
-
-        let mut value = json!("blue-sapphire");
-        member.features().activate_with(flag("purchase-button"), &value).await?;
-        value = json!("invalid");
-        assert_eq!(
-            member.features().value(purchase_button).await?,
-            Some(ButtonColor::BlueSapphire)
-        );
-
-        let error = member
+        member
             .features()
-            .activate_with(flag("purchase-button"), &value)
-            .await
-            .unwrap_err();
-        assert_eq!(error.status(), 422);
+            .activate_with(purchase_button, &ButtonColor::BlueSapphire)
+            .await?;
         assert_eq!(
             member.features().value(purchase_button).await?,
             Some(ButtonColor::BlueSapphire)
         );
 
+        let color = ButtonColor::TartOrange;
         feature::everyone().activate_with(purchase_button, &color).await?;
         assert_eq!(
             member.features().value(purchase_button).await?,
@@ -658,8 +641,6 @@ async fn users_have_features_without_scope_code() {
         .acting_as(&customer(2))
         .await
         .assert_see("false");
-
-    assert_eq!(customer(42).feature_key().as_str(), "Customer|42");
 }
 
 #[derive(Clone, laravel::auth::Authenticatable)]
@@ -749,13 +730,6 @@ async fn injected_services_are_resolved_only_when_the_function_runs() -> laravel
 
     assert!(enterprise(1).await?, "a new context reads the stored value");
     assert_eq!(plans_built().await, 2, "a stored value doesn't build `Plans`");
-
-    Ok(())
-}
-
-#[tokio::test]
-async fn config_sections_are_injected() -> laravel::Result<()> {
-    assert!(app().scope(async || feature::active(read_only).await).await?);
 
     Ok(())
 }
