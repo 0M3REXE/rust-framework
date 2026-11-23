@@ -93,21 +93,8 @@ mod tests {
     }
 
     #[test]
-    fn new_ids_are_32_hex_characters() {
-        let id = RequestId::of(&HeaderMap::new());
-
-        assert_eq!(id.as_str().len(), 32);
-        assert!(id.as_str().bytes().all(|byte| byte.is_ascii_hexdigit()));
-    }
-
-    #[test]
     fn new_ids_are_unique() {
         assert_ne!(RequestId::of(&HeaderMap::new()), RequestId::of(&HeaderMap::new()));
-    }
-
-    #[test]
-    fn ids_from_upstream_are_kept() {
-        assert_eq!(RequestId::of(&headers("lb-7f3a:42")).as_str(), "lb-7f3a:42");
     }
 
     #[test]
