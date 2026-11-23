@@ -12,6 +12,7 @@
 
 mod boot;
 mod commands;
+mod connections;
 mod console;
 mod inspiring;
 pub(crate) use crate::console::signals::shutdown_signal;

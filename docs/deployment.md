@@ -82,6 +82,17 @@ SERVER_PORT=8000
 
 Run the server under a process manager, such as systemd or your container platform, so it starts with the machine and restarts if it stops. To deploy a new version, replace the binary and restart the process.
 
+<a name="limiting-connections"></a>
+### Limiting connections
+
+Every open connection uses some of your server's memory, so a sudden flood of connections, whether from a traffic spike or from someone trying to take your application down, could otherwise use it all up. For this reason, the server holds at most 8,192 connections open at once. Further connections wait to be accepted until an open connection closes. Each connection handles one request at a time, so this also limits how many requests your application works on at once.
+
+You may change the limit with the `SERVER_MAX_CONNECTIONS` environment variable. If your application runs on a server with little memory, such as a container with 512 MB, lower the limit so that a burst of slow requests can't use up the server's memory. If you expect more visitors at the same moment, such as clients holding [event streams](responses.md#event-streams) open, raise it. Setting it to `0` removes the limit entirely:
+
+```ini
+SERVER_MAX_CONNECTIONS=2048
+```
+
 <a name="stopping-gracefully"></a>
 ### Stopping gracefully
 

@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use super::connections::LimitedListener;
 use super::{Application, LoggingError, shutdown_signal};
 use crate::config::dotenv;
 use crate::console::markup::clean;
@@ -11,6 +12,7 @@ use crate::console::{CommandsInternals as _, Console};
 use crate::context::{App, Context, Internals};
 use crate::error::ErrorInternals as _;
 use crate::exceptions::panic;
+use axum::serve::ListenerExt as _;
 use futures_util::{FutureExt, future::FusedFuture};
 
 impl Application {
@@ -208,12 +210,15 @@ impl Application {
     ) -> std::io::Result<()> {
         let address = listener.local_addr()?;
         let grace = self.config().server.shutdown_timeout;
+        let max_connections = self.config().server.max_connections;
         let shared = Arc::clone(&self.shared);
         let ticks = crate::task::ticks::start(&self.shared);
 
         console.info(format!("Server running at `http://{address}`. Press Ctrl+C to stop."));
 
         let (stopping, stopped) = tokio::sync::oneshot::channel();
+        // axum gives any `TapIo` listener `ConnectInfo<SocketAddr>`, which our own listener can't implement...
+        let listener = LimitedListener::new(listener, max_connections).tap_io(|_| ());
         let server = axum::serve(
             listener,
             self.router.into_make_service_with_connect_info::<SocketAddr>(),
@@ -898,6 +903,65 @@ mod tests {
             .await
             .expect("shutdown is bounded")
             .expect("server did not panic")
+    }
+
+    #[tokio::test]
+    async fn connections_past_the_limit_wait_until_an_open_one_closes() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        async fn request(address: SocketAddr) -> tokio::net::TcpStream {
+            let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+            stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+            stream
+        }
+
+        async fn status_line(stream: &mut tokio::net::TcpStream, wait: Duration) -> Option<String> {
+            let mut buffer = [0; 12];
+            tokio::time::timeout(wait, stream.read_exact(&mut buffer))
+                .await
+                .ok()?
+                .unwrap();
+            Some(String::from_utf8_lossy(&buffer).into_owned())
+        }
+
+        for (max, waits) in [(1, true), (0, false)] {
+            let app = Application::configure()
+                .replace_env(crate::config::Env::default())
+                .with_config(move |config, _| config.server.max_connections = max)
+                .create();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+            let server = tokio::spawn(async move {
+                app.serve_on(listener, &mut Console::captured(), async {
+                    let _ = stopped.await;
+                })
+                .await
+            });
+
+            // The first connection stays open after its response, as a keep-alive connection does...
+            let mut first = request(address).await;
+            let status = status_line(&mut first, Duration::from_secs(5)).await;
+            assert_eq!(status.as_deref(), Some("HTTP/1.1 404"));
+
+            let mut second = request(address).await;
+            let early = status_line(&mut second, Duration::from_millis(300)).await;
+            assert_eq!(early.is_none(), waits, "max_connections = {max}");
+
+            if waits {
+                drop(first);
+                let status = status_line(&mut second, Duration::from_secs(5)).await;
+                assert_eq!(status.as_deref(), Some("HTTP/1.1 404"));
+            }
+
+            drop(second);
+            stop.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), server)
+                .await
+                .expect("shutdown is bounded")
+                .unwrap()
+                .unwrap();
+        }
     }
 
     #[tokio::test]
