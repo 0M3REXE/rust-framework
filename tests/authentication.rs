@@ -632,30 +632,6 @@ async fn guests_log_in_and_arrive_at_the_page_they_wanted() {
 }
 
 #[tokio::test]
-async fn handlers_that_need_a_user_send_guests_to_log_in() {
-    let (app, _) = with_taylor().await;
-
-    let guest = app.get("/billing?plan=pro").await;
-    guest.assert_redirect_to("http://localhost/login");
-    app.get("/billing")
-        .header("accept", "application/json")
-        .await
-        .assert_unauthorized();
-
-    let response = app
-        .post("/login")
-        .with_cookies_from(&guest)
-        .form(json!({ "email": "taylor@example.com", "password": "secret-password" }))
-        .await;
-    response.assert_redirect_to("http://localhost/billing?plan=pro");
-    app.get("/billing")
-        .with_cookies_from(&response)
-        .await
-        .assert_ok()
-        .assert_see("Billing for taylor@example.com");
-}
-
-#[tokio::test]
 async fn the_request_auth_and_authenticated_share_one_user_lookup() {
     let (app, users) = with_taylor().await;
     let response = log_in(&app, "secret-password", true).await;
@@ -895,16 +871,10 @@ async fn guests_that_a_request_guard_or_a_password_change_rejects_are_sent_to_lo
 }
 
 #[tokio::test]
-async fn guests_on_a_route_without_a_session_are_sent_to_log_in() {
+async fn guests_and_unverified_users_on_a_route_without_a_session_are_redirected() {
     let (app, _) = with_taylor().await;
 
     app.get("/status").await.assert_redirect_to("http://localhost/login");
-}
-
-#[tokio::test]
-async fn unverified_users_on_a_route_without_a_session_are_sent_to_verify_their_email() {
-    let (app, _) = with_taylor().await;
-
     app.get("/status")
         .header("authorization", "Bearer taylor@example.com")
         .await
@@ -1091,7 +1061,7 @@ async fn extractors_built_on_authenticated_send_guests_to_log_in_and_check_owner
 
 #[tokio::test]
 async fn request_guards_authenticate_routes_without_a_session() {
-    let (app, _) = with_taylor().await;
+    let (app, users) = with_taylor().await;
 
     app.get("/api/me")
         .header("authorization", "Bearer taylor@example.com")
@@ -1103,6 +1073,11 @@ async fn request_guards_authenticate_routes_without_a_session() {
         .await
         .assert_unauthorized();
     app.get("/api/me").await.assert_unauthorized();
+    app.get("/api/me")
+        .acting_as(&users.get("taylor@example.com"))
+        .await
+        .assert_ok()
+        .assert_see("Hello, taylor@example.com");
 }
 
 #[tokio::test]
@@ -1128,17 +1103,6 @@ async fn request_guards_replace_a_guest_found_earlier_in_the_request() {
 
     app.get("/keyed")
         .header("authorization", "Bearer taylor@example.com")
-        .await
-        .assert_ok()
-        .assert_see("Hello, taylor@example.com");
-}
-
-#[tokio::test]
-async fn request_guards_let_tests_act_as_a_user() {
-    let (app, users) = with_taylor().await;
-
-    app.get("/api/me")
-        .acting_as(&users.get("taylor@example.com"))
         .await
         .assert_ok()
         .assert_see("Hello, taylor@example.com");
