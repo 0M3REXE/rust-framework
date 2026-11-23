@@ -19,7 +19,8 @@ use crate::time::Moment;
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SignedRequest {
-    /// The signed URL to upload to. For an S3 disk, the URL points at the S3 endpoint.
+    /// The signed URL to upload to. For an S3 or Laravel Cloud disk, the URL points at the bucket's
+    /// endpoint.
     pub url: String,
     /// The method to send, which is always `PUT`.
     pub method: Method,
@@ -152,7 +153,8 @@ impl IntoResponse for FileResponse {
 
 impl Disk {
     /// Returns a public URL for a file. A public local disk's URL is under its mount, and an S3
-    /// disk's URL is under its public URL or bucket URL. A read-through disk uses whichever disk
+    /// disk's URL is under its public URL or bucket URL. A Laravel Cloud disk's URL is under its
+    /// bucket's public URL. A read-through disk uses whichever disk
     /// has the file, without copying it.
     ///
     /// ```no_run
@@ -190,7 +192,8 @@ impl Disk {
 
     /// Returns a URL that downloads a file until `expiration`, which is a time or a span from
     /// now, such as `5.minutes()`. A local disk needs a mount, and the application signs the URL
-    /// with its key. An S3 disk returns a presigned S3 URL.
+    /// with its key. An S3 or Laravel Cloud disk returns a presigned URL to its bucket, which lasts
+    /// at most seven days on Laravel Cloud.
     ///
     /// # Errors
     ///
@@ -277,6 +280,7 @@ async fn signed_request(store: &Store, path: &str, expires: SystemTime, upload: 
         return match store {
             #[cfg(feature = "s3")]
             Store::S3(s3) => s3.presign(path, expires, upload).await,
+            Store::LaravelCloud(cloud) => cloud.presign(path, expires, upload),
             Store::Local(_) => Err(error::unsupported("local disks use application-signed URLs")),
         };
     };

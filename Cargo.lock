@@ -2837,6 +2837,7 @@ dependencies = [
  "percent-encoding",
  "redis",
  "regex",
+ "reqwest",
  "rstest",
  "serde",
  "serde_json",
