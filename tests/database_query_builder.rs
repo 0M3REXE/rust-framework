@@ -1496,6 +1496,17 @@ async fn json_checks() -> laravel::Result<()> {
     assert_eq!(names(col("options->theme").json_has_key()).await?, ["Ada", "Cy", "Di"]);
     assert_eq!(names(!col("options->theme").json_has_key()).await?, ["Bo"]);
     assert_eq!(names(col("options->languages[1]").json_has_key()).await?, ["Ada"]);
+    assert_eq!(names(col("options->theme").is_null()).await?, ["Ada", "Bo"]);
+    assert_eq!(names(col("options->theme").eq(None::<&str>)).await?, ["Ada", "Bo"]);
+    assert_eq!(names(!col("options->theme").is_null()).await?, ["Cy", "Di"]);
+    assert_eq!(
+        names(col("options->theme").is_distinct_from(None::<&str>)).await?,
+        ["Cy", "Di"]
+    );
+    assert_eq!(
+        names(!col("options->theme").is_distinct_from(None::<&str>)).await?,
+        ["Ada", "Bo"]
+    );
     assert_eq!(
         names(col("options->languages").json_length().ge(1)).await?,
         ["Ada", "Bo"]
