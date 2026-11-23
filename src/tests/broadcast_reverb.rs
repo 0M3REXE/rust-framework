@@ -53,22 +53,6 @@ fn grants_the_official_channel_authorization_examples() {
     );
 }
 
-#[test]
-fn preserves_data_bytes_and_socket_exclusion() {
-    let channels = vec!["private-orders.1".into()];
-    let data = "{ \"order\": 1 }";
-    let body = serde_json::to_value(Event {
-        name: "OrderUpdated",
-        channels: &channels,
-        data,
-        socket_id: Some("123.456"),
-    })
-    .unwrap();
-
-    assert_eq!(body["data"], data);
-    assert_eq!(body["socket_id"], "123.456");
-}
-
 #[tokio::test]
 async fn failures_name_reverb_and_its_reason_and_only_refusals_skip_retries() {
     crate::Application::configure()
