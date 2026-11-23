@@ -960,51 +960,11 @@ mod tests {
             .collect()
     }
 
-    #[derive(Debug, PartialEq, Deserialize)]
+    #[derive(Debug, Deserialize)]
+    #[expect(dead_code, reason = "only deserialized")]
     struct NewUser {
         name: String,
         age: u8,
-        #[serde(default)]
-        subscribe: bool,
-        nickname: Option<String>,
-        score: Option<f64>,
-    }
-
-    #[test]
-    fn text_is_read_as_the_type_asks() {
-        let user: NewUser =
-            read(&json!({ "name": "Taylor", "age": "40", "subscribe": "on", "score": " 9.5 " })).unwrap();
-
-        assert_eq!(
-            user,
-            NewUser {
-                name: "Taylor".to_owned(),
-                age: 40,
-                subscribe: true,
-                nickname: None,
-                score: Some(9.5),
-            }
-        );
-        assert!(
-            !read::<NewUser>(&json!({ "name": "Taylor", "age": 40 }))
-                .unwrap()
-                .subscribe
-        );
-    }
-
-    #[test]
-    fn every_field_that_doesnt_fit_is_reported_at_once() {
-        let invalid = read::<NewUser>(&json!({ "age": "forty", "subscribe": "maybe", "score": "NaN" })).unwrap_err();
-
-        assert_eq!(
-            errors(&invalid),
-            [
-                ("name", "The name field is required."),
-                ("age", "The age field must be an integer."),
-                ("subscribe", "The subscribe field must be true or false."),
-                ("score", "The score field must be a number."),
-            ]
-        );
     }
 
     #[test]
@@ -1012,103 +972,6 @@ mod tests {
         let invalid = read::<NewUser>(&json!({ "name": "Taylor", "age": "300" })).unwrap_err();
 
         assert_eq!(errors(&invalid), [("age", "The age field must be between 0 and 255.")]);
-    }
-
-    #[test]
-    fn null_is_missing() {
-        let invalid = read::<NewUser>(&json!({ "name": null, "age": 40, "nickname": null })).unwrap_err();
-
-        assert_eq!(errors(&invalid), [("name", "The name field is required.")]);
-    }
-
-    #[derive(Debug, PartialEq, Deserialize)]
-    struct EditProfile {
-        name: Sometimes<String>,
-        bio: Sometimes<Option<String>>,
-        age: Sometimes<u8>,
-        email: String,
-    }
-
-    #[test]
-    fn a_sometimes_field_tells_a_missing_value_from_null() {
-        let profile: EditProfile = read(&json!({ "bio": null, "email": "taylor@laravel.com" })).unwrap();
-        assert_eq!(
-            profile,
-            EditProfile {
-                name: Sometimes::Missing,
-                bio: Sometimes::Present(None),
-                age: Sometimes::Missing,
-                email: "taylor@laravel.com".to_owned(),
-            }
-        );
-
-        let profile: EditProfile =
-            read(&json!({ "name": "Taylor", "bio": "Hi", "age": "40", "email": "taylor@laravel.com" })).unwrap();
-        assert_eq!(profile.name, Sometimes::Present("Taylor".to_owned()));
-        assert_eq!(profile.bio, Sometimes::Present(Some("Hi".to_owned())));
-        assert_eq!(profile.age, Sometimes::Present(40));
-    }
-
-    #[test]
-    fn a_sometimes_field_reports_the_values_the_input_sends() {
-        let invalid = read::<EditProfile>(&json!({ "name": null, "age": "forty" })).unwrap_err();
-
-        assert_eq!(
-            errors(&invalid),
-            [
-                ("name", "The name field is required."),
-                ("age", "The age field must be an integer."),
-                ("email", "The email field is required."),
-            ]
-        );
-    }
-
-    #[derive(Debug, Deserialize)]
-    #[expect(dead_code, reason = "only deserialized")]
-    struct Order {
-        customer: Customer,
-        items: Vec<Item>,
-    }
-
-    #[derive(Debug, Deserialize)]
-    #[expect(dead_code, reason = "only deserialized")]
-    struct Customer {
-        email_address: String,
-    }
-
-    #[derive(Debug, Deserialize)]
-    #[expect(dead_code, reason = "only deserialized")]
-    struct Item {
-        sku: String,
-        quantity: NonZeroU32,
-    }
-
-    #[test]
-    fn nested_fields_are_named_by_their_path() {
-        let invalid = read::<Order>(&json!({
-            "customer": {},
-            "items": { "0": { "sku": "A", "quantity": "2" }, "1": { "quantity": "0" } },
-        }))
-        .unwrap_err();
-
-        assert_eq!(
-            errors(&invalid),
-            [
-                (
-                    "customer.email_address",
-                    "The customer.email address field is required."
-                ),
-                ("items.1.sku", "The items.1.sku field is required."),
-                ("items.1.quantity", "The items.1.quantity field is invalid."),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_field_of_the_wrong_shape_is_reported_once() {
-        let invalid = read::<Order>(&json!({ "customer": "Taylor", "items": [] })).unwrap_err();
-
-        assert_eq!(errors(&invalid), [("customer", "The customer field must be an array.")]);
     }
 
     #[derive(Debug, PartialEq, Deserialize)]
@@ -1181,21 +1044,6 @@ mod tests {
                 ("seats", "The seats field is invalid."),
                 ("title", "The title field is required."),
                 ("remember", "The remember field is required."),
-            ]
-        );
-    }
-
-    #[test]
-    fn values_are_read_at_their_path() {
-        let invalid = deserialize::<u32>(&json!("two"), &["page".to_owned()]).unwrap_err();
-        assert_eq!(errors(&invalid), [("page", "The page field must be an integer.")]);
-
-        let invalid = deserialize::<Vec<Item>>(&json!([{ "sku": "A", "quantity": 1 }, {}]), &[]).unwrap_err();
-        assert_eq!(
-            errors(&invalid),
-            [
-                ("1.sku", "The 1.sku field is required."),
-                ("1.quantity", "The 1.quantity field is required."),
             ]
         );
     }

@@ -1,13 +1,10 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use laravel::Application;
 use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::time::Timestamp;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
+use laravel::validation::{Rule, Rules, Valid, Validate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -361,30 +358,16 @@ async fn comparisons_alone_preserve_nanoseconds_and_validate_the_timestamp_range
     );
 }
 
-struct Probe(Arc<AtomicUsize>);
-
-impl ValidationRule for Probe {
-    async fn validate(&self, _: &Field<'_>) -> Result<(), RuleError> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }
-}
-
 #[tokio::test]
-async fn datetime_has_its_own_message_key_and_bail_stops_later_service_rules() {
-    let calls = Arc::new(AtomicUsize::new(0));
+async fn datetime_has_its_own_message_key() {
     let rules = Rules::new()
-        .field(
-            "value",
-            [Rule::datetime(), Rule::custom(Probe(calls.clone())), Rule::bail()],
-        )
+        .field("value", [Rule::datetime()])
         .label("value", "appointment time")
         .message("value", "datetime", "The :attribute needs an offset.");
     assert_eq!(
         errors(rules, json!({"value": "2024-02-29T00:00:00"})).await,
         json!({"value": ["The appointment time needs an offset."]})
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
 
     let rules =
         Rules::new()

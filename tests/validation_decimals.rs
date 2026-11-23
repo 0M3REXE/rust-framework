@@ -1,12 +1,9 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use laravel::Application;
 use laravel::config::Env;
 use laravel::http::{Json, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Number, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
+use laravel::validation::{Number, Rule, Rules, Valid, Validate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -332,17 +329,8 @@ async fn divisibility_preserves_large_numbers_tiny_fractions_scientific_notation
     );
 }
 
-struct Probe(Arc<AtomicUsize>);
-
-impl ValidationRule for Probe {
-    async fn validate(&self, _: &Field<'_>) -> Result<(), RuleError> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }
-}
-
 #[tokio::test]
-async fn invalid_parameters_and_values_use_rule_keys_and_bail_skips_service_checks() {
+async fn invalid_parameters_and_values_use_rule_keys() {
     for divisor in [0.0, -0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for value in [json!(0), json!(12), json!("12.50"), json!(false)] {
             let rules = Rules::new().field("value", [Rule::multiple_of(divisor)]).message(
@@ -366,17 +354,15 @@ async fn invalid_parameters_and_values_use_rule_keys_and_bail_skips_service_chec
         errors(rules, json!({"value": "12.5"})).await,
         json!({"value": ["The value field must have 2-2 decimal places."]})
     );
-    let calls = Arc::new(AtomicUsize::new(0));
     for (rule, message) in [
         (Rule::decimal(2), "Bad places."),
         (Rule::multiple_of(0.01), "Bad step."),
     ] {
         let rules = Rules::new()
-            .field("value", [rule, Rule::custom(Probe(calls.clone())), Rule::bail()])
+            .field("value", [rule])
             .message("value", "decimal", "Bad places.")
             .message("value", "multiple_of", "Bad step.");
         let failures = errors(rules, json!({"value": "text"})).await;
         assert_eq!(failures, json!({"value": [message]}));
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
 }

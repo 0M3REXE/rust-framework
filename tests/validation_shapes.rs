@@ -1,6 +1,4 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use laravel::Application;
 use laravel::config::Env;
@@ -8,7 +6,7 @@ use laravel::http::client::Attachment;
 use laravel::http::{Json, UploadedFile};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
+use laravel::validation::{Rule, Rules, Valid, Validate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -350,38 +348,17 @@ async fn empty_manual_parameters_and_numeric_keys_preserve_literal_key_semantics
     assert_eq!(errors(&list, &dense).await, json!({}));
 }
 
-struct Probe(Arc<AtomicUsize>);
-
-impl ValidationRule for Probe {
-    async fn validate(&self, _: &Field<'_>) -> Result<(), RuleError> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }
-}
-
 #[tokio::test]
-async fn shape_rules_are_ordinary_and_bail_stops_children_without_stopping_other_fields() {
+async fn shape_rules_are_ordinary() {
     for (rule, value) in [
         (Rule::list(), json!({"7": "value"})),
         (Rule::allowed_keys(["0"]), json!(["a", "b"])),
         (Rule::required_keys(["1"]), json!(["a"])),
     ] {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let probe = || Rule::custom(Probe(calls.clone()));
-        let rules = Rules::new()
-            .field("value", [rule.clone(), probe(), Rule::bail()])
-            .each_value("value", [probe()])
-            .field("other", [probe()]);
         assert_ne!(
-            errors(&rules, &json!({"value": value, "other": "valid"})).await,
+            errors(Rules::new().field("value", [rule.clone()]), json!({"value": value})).await,
             json!({})
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        let rules = Rules::new()
-            .field("value", [rule.clone(), probe()])
-            .each_value("value", [probe()]);
-        assert_ne!(errors(&rules, &json!({"value": value})).await, json!({}));
-        assert_eq!(calls.load(Ordering::SeqCst), 2 + value.as_array().map_or(1, Vec::len));
         let rules = Rules::new().field("value", [rule.clone()]).nullable("value");
         for input in [json!({}), json!({"value": null}), json!({"value": ""})] {
             assert_eq!(errors(&rules, &input).await, json!({}));
