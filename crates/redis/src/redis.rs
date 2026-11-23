@@ -98,15 +98,31 @@ impl RedisManager {
     /// ```
     pub fn add_connection(&self, name: impl Into<String>, config: ConnectionConfig) {
         let name = name.into();
-        let mut registry = self.lock();
-        registry.connections.remove(&name);
-        registry.definitions.insert(name, config);
+        let old = {
+            let mut registry = self.lock();
+            let old = registry.connections.remove(&name);
+            registry.definitions.insert(name, config);
+            old
+        };
+        drop(old);
+    }
+
+    /// Unregister a connection, so later lookups of `name` fail. Existing handles keep working, and the
+    /// connection closes once they're dropped. Unknown names are ignored.
+    pub fn remove_connection(&self, name: &str) {
+        let old = {
+            let mut registry = self.lock();
+            registry.definitions.remove(name);
+            registry.connections.remove(name)
+        };
+        drop(old);
     }
 
     /// Give future lookups of a connection a fresh connection. Existing handles keep working, and the old
     /// connection closes once they're dropped. Unknown names are ignored.
     pub fn purge(&self, name: &str) {
-        self.lock().connections.remove(name);
+        let old = self.lock().connections.remove(name);
+        drop(old);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Registry> {

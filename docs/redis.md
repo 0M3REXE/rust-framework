@@ -114,7 +114,16 @@ let name = redis::get("name").await?;
 let names = redis::lrange("names", 5, 10).await?;
 ```
 
-Top-level helpers cover strings and keys (`get`, `set`, `set_ex`, `set_nx`, `del`, `exists`, `expire`, `ttl`, `incr`, `decr`), hashes (`hget`, `hset`, `hdel`, `hgetall`), lists (`lpush`, `rpush`, `lpop`, `rpop`, `lrange`, `llen`), sets (`sadd`, `srem`, `smembers`, `sismember`), and sorted sets (`zadd`, `zrem`, `zrange`, `zscore`). To run any other Redis command on the default connection, import `Commands` and call it on `redis::default_connection()?`.
+Top-level helpers cover strings and keys (`get`, `set`, `set_ex`, `set_nx`, `del`, `exists`, `expire`, `ttl`, `incr`, `decr`), hashes (`hget`, `hset`, `hdel`, `hgetall`), lists (`lpush`, `rpush`, `lpop`, `rpop`, `lrange`, `llen`), sets (`sadd`, `srem`, `smembers`, `sismember`), and sorted sets (`zadd`, `zrem`, `zrange`, `zscore`). To run any other Redis command on the default connection, import `Commands` and call it on `redis::default_connection()?`:
+
+```rust
+use laravel::redis::{self, Commands};
+
+let mut redis = redis::default_connection()?;
+
+let names = redis.mget(&["user:1:name", "user:2:name"]).await?;
+let token = redis.get_del("invite:42").await?;
+```
 
 To expire a key automatically, call `set_ex(key, value, seconds)` or `expire(key, seconds)` with a whole number of seconds (such as `300`).
 
@@ -159,7 +168,7 @@ reports.hset("report:42", "status", "done").await?;
 reports.expire("report:42", 3600).await?;
 ```
 
-Lookups are cheap and return a lightweight handle to the shared connection, so look connections up where you need them rather than storing them on structs. Connections open lazily on the first command, where any connection error is surfaced.
+Lookups are cheap and return a lightweight handle to the shared connection, so look connections up wherever you need them rather than storing them on structs. Laravel waits until your first command to connect to Redis, so you won't see connection errors until a command actually runs.
 
 <a name="other-commands-and-return-types"></a>
 ### Other commands and return types
@@ -284,7 +293,9 @@ If a subscription loses its connection, it attempts to reconnect for up to 30 se
 <a name="blocking-commands"></a>
 ## Blocking commands
 
-By default, every request shares a single multiplexed connection per named Redis connection. Running a blocking command such as `BLPOP` on that shared connection would stall other requests waiting on it, and `WATCH` would interfere with other requests' transactions. Run blocking commands on a dedicated connection instead. For example, this worker waits up to 5 seconds for an item on the `uploads` list, returning the list name and item or `None` on timeout:
+By default, every request shares a single multiplexed connection per named Redis connection. Running a blocking command such as `BLPOP` on that shared connection would stall other requests waiting on it, and `WATCH` would interfere with other requests' transactions. Run blocking commands on a dedicated connection instead.
+
+For example, this worker waits up to 5 seconds for an item on the `uploads` list, returning the list name and item or `None` on timeout:
 
 ```rust
 use laravel::redis::{self, Commands};
@@ -320,4 +331,4 @@ Application::configure().booted(async |app| {
 });
 ```
 
-Handlers and console commands may also call `redis::manager().add_connection(..)` directly. Subsequent connection lookups use the new configuration, while handles obtained earlier continue using the previous connection until dropped.
+You can also call `redis::manager().add_connection(..)` and `redis::manager().remove_connection(..)` directly from handlers or console commands. Any requests already using a replaced or removed connection will finish normally, and the old connection closes once they're done. Because registered connections stay in memory until removed, be sure to call `remove_connection` when retiring dynamic connections such as per-tenant servers.

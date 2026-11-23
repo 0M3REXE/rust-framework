@@ -302,6 +302,22 @@ async fn replacing_a_connection_applies_to_future_lookups_only() {
 }
 
 #[tokio::test]
+async fn removing_a_connection_unregisters_it_while_existing_handles_keep_working() {
+    let (url, _connections) = demoted_primary().await;
+    let manager = manager([("tenant", ConnectionConfig::new(url))]);
+    let mut before = manager.connection("tenant").unwrap();
+
+    manager.remove_connection("tenant");
+    manager.remove_connection("unknown");
+
+    assert_eq!(
+        manager.connection("tenant").unwrap_err().to_string(),
+        "Redis connection `tenant` isn't defined"
+    );
+    assert_eq!(before.incr("visits", 1).await.unwrap(), 1);
+}
+
+#[tokio::test]
 async fn dedicated_connections_and_subscriptions_need_a_single_server() {
     let manager = manager([("sharded", ConnectionConfig::cluster(["redis://127.0.0.1:1"]))]);
     let connection = manager.connection("sharded").unwrap();
