@@ -103,17 +103,6 @@ async fn hosts_arent_checked_locally() {
 }
 
 #[tokio::test]
-async fn preflight_requests_are_answered_for_api_routes() {
-    app(&[])
-        .request(laravel::http::Method::OPTIONS, "/api/users")
-        .header("origin", "https://spa.example.com")
-        .header("access-control-request-method", "GET")
-        .await
-        .assert_ok()
-        .assert_header("access-control-allow-origin", "*");
-}
-
-#[tokio::test]
 async fn preflights_allow_the_headers_and_method_asked_for_including_authorization() {
     app(&[])
         .request(laravel::http::Method::OPTIONS, "/api/users")
@@ -122,6 +111,7 @@ async fn preflights_allow_the_headers_and_method_asked_for_including_authorizati
         .header("access-control-request-headers", "authorization,content-type")
         .await
         .assert_ok()
+        .assert_header("access-control-allow-origin", "*")
         .assert_header("access-control-allow-methods", "DELETE")
         .assert_header("access-control-allow-headers", "authorization,content-type");
 }
