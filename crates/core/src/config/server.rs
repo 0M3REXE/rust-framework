@@ -25,6 +25,12 @@ pub struct Server {
     /// stop. Keep it under your platform's own limit, such as Kubernetes' 30-second grace period.
     #[env("SERVER_SHUTDOWN_TIMEOUT", seconds, default = 20)]
     pub shutdown_timeout: ExactDuration,
+    /// How many connections the server holds open at once, or `0` for no limit. Past the limit,
+    /// new connections wait to be accepted until an open one closes. A connection serves one
+    /// request at a time, so the limit also caps how many requests run at once, and the memory
+    /// they use.
+    #[env("SERVER_MAX_CONNECTIONS", default = 1024)]
+    pub max_connections: usize,
     /// How many files one request may upload. The body limit caps the total size of the files
     /// but not their number, and the server writes each upload to a temporary file. A request
     /// with more files fails with a `413` response.
