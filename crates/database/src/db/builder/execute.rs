@@ -230,6 +230,10 @@ impl<M> Builder<M> {
     pub fn exists(&self) -> impl Future<Output = Result<bool>> + use<M> {
         let mut query = self.select.clone();
         query.order_by.clear();
+        // A grouped `select *` names ungrouped columns, which PostgreSQL and MySQL reject...
+        if query.columns.is_empty() {
+            query.columns = query.group_by.iter().cloned().map(Selection::from).collect();
+        }
         let query = self.prepare(Statement::Exists(&query));
         async move { Ok(query.scalar::<bool>().await?.unwrap_or(false)) }
     }

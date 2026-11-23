@@ -70,6 +70,56 @@ async fn unions_of_model_queries_order_by_typed_columns(app: Application) -> lar
     .await
 }
 
+#[model]
+pub struct Album {
+    pub id: i64,
+    pub name: String,
+}
+
+/// PostgreSQL and MySQL reject `select *` from a grouped join, whose joined columns aren't grouped.
+async fn grouped_model_queries_check_existence(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        let connection = db::default_connection()?;
+        connection
+            .schema()
+            .create("albums", |table| {
+                table.id();
+                table.string("name");
+            })
+            .await?;
+        connection
+            .schema()
+            .create("tracks", |table| {
+                table.id();
+                table.big_integer("album_id");
+            })
+            .await?;
+        let red = create!(Album { name: "Red" }).await?;
+        let blue = create!(Album { name: "Blue" }).await?;
+        db::table("tracks")
+            .insert([
+                db::values! { album_id: red.id },
+                db::values! { album_id: red.id },
+                db::values! { album_id: blue.id },
+            ])
+            .await?;
+        let with_tracks = |count: i64| {
+            Album::query()
+                .join("tracks", db::col("tracks.album_id").eq(db::col("albums.id")))
+                .group_by([Album::id])
+                .having(db::col("tracks.id").count().ge(count))
+        };
+
+        assert!(with_tracks(2).exists().await?);
+        assert!(!with_tracks(3).exists().await?);
+        assert_eq!(with_tracks(2).count().await?, 1);
+
+        Ok(())
+    })
+    .await
+}
+
 on_each_database! {
+    grouped_model_queries_check_existence => "omega_model_grouped_exists",
     unions_of_model_queries_order_by_typed_columns => "omega_model_union_orders",
 }
