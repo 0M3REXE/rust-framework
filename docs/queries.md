@@ -800,7 +800,18 @@ db::table("users")
 
 Because `update_or_insert` checks for a matching row before writing, two concurrent requests may both insert. Prefer [`upsert`](#upserts) when you need atomic conflict handling.
 
-Table-level updates and deletes cannot include joins, `having`, unions, ordering, or limits. If you need to constrain a write using those clauses, filter by a subquery such as `col("id").is_in(db::table(..))` instead. [Model queries](models.md#deleting-models) wrap the query in a subquery for you automatically, so they support joins, ordering, and limits directly.
+Table-level updates and deletes cannot include joins, `having`, unions, ordering, or limits. If you need to constrain a write using those clauses, filter by a subquery such as `col("id").is_in(db::table(..))` instead. MySQL rejects a write whose subquery reads the table being written, and MySQL and MariaDB reject a `limit` inside `is_in`, so read the keys through a derived table with `db::sub`:
+
+```rust
+let oldest = db::table("posts").select(["id"]).oldest("created_at").limit(1000);
+
+db::table("posts")
+    .filter(col("id").is_in(db::table(db::sub(oldest, "oldest")).select(["id"])))
+    .delete()
+    .await?;
+```
+
+[Model queries](models.md#deleting-models) wrap the query in a subquery for you automatically, so they support joins, ordering, and limits directly.
 
 <a name="deletes"></a>
 ## Deletes
