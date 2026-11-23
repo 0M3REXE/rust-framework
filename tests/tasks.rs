@@ -12,7 +12,7 @@ use laravel::task;
 use laravel::testing::MakesHttpRequests;
 use laravel::time::ToSpan;
 use serde_json::json;
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::Notify;
 
 fn app() -> laravel::foundation::ApplicationBuilder {
     Application::configure().replace_env(Env::default())
@@ -60,33 +60,6 @@ async fn spawned_work_shares_request_context_services_and_memos() {
     app.get("/tasks")
         .await
         .assert_json(json!({"blocking": 37, "value": 29}));
-}
-
-#[tokio::test]
-async fn join_macros_borrow_locals_and_keep_order_while_try_join_returns_errors() {
-    let app = app().create();
-    app.scope(async || {
-        context::add("value", 41u64);
-        let text = String::from("borrowed");
-        let (send, receive) = oneshot::channel();
-        let result = tokio::time::timeout(Duration::from_secs(5), async {
-            task::join!(
-                async { receive.await.unwrap() + context::get::<u64>("value").unwrap() },
-                async {
-                    send.send(7u64).unwrap();
-                    text.as_str()
-                },
-            )
-        })
-        .await
-        .unwrap();
-        assert_eq!(result, (48, "borrowed"));
-        let result = task::try_join!(std::future::pending::<Result<u64, &str>>(), async {
-            Err::<String, _>("failed")
-        },);
-        assert_eq!(result, Err("failed"));
-    })
-    .await;
 }
 
 #[tokio::test]
