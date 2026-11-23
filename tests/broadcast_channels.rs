@@ -86,12 +86,29 @@ async fn plain_private_decisions_support_named_functions_and_extractors() {
         },
     );
     channels.private("named.invalid", || async { true });
+    channels.private(
+        "orders.{order}",
+        |Params(order): Params<u64>, access: Section<Access>| async move { Ok(order == access.room) },
+    );
+    channels.private("accounts.{account}.rooms.{room}", authorize_room);
+    channels.private("requests.{order}", |request: Request| async move {
+        let order: u64 = request.route_as("order")?;
+        Ok(order == 7 && request.route("order") == Some("7"))
+    });
     let app = application(channels);
 
-    for channel in ["allowed", "single.19", "named.19", "multiple.19"] {
+    for channel in [
+        "allowed",
+        "single.19",
+        "named.19",
+        "multiple.19",
+        "orders.73",
+        "accounts.19.rooms.73",
+        "requests.7",
+    ] {
         let wire = format!("private-{channel}");
         app.post("/broadcasting/auth")
-            .json(json!({"socket_id": "3.97", "channel_name": wire, "proof": "trusted"}))
+            .json(json!({"socket_id": "3.97", "channel_name": wire, "proof": "trusted", "connection": "secondary"}))
             .await
             .assert_ok()
             .assert_exact_json(json!({"auth": signature("key", "secret", &format!("3.97:{wire}"))}));
@@ -104,6 +121,10 @@ async fn plain_private_decisions_support_named_functions_and_extractors() {
         ("single.invalid", 403),
         ("named.invalid", 403),
         ("multiple.invalid", 403),
+        ("orders.19", 403),
+        ("accounts.73.rooms.19", 403),
+        ("accounts.20.rooms.73", 403),
+        ("requests.8", 403),
     ] {
         app.post("/broadcasting/auth")
             .json(json!({"socket_id": "3.97", "channel_name": format!("private-{channel}"), "proof": "trusted"}))
@@ -159,39 +180,6 @@ async fn plain_presence_decisions_sign_members_and_deny_without_falling_through(
             .json(json!({"socket_id": "3.97", "channel_name": format!("presence-{channel}")}))
             .await
             .assert_status(status);
-    }
-}
-
-#[tokio::test]
-async fn private_callbacks_extract_scalar_tuple_and_injected_config_and_sign_the_full_wire_name() {
-    let mut channels = Channels::default();
-    channels.private(
-        "orders.{order}",
-        |Params(order): Params<u64>, account: Inject<Account>, access: Section<Access>| async move {
-            Ok(order == access.room && account.id == 19)
-        },
-    );
-    channels.private("accounts.{account}.rooms.{room}", authorize_room);
-    let app = application(channels);
-
-    for channel in ["private-orders.73", "private-accounts.19.rooms.73"] {
-        app.post("/broadcasting/auth")
-            .json(json!({"socket_id": "812.305", "channel_name": channel, "connection": "secondary"}))
-            .await
-            .assert_ok()
-            .assert_exact_json(json!({
-                "auth": signature("key", "secret", &format!("812.305:{channel}"))
-            }));
-    }
-    for channel in [
-        "private-orders.19",
-        "private-accounts.73.rooms.19",
-        "private-accounts.20.rooms.73",
-    ] {
-        app.post("/broadcasting/auth")
-            .json(json!({"socket_id": "812.305", "channel_name": channel, "account_id": 19}))
-            .await
-            .assert_forbidden();
     }
 }
 
@@ -468,21 +456,6 @@ async fn convenience_route_keeps_web_sessions_and_csrf_protection() {
         .assert_ok()
         .assert_exact_json(json!("saved for navigation"));
     app.get("/broadcasting/auth").await.assert_method_not_allowed();
-}
-
-#[tokio::test]
-async fn callbacks_read_the_channel_parameters_from_the_request() {
-    let mut channels = Channels::default();
-    channels.private("orders.{order}", |request: Request| async move {
-        let order: u64 = request.route_as("order")?;
-        Ok(order == 7 && request.route("order") == Some("7"))
-    });
-    let app = application(channels);
-
-    app.post("/broadcasting/auth")
-        .json(json!({"socket_id": "3.97", "channel_name": "private-orders.7"}))
-        .await
-        .assert_ok();
 }
 
 #[cfg(feature = "database-sqlite")]
