@@ -111,6 +111,9 @@ fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
                 });
                 route.post("/invite", invite);
                 route.get("/disk", disk);
+                route.post("/imports", || async {
+                    Err::<&str, _>(laravel::Error::msg("the import file has no header row"))
+                });
                 route.post("/checkout-with-context", checkout_with_context);
                 route.post("/checkout-with-error-context", checkout_with_error_context);
                 route.post("/invoices/42/send", send_invoice);
@@ -251,6 +254,28 @@ async fn failures_details_stay_out_of_json_outside_debug_mode() {
     let debug = app(true, &Arc::default());
     let expected = debug.post("/invite").header("accept", "application/json").await;
     assert!(expected.json().get("exception").is_none(), "{}", expected.text());
+}
+
+#[tokio::test]
+async fn an_error_from_a_message_is_a_failure_that_points_to_its_caller() {
+    let reported = Arc::new(Mutex::new(Vec::new()));
+    let response = app(false, &reported)
+        .post("/imports")
+        .header("accept", "application/json")
+        .await;
+
+    response
+        .assert_internal_server_error()
+        .assert_exact_json(json!({ "message": "Server Error" }));
+    assert_eq!(reported.lock().unwrap().len(), 1);
+
+    let debug = app(true, &Arc::default())
+        .post("/imports")
+        .header("accept", "application/json")
+        .await;
+    let json = debug.json();
+    assert_eq!(json["message"], "the import file has no header row");
+    assert_eq!(json["file"], "tests/errors.rs");
 }
 
 #[tokio::test]
