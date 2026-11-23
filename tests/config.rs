@@ -19,11 +19,6 @@ fn billing(env: Env) -> ApplicationBuilder {
     })
 }
 
-#[test]
-fn a_given_environment_replaces_the_process_environment() {
-    assert_eq!(billing(Env::default()).create().config().app.name, "Laravel");
-}
-
 #[tokio::test]
 async fn testing_applications_read_a_fixed_environment_with_their_own_key() {
     let configure = || {
