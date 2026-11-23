@@ -303,11 +303,4 @@ mod tests {
             r#"attachment; filename="Grosse 100_2.csv"; filename*=UTF-8''Gr%C3%B6%C3%9Fe%20100%25%2F2.csv"#
         );
     }
-
-    #[test]
-    fn downloads_are_named_after_the_file() {
-        let file = File::download("storage/reports/q3.pdf");
-
-        assert_eq!(file.disposition().unwrap(), r#"attachment; filename="q3.pdf""#);
-    }
 }

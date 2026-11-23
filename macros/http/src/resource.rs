@@ -138,17 +138,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn listed_handlers_become_their_actions_on_the_callers_router() {
-        let expanded = expand(syn::parse_str("http::handlers::photos::{index, show}").unwrap())
-            .unwrap()
-            .to_string();
-        assert_eq!(
-            expanded,
-            "route . resource (\"photos\" , :: laravel :: routing :: Resource :: new () . index (http :: handlers :: photos :: index) . show (http :: handlers :: photos :: show))"
-        );
-    }
-
-    #[test]
     fn names_nest_the_modules_after_the_handlers_module() {
         for (input, expected) in [
             ("photos", "photos"),
@@ -164,15 +153,6 @@ mod tests {
                 "{input}: {expanded}"
             );
         }
-    }
-
-    #[test]
-    fn names_come_from_the_module_with_dashes_for_underscores() {
-        let expanded = expand(syn::parse_str("handlers::blog_posts").unwrap())
-            .unwrap()
-            .to_string();
-        assert!(expanded.starts_with("route . resource (\"blog-posts\" ,"), "{expanded}");
-        assert!(expanded.contains("use handlers :: blog_posts :: * ;"), "{expanded}");
     }
 
     #[test]

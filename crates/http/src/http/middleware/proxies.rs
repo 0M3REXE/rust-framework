@@ -161,6 +161,7 @@ impl TrustProxies {
 #[cfg(test)]
 mod tests {
     use axum::body::Body;
+    use rstest::rstest;
 
     use super::*;
 
@@ -222,37 +223,27 @@ mod tests {
         reported_client(&request)
     }
 
-    #[test]
-    fn trusting_any_proxy_reports_the_furthest_address() {
-        assert_eq!(
-            client(&["*"], "10.0.0.1", "203.0.113.7").as_deref(),
-            Some("203.0.113.7")
-        );
-        assert_eq!(
-            client(&["*"], "10.0.0.1", "198.51.100.9, 203.0.113.7").as_deref(),
-            Some("198.51.100.9")
-        );
-    }
-
-    #[test]
-    fn trusted_hops_are_skipped() {
-        assert_eq!(
-            client(
-                &["10.0.0.0/8"],
-                "10.0.0.1",
-                "198.51.100.9, 203.0.113.7, 10.0.0.3, 10.0.0.2"
-            )
-            .as_deref(),
-            Some("203.0.113.7")
-        );
-    }
-
-    #[test]
-    fn when_every_hop_is_trusted_the_furthest_is_the_client() {
-        assert_eq!(
-            client(&["10.0.0.0/8"], "10.0.0.1", "10.0.0.9, 10.0.0.2").as_deref(),
-            Some("10.0.0.9")
-        );
+    #[rstest]
+    #[case::any_proxy_one_hop(&["*"], "10.0.0.1", "203.0.113.7", "203.0.113.7")]
+    #[case::any_proxy_reports_the_furthest(&["*"], "10.0.0.1", "198.51.100.9, 203.0.113.7", "198.51.100.9")]
+    #[case::trusted_hops_are_skipped(
+        &["10.0.0.0/8"],
+        "10.0.0.1",
+        "198.51.100.9, 203.0.113.7, 10.0.0.3, 10.0.0.2",
+        "203.0.113.7"
+    )]
+    #[case::every_hop_trusted(&["10.0.0.0/8"], "10.0.0.1", "10.0.0.9, 10.0.0.2", "10.0.0.9")]
+    #[case::ipv4_port(&["10.0.0.0/8"], "10.0.0.1", "198.51.100.9, 203.0.113.7:54321", "203.0.113.7")]
+    #[case::ipv6_port(&["10.0.0.0/8"], "10.0.0.1", "[2001:db8::1]:443", "2001:db8::1")]
+    #[case::bracketed_ipv6(&["10.0.0.0/8"], "10.0.0.1", "[2001:db8::1]", "2001:db8::1")]
+    #[case::ipv4_written_as_ipv6(&["10.0.0.0/8"], "::ffff:10.0.0.1", "::ffff:203.0.113.7, 10.0.0.2", "203.0.113.7")]
+    fn the_client_is_the_nearest_untrusted_hop(
+        #[case] proxies: &[&str],
+        #[case] peer: &str,
+        #[case] forwarded_for: &str,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(client(proxies, peer, forwarded_for).as_deref(), Some(expected));
     }
 
     #[test]
@@ -279,29 +270,5 @@ mod tests {
     #[should_panic(expected = "isn't an IP address or network")]
     fn invalid_proxies_are_rejected() {
         let _ = TrustProxies::at(["not-an-ip"]);
-    }
-
-    #[test]
-    fn ports_are_removed_from_forwarded_addresses() {
-        assert_eq!(
-            client(&["10.0.0.0/8"], "10.0.0.1", "198.51.100.9, 203.0.113.7:54321").as_deref(),
-            Some("203.0.113.7")
-        );
-        assert_eq!(
-            client(&["10.0.0.0/8"], "10.0.0.1", "[2001:db8::1]:443").as_deref(),
-            Some("2001:db8::1")
-        );
-        assert_eq!(
-            client(&["10.0.0.0/8"], "10.0.0.1", "[2001:db8::1]").as_deref(),
-            Some("2001:db8::1")
-        );
-    }
-
-    #[test]
-    fn ipv4_addresses_written_as_ipv6_are_ipv4() {
-        assert_eq!(
-            client(&["10.0.0.0/8"], "::ffff:10.0.0.1", "::ffff:203.0.113.7, 10.0.0.2").as_deref(),
-            Some("203.0.113.7")
-        );
     }
 }

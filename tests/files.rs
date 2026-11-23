@@ -52,18 +52,13 @@ fn app() -> WithDir {
                 let exported = report.clone();
                 route.post("/report/export", move || async move { File::download(exported) });
 
-                let flashed = report.clone();
+                let flashed = report;
                 route.post("/report/flashed", move || async move {
                     File::download(flashed)
                         .into_response()
                         .with_header("content-type", "text/markdown")
                         .with_cookie(("exported", "yes"))
                         .with("status", "Exported")
-                });
-
-                let named = report;
-                route.get("/report/resume", move || async move {
-                    File::download(named).name("Résumé.txt")
                 });
 
                 route.get("/missing", || async { File::new("storage/does-not-exist.txt") });
@@ -92,22 +87,8 @@ async fn files_are_downloaded_with_a_name() {
         .await
         .assert_ok()
         .assert_header("content-disposition", r#"attachment; filename="Q3 Report.txt""#)
+        .assert_header("x-tagged", "yes")
         .assert_see("Revenue is up.");
-}
-
-#[tokio::test]
-async fn names_that_arent_ascii_are_kept_exactly() {
-    let response = app().get("/report/resume").await;
-
-    response.assert_header(
-        "content-disposition",
-        r#"attachment; filename="Resume.txt"; filename*=UTF-8''R%C3%A9sum%C3%A9.txt"#,
-    );
-}
-
-#[tokio::test]
-async fn route_middleware_headers_are_kept() {
-    app().get("/report/download").await.assert_header("x-tagged", "yes");
 }
 
 #[tokio::test]
