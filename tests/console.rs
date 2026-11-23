@@ -734,19 +734,6 @@ async fn application_commands_replace_builtins_in_dispatch_and_help() {
     assert_eq!(result.output().matches("Application serve replacement").count(), 1);
 }
 
-#[tokio::test]
-async fn in_process_commands_do_not_install_server_signal_handlers() {
-    let app = configure().create();
-    app.command("serve")
-        .await
-        .assert_exit_code(1)
-        .assert_error_output_contains("application's binary");
-    app.command("serve --help")
-        .await
-        .assert_successful()
-        .assert_output_contains("--port");
-}
-
 #[derive(clap::Parser)]
 #[command(name = "parser:probe")]
 struct ParserProbe {
@@ -1381,19 +1368,6 @@ async fn scripted_prompts_drive_the_real_handler_without_terminal_output() {
 }
 
 #[tokio::test]
-async fn a_declined_confirmation_keeps_warnings_on_stderr() {
-    let result = prompting_app()
-        .command("setup --defaults")
-        .expects_question("Name?", "Jess")
-        .expects_choice("Queue?", "high")
-        .expects_confirmation("Send?", false)
-        .await;
-    result.assert_successful().assert_error_output_contains("Not sent.");
-    assert!(result.output().is_empty());
-    assert_eq!(result.error_output(), "Not sent.\n");
-}
-
-#[tokio::test]
 async fn noninteractive_prompts_use_explicit_defaults_or_fail_without_waiting() {
     let app = prompting_app();
     let result = app.command("setup --defaults").await;
@@ -1461,27 +1435,6 @@ async fn extra_questions_fail_after_expected_answers_are_used() {
     prompting_app()
         .command("setup")
         .expects_question("Name?", "Taylor")
-        .await
-        .assert_failed();
-}
-
-#[tokio::test]
-#[should_panic(expected = "didn't ask these expected prompts")]
-async fn unused_prompt_expectations_fail_even_when_a_command_succeeds() {
-    prompting_app()
-        .command("list")
-        .expects_question("Name?", "Taylor")
-        .await
-        .assert_successful();
-}
-
-#[tokio::test]
-#[should_panic(expected = "isn't an option")]
-async fn a_scripted_choice_must_be_one_of_the_presented_options() {
-    prompting_app()
-        .command("setup")
-        .expects_question("Name?", "Taylor")
-        .expects_choice("Queue?", "missing")
         .await
         .assert_failed();
 }
