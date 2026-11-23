@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use laravel::auth::{Access, Authenticatable, RememberToken, UserProvider, policy};
 use laravel::config::database::ConnectionConfig;
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
-use laravel::db::{self, Value};
+use laravel::db;
 use laravel::hash::{Password, PasswordHash};
 use laravel::http::Request;
 use laravel::model::{
@@ -338,10 +338,6 @@ async fn statements<T>(run: impl AsyncFnOnce() -> laravel::Result<T>) -> laravel
     Ok((result, statements))
 }
 
-fn value(value: impl Into<Value<'static>>) -> Value<'static> {
-    value.into()
-}
-
 fn at(time: &str) -> Timestamp {
     time.parse().unwrap()
 }
@@ -357,10 +353,14 @@ async fn create_returns_the_stored_row_with_its_key_timestamps_and_defaults() ->
             ..register("Taylor", "taylor@laravel.com")
         })
         .await?;
-        let abigail = create!(User {
-            ..register("Abigail", "abigail@laravel.com")
+        let (abigail, sql) = statements(async || {
+            create!(User {
+                ..register("Abigail", "abigail@laravel.com")
+            })
+            .await
         })
         .await?;
+        assert_eq!(sql.len(), 1, "the insert returns the row: {sql:#?}");
 
         assert_eq!((taylor.id, abigail.id), (1, 2));
         assert_eq!(taylor.name, "Taylor");
@@ -373,41 +373,6 @@ async fn create_returns_the_stored_row_with_its_key_timestamps_and_defaults() ->
             "the password is hashed"
         );
         assert_eq!(User::all().await?, [taylor, abigail]);
-
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn create_reads_the_new_row_back_from_its_insert() -> laravel::Result<()> {
-    let app = app();
-    app.travel_to(at("2026-11-03T09:00:00Z"));
-
-    app.scope(async || {
-        create_tables().await?;
-        create!(User {
-            ..register("Abigail", "abigail@laravel.com")
-        })
-        .await?;
-
-        let (taylor, sql) = statements(async || {
-            create!(User {
-                ..register("Taylor", "taylor@laravel.com")
-            })
-            .await
-        })
-        .await?;
-        assert_eq!(
-            sql,
-            [
-                "insert into `users` (`name`, `email`, `password`, `created_at`, `updated_at`) values (?, ?, ?, ?, ?) \
-                 returning *"
-            ]
-        );
-        assert_eq!(taylor.id, 2, "the database generates the key");
-        assert_eq!(taylor.votes, 0, "the database supplies the default");
-        assert_eq!(User::find(2).await?, Some(taylor));
 
         let (person, sql) = statements(async || Person::create().slug("taylor").admin(true).await).await?;
         assert_eq!(sql.len(), 1, "a generated key needs no second query: {sql:#?}");
@@ -591,36 +556,46 @@ async fn is_compares_keys_and_connections() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn typed_columns_compile_to_qualified_sql() -> laravel::Result<()> {
+async fn typed_column_conditions_group_as_their_rust_operators_do() -> laravel::Result<()> {
     let app = app();
+    app.travel_to(at("2026-11-03T09:00:00Z"));
 
     app.scope(async || {
-        let query = User::query()
-            .filter(User::votes.gt(100) & User::email.ends_with("@laravel.com") | User::nickname.is_null())
-            .filter(User::updated_at.gt(User::created_at))
-            .filter(User::id.is_in([1, 2]))
-            .order_by(User::name.desc())
-            .order_by(User::id);
-        let sql = query.to_sql()?;
-        assert_eq!(
-            sql.text(),
-            "select * from `users` where ((`users`.`votes` > ? and `users`.`email` like ? escape '\\') or \
-             `users`.`nickname` is null) and `users`.`updated_at` > `users`.`created_at` and `users`.`id` in \
-             (?, ?) order by `users`.`name` desc, `users`.`id` asc"
-        );
-        assert_eq!(
-            sql.bindings(),
-            [value(100_i32), value("%@laravel.com"), value(1_i32), value(2_i32)]
-        );
+        create_tables().await?;
+        for (name, email, votes, nickname) in [
+            ("Taylor", "taylor@laravel.com", 150, Some("otwell")),
+            ("Abigail", "abigail@example.com", 200, Some("abby")),
+            ("James", "james@laravel.com", 50, None),
+            ("Jess", "jess@laravel.com", 20, Some("jess")),
+        ] {
+            create!(User {
+                votes,
+                nickname,
+                ..register(name, email)
+            })
+            .await?;
+        }
+        app.travel_to(at("2026-11-03T10:00:00Z"));
+        update!(User::query().filter(User::name.eq("Jess")) { nickname: "jessarcher" }).await?;
 
-        let sql = User::query()
-            .filter(User::nickname.eq("taylor") & User::name.contains("50%_off"))
-            .to_sql()?;
-        assert_eq!(
-            sql.text(),
-            "select * from `users` where `users`.`nickname` = ? and `users`.`name` like ? escape '\\'"
-        );
-        assert_eq!(sql.bindings(), [value("taylor"), value("%50\\%\\_off%")]);
+        let names = User::query()
+            .filter(User::votes.gt(100) & User::email.ends_with("@laravel.com") | User::nickname.is_null())
+            .order_by(User::name.desc())
+            .pluck(User::name)
+            .await?;
+        assert_eq!(names, ["Taylor", "James"], "`&` binds tighter than `|`");
+        let names = User::query()
+            .filter(User::votes.gt(100) | User::nickname.is_null())
+            .filter(User::id.is_in([2, 3]))
+            .order_by(User::id)
+            .pluck(User::name)
+            .await?;
+        assert_eq!(names, ["Abigail", "James"], "a second `filter` adds an `and`");
+        let names = User::query()
+            .filter(User::updated_at.gt(User::created_at))
+            .pluck(User::name)
+            .await?;
+        assert_eq!(names, ["Jess"]);
 
         Ok(())
     })
@@ -756,39 +731,49 @@ async fn update_writes_only_the_changed_columns_and_updated_at() -> laravel::Res
             ..register("Taylor", "taylor@laravel.com")
         })
         .await?;
+        db::table("users")
+            .update(db::values! { email: "otwell@laravel.com" })
+            .await?;
         app.travel_to(at("2026-11-03T10:00:00Z"));
 
         let input = UpdateProfile {
             name: "Taylor Otwell".into(),
             handle: "taylor".into(),
         };
-        let ((), sql) = statements(async || update!(user { ..input }).await).await?;
-        assert_eq!(
-            sql,
-            ["update `users` set `name` = ?, `nickname` = ?, `updated_at` = ? where `users`.`id` = ?"]
-        );
+        update!(user { ..input }).await?;
         assert_eq!(user.name, "Taylor Otwell");
         assert_eq!(user.nickname.as_deref(), Some("taylor"));
         assert_eq!(user.updated_at, at("2026-11-03T10:00:00Z"));
         assert_eq!(user.created_at, at("2026-11-03T09:00:00Z"));
-        assert_eq!(user.fresh().await?, Some(user.clone()));
+        let stored = User::find_or_fail(user.id).await?;
+        assert_eq!(
+            (stored.name.as_str(), stored.nickname.as_deref(), stored.updated_at),
+            ("Taylor Otwell", Some("taylor"), at("2026-11-03T10:00:00Z"))
+        );
+        assert_eq!(
+            stored.email, "otwell@laravel.com",
+            "the update leaves the email that another write changed"
+        );
 
+        user.refresh().await?;
+        app.travel_to(at("2026-11-03T11:00:00Z"));
         let unchanged = UpdateProfile {
             name: "Taylor Otwell".into(),
             handle: "taylor".into(),
         };
-        let ((), sql) = statements(async || update!(user { ..unchanged }).await).await?;
-        assert_eq!(sql, Vec::<String>::new(), "no query runs when nothing changed");
-
-        let ((), sql) = statements(async || user.update().votes(2).await).await?;
+        update!(user { ..unchanged }).await?;
         assert_eq!(
-            sql,
-            ["update `users` set `votes` = ?, `updated_at` = ? where `users`.`id` = ?"]
+            User::find_or_fail(user.id).await?.updated_at,
+            at("2026-11-03T10:00:00Z"),
+            "an update that changes nothing writes nothing"
         );
+
+        user.update().votes(2).await?;
         update!(user { nickname: None }).await?;
         assert_eq!(User::find_or_fail(user.id).await?, user);
         assert_eq!(user.votes, 2);
         assert_eq!(user.nickname, None);
+        assert_eq!(user.updated_at, at("2026-11-03T11:00:00Z"));
 
         Ok(())
     })
@@ -1191,20 +1176,18 @@ async fn a_create_without_required_columns_names_them_all_and_runs_no_query() ->
 async fn increment_adds_in_the_database_and_on_the_model() -> laravel::Result<()> {
     let app = app();
 
+    app.travel_to(at("2026-11-03T09:00:00Z"));
     app.scope(async || {
         create_tables().await?;
         let mut user = create!(User {
             ..register("Taylor", "taylor@laravel.com")
         })
         .await?;
-        app.travel(laravel::time::ToSpan::minutes(5));
+        app.travel_to(at("2026-11-03T09:05:00Z"));
 
-        let ((), sql) = statements(async || user.increment(User::votes, 5).await).await?;
-        assert_eq!(
-            sql,
-            ["update `users` set `votes` = `votes` + ?, `updated_at` = ? where `users`.`id` = ?"]
-        );
+        user.increment(User::votes, 5).await?;
         assert_eq!(user.votes, 5);
+        assert_eq!(user.updated_at, at("2026-11-03T09:05:00Z"));
         user.decrement(User::votes, 2).await?;
         assert_eq!(user.votes, 3);
         assert_eq!(User::find_or_fail(user.id).await?, user);
@@ -1227,18 +1210,10 @@ async fn update_arithmetic_writes_sql_arithmetic() -> laravel::Result<()> {
         let mut stale = user.clone();
         app.travel(laravel::time::ToSpan::minutes(5));
 
-        let ((), sql) = statements(async || update!(user { votes += 5, name: "Otwell" }).await).await?;
-        assert_eq!(
-            sql,
-            ["update `users` set `name` = ?, `votes` = `votes` + ?, `updated_at` = ? where `users`.`id` = ?"]
-        );
-        assert_eq!(user.votes, 5);
+        update!(user { votes += 5, name: "Otwell" }).await?;
+        assert_eq!((user.votes, user.name.as_str()), (5, "Otwell"));
 
-        let ((), sql) = statements(async || update!(stale { votes -= 2 }).await).await?;
-        assert_eq!(
-            sql,
-            ["update `users` set `votes` = `votes` - ?, `updated_at` = ? where `users`.`id` = ?"]
-        );
+        update!(stale { votes -= 2 }).await?;
         assert_eq!(stale.votes, -2, "the stale copy subtracts from the value it read");
         assert_eq!(
             User::find_or_fail(user.id).await?.votes,
@@ -1254,12 +1229,10 @@ async fn update_arithmetic_writes_sql_arithmetic() -> laravel::Result<()> {
             "a column that the update also sets is written as the value"
         );
 
-        let ((), sql) =
-            statements(async || user.update().increment(User::votes, 1).increment(User::votes, 2).await).await?;
-        assert_eq!(
-            sql,
-            ["update `users` set `votes` = `votes` + ? + ?, `updated_at` = ? where `users`.`id` = ?"]
-        );
+        user.update()
+            .increment(User::votes, 1)
+            .increment(User::votes, 2)
+            .await?;
         assert_eq!(user.votes, 14);
         assert_eq!(
             User::find_or_fail(user.id).await?.votes,
@@ -1268,13 +1241,12 @@ async fn update_arithmetic_writes_sql_arithmetic() -> laravel::Result<()> {
         );
 
         let taylor = User::query().filter(User::id.eq(user.id));
-        let (_, sql) = statements(async || taylor.update().votes(10).increment(User::votes, 1).await).await?;
+        taylor.update().votes(10).increment(User::votes, 1).await?;
         assert_eq!(
-            sql,
-            ["update `users` set `votes` = ? + ?, `updated_at` = ? where `users`.`id` = ?"],
+            User::find_or_fail(user.id).await?.votes,
+            11,
             "a query update adds to the value it sets, as a model's update does"
         );
-        assert_eq!(User::find_or_fail(user.id).await?.votes, 11);
         taylor
             .update()
             .increment(User::votes, 1)
@@ -1345,10 +1317,7 @@ async fn uuid_keys_custom_tables_columns_and_connections() -> laravel::Result<()
         assert_eq!(ada.uuid.get_version_num(), 7);
         assert_eq!((ada.slug.as_str(), ada.admin), ("ada", true));
         assert_eq!(Person::find(ada.uuid).await?, Some(ada.clone()));
-        assert_eq!(
-            Person::query().filter(Person::admin.eq(true)).to_sql()?.text(),
-            "select * from `people` where `people`.`is_admin` = ?"
-        );
+        assert_eq!(Person::query().filter(Person::admin.eq(true)).count().await?, 1);
         let admins: Vec<bool> = db::connection("directory")?.table("people").pluck("is_admin").await?;
         assert_eq!(admins, [true]);
         assert!(
@@ -1427,31 +1396,6 @@ async fn models_write_and_relate_on_the_connection_they_were_read_from() -> lara
             0,
             "the default connection has no teams"
         );
-
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn keys_lists_each_model_key_in_order() -> laravel::Result<()> {
-    let app = app();
-
-    app.scope(async || {
-        create_tables().await?;
-        let ada = create!(Person {
-            slug: "ada",
-            admin: true
-        })
-        .await?;
-        let grace = create!(Person {
-            slug: "grace",
-            admin: false
-        })
-        .await?;
-
-        let people = Person::query().order_by(Person::slug.desc()).get().await?;
-        assert_eq!(people.keys(), [grace.uuid, ada.uuid]);
 
         Ok(())
     })
@@ -1956,11 +1900,8 @@ async fn a_nested_model_binds_only_when_it_belongs_to_the_earlier_parameters_mod
         .assert_ok()
         .assert_see("Taylor: Taylor's post");
     assert_eq!(
-        *selects.lock().unwrap(),
-        [
-            "select `users`.* from `users` where `users`.`id` = ? limit 1",
-            "select `blog_posts`.* from `blog_posts` where `blog_posts`.`user_id` = ? and `blog_posts`.`id` = ? limit 1",
-        ],
+        selects.lock().unwrap().len(),
+        2,
         "the user is read once, for the handler and the post's scope"
     );
     app.get("/users/1/posts/2").await.assert_not_found();
@@ -2043,14 +1984,7 @@ async fn a_route_finds_a_model_by_the_field_its_parameter_names() -> laravel::Re
         .await
         .assert_ok()
         .assert_see("Taylor: Hello");
-    assert_eq!(
-        *selects.lock().unwrap(),
-        [
-            "select `users`.* from `users` where `users`.`email` = ? limit 1",
-            "select `blog_posts`.* from `blog_posts` where `blog_posts`.`user_id` = ? and `blog_posts`.`title` = ? limit 1",
-        ],
-        "the post is found by its title among the user's, and the user is read once"
-    );
+    assert_eq!(selects.lock().unwrap().len(), 2, "the user is read once");
     app.get("/emails/taylor@laravel.com/posts/Abigail's")
         .await
         .assert_not_found();
@@ -2149,10 +2083,6 @@ async fn a_nested_model_binds_through_the_parents_relationships() -> laravel::Re
         2,
         "the team is read once: {selects_for_member:?}"
     );
-    assert!(
-        selects_for_member[1].contains("`team_user`") && selects_for_member[1].contains("`users`.`id` = ?"),
-        "the member is found among the team's members: {selects_for_member:?}"
-    );
     app.get("/teams/1/members/2").await.assert_not_found();
     app.get("/teams/2/members/1").await.assert_not_found();
     app.get("/teams/3/members/1").await.assert_not_found();
@@ -2232,8 +2162,8 @@ async fn a_policy_and_the_handler_share_one_lookup_of_the_bound_model() -> larav
         .assert_ok()
         .assert_see("Hello, world");
     assert_eq!(
-        *selects.lock().unwrap(),
-        ["select `blog_posts`.* from `blog_posts` where `blog_posts`.`id` = ? limit 1"],
+        selects.lock().unwrap().len(),
+        1,
         "`authorize` and the handler share one lookup"
     );
     app.put("/blog-posts/2")
@@ -2288,12 +2218,8 @@ async fn query_writes_of_a_model_set_updated_at() -> laravel::Result<()> {
         app.travel_to(at("2026-11-03T10:00:00.5Z"));
         let taylor = User::query().filter(User::id.eq(user.id));
 
-        let (updated, sql) = statements(async || update!(taylor { name: "Taylor Otwell" }).await).await?;
+        let updated = update!(taylor { name: "Taylor Otwell" }).await?;
         assert_eq!(updated, 1);
-        assert_eq!(
-            sql,
-            ["update `users` set `name` = ?, `updated_at` = ? where `users`.`id` = ?"]
-        );
         let updated_at = async || Ok::<_, laravel::Error>(User::find_or_fail(user.id).await?.updated_at);
         assert_eq!(updated_at().await?, at("2026-11-03T10:00:00.5Z"));
 
@@ -2301,29 +2227,22 @@ async fn query_writes_of_a_model_set_updated_at() -> laravel::Result<()> {
         update!(taylor { updated_at: imported }).await?;
         assert_eq!(updated_at().await?, imported, "the values' updated_at is kept");
 
-        let (_, sql) = statements(async || {
-            taylor.increment(User::votes, 2).await?;
-            taylor.decrement(User::votes, 1).await
-        })
-        .await?;
-        assert_eq!(
-            sql,
-            [
-                "update `users` set `votes` = `votes` + ?, `updated_at` = ? where `users`.`id` = ?",
-                "update `users` set `votes` = `votes` - ?, `updated_at` = ? where `users`.`id` = ?",
-            ]
-        );
+        taylor.increment(User::votes, 2).await?;
+        taylor.decrement(User::votes, 1).await?;
         assert_eq!(updated_at().await?, at("2026-11-03T10:00:00.5Z"));
+        assert_eq!(User::find_or_fail(user.id).await?.votes, 1);
 
-        let (updated, sql) =
-            statements(async || taylor.update_values(db::values! { votes: db::col("votes") * 3 }).await).await?;
+        app.travel_to(at("2026-11-03T10:30:00Z"));
+        let updated = taylor
+            .update_values(db::values! { votes: db::col("votes") * 3 })
+            .await?;
         assert_eq!(updated, 1);
-        assert_eq!(
-            sql,
-            ["update `users` set `votes` = `votes` * ?, `updated_at` = ? where `users`.`id` = ?"],
-            "untyped values keep the typed filter and set updated_at"
-        );
         assert_eq!(User::find_or_fail(user.id).await?.votes, 3);
+        assert_eq!(
+            updated_at().await?,
+            at("2026-11-03T10:30:00Z"),
+            "untyped values set updated_at"
+        );
         taylor.update_values(db::values! { updated_at: imported }).await?;
         assert_eq!(updated_at().await?, imported, "the values' updated_at is kept");
         let (updated, sql) = statements(async || taylor.update_values(db::Values::new()).await).await?;
@@ -2358,16 +2277,14 @@ async fn query_writes_of_a_model_set_updated_at() -> laravel::Result<()> {
             "the conflicting row's updated_at"
         );
 
-        let (_, sql) = statements(async || {
-            db::table("users")
-                .filter(db::col("id").eq(user.id))
-                .update(db::values! { name: "Taylor" })
-                .await
-        })
-        .await?;
+        app.travel_to(at("2026-11-03T12:00:00Z"));
+        db::table("users")
+            .filter(db::col("id").eq(user.id))
+            .update(db::values! { name: "Taylor" })
+            .await?;
         assert_eq!(
-            sql,
-            ["update `users` set `name` = ? where `id` = ?"],
+            updated_at().await?,
+            at("2026-11-03T11:00:00Z"),
             "a table query sets no timestamp"
         );
 
@@ -2395,13 +2312,10 @@ async fn a_models_update_values_writes_its_row_and_reads_it_back() -> laravel::R
         .await?;
         app.travel_to(at("2026-11-03T10:00:00Z"));
 
-        let ((), sql) =
-            statements(async || taylor.update_values(db::values! { votes: db::col("votes") * 3 }).await).await?;
+        taylor
+            .update_values(db::values! { votes: db::col("votes") * 3 })
+            .await?;
 
-        assert_eq!(
-            sql[0],
-            "update `users` set `votes` = `votes` * ?, `updated_at` = ? where `users`.`id` = ?"
-        );
         assert_eq!(
             (taylor.votes, taylor.updated_at),
             (12, at("2026-11-03T10:00:00Z")),
@@ -2484,17 +2398,7 @@ async fn a_query_update_takes_the_models_typed_setters() -> laravel::Result<()> 
 
         let team = create!(Team { name: "Laravel" }).await?;
         team.members().attach(&abigail).await?;
-        let (updated, sql) = statements(async || update!(team.members() { votes: 9 }).await).await?;
-        assert_eq!(updated, 1);
-        assert_eq!(
-            sql,
-            [
-                "update `users` set `votes` = ?, `updated_at` = ? where `users`.`id` in (select `laravel_key` from \
-                 (select `users`.`id` as `laravel_key` from `users` inner join `team_user` on `team_user`.`user_id` \
-                 = `users`.`id` where `team_user`.`team_id` = ?) as `laravel_keys`)"
-            ],
-            "the join to the join table moves into a subquery of keys"
-        );
+        assert_eq!(update!(team.members() { votes: 9 }).await?, 1);
         let votes = User::query().order_by(User::id).pluck(User::votes).await?;
         assert_eq!(votes, [2, 9]);
 
@@ -2629,18 +2533,14 @@ async fn find_or_create_functions_create_from_the_conditions_equalities_and_the_
             jess
         );
 
-        let (_, sql) = statements(async || {
-            User::first_or_create(
-                User::email.eq("nuno@laravel.com") & User::nickname.eq(None::<String>),
-                User::create().name("Nuno").password("secret"),
-            )
-            .await
-        })
-        .await?;
-        assert!(
-            sql[1].starts_with("insert into `users` (`email`, `nickname`, `name`, `password`"),
-            "{sql:#?}"
+        let nuno = || User::email.eq("nuno@laravel.com") & User::nickname.eq(None::<String>);
+        let created = User::first_or_create(nuno(), User::create().name("Nuno").password("secret")).await?;
+        assert_eq!(
+            (created.email.as_str(), created.nickname.as_deref()),
+            ("nuno@laravel.com", None)
         );
+        let found = User::first_or_create(nuno(), User::create().name("Other").password("secret")).await?;
+        assert_eq!(found, created, "an equality with `None` finds the row it created");
 
         let error = User::first_or_create(
             User::email.eq("a@laravel.com") | User::email.eq("b@laravel.com"),

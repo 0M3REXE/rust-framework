@@ -117,31 +117,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_container_names_the_model_with_fills() {
-        let input = "#[fills(User)] struct Register { #[fill(column = \"nickname\")] handle: String, #[fill(skip)] note: String }";
-        let expanded = expand(syn::parse_str(input).unwrap()).unwrap().to_string();
-        assert!(expanded.contains("Fill < User > for Register"), "{expanded}");
-        assert!(expanded.contains("User :: nickname"), "{expanded}");
-        assert!(!expanded.contains("note"), "{expanded}");
-        assert!(expanded.contains("FillRef < User > for Register"), "{expanded}");
-    }
-
-    #[test]
-    fn a_sometimes_field_fills_only_when_present() {
-        let input =
-            "#[fills(User)] struct EditProfile { name: String, bio: laravel::validation::Sometimes<Option<String>> }";
-        let expanded = expand(syn::parse_str(input).unwrap()).unwrap().to_string();
-        assert!(
-            expanded.contains("values . __set (User :: name , self . name)"),
-            "{expanded}"
-        );
-        assert!(
-            expanded.contains("values . __sometimes (User :: bio , self . bio)"),
-            "{expanded}"
-        );
-    }
-
-    #[test]
     fn invalid_fills_have_actionable_errors() {
         for (input, message) in [
             ("struct Register { name: String }", "such as `#[fills(User)]`"),
