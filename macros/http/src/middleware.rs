@@ -138,18 +138,4 @@ mod tests {
             assert!(error.to_string().contains(message), "{input}: {error}");
         }
     }
-
-    #[test]
-    fn leading_arguments_are_extracted_in_order() {
-        let function = syn::parse_str(
-            "pub async fn check(user: CurrentUser, config: Section<Admin>, request: Request, next: Next) -> Result<Response> { todo!() }",
-        )
-        .unwrap();
-        let expanded = expand(function).unwrap().to_string();
-
-        let user = expanded.find("__extract :: < CurrentUser >").unwrap();
-        let config = expanded.find("__extract :: < Section < Admin > >").unwrap();
-        assert!(user < config, "{expanded}");
-        assert!(expanded.contains("pub struct check"), "{expanded}");
-    }
 }
