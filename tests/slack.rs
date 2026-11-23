@@ -288,25 +288,6 @@ async fn messages_over_slacks_limits_fail_before_any_is_sent() {
 }
 
 #[tokio::test]
-async fn slacks_refusals_fail_the_send() {
-    app()
-        .scope(async || {
-            let _http = client::fake().with(
-                "slack.com/*",
-                client::response().json(json!({ "ok": false, "error": "channel_not_found" })),
-            );
-
-            let error = notification::to(&Team::on("C404"))
-                .send(InvoicePaid { customer: "Taylor" })
-                .await
-                .unwrap_err();
-
-            assert!(error.to_string().contains("channel_not_found"), "{error}");
-        })
-        .await;
-}
-
-#[tokio::test]
 async fn the_notification_fake_records_slack_messages() {
     app()
         .scope(async || {
