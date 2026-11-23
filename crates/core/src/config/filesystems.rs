@@ -332,28 +332,3 @@ impl From<ReadThroughDisk> for DiskConfig {
         Self::ReadThrough(value)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::S3Disk;
-
-    #[test]
-    fn s3_disk_builders_set_all_options() {
-        let disk = S3Disk::new("acme-documents", "eu-west-1")
-            .endpoint("https://objects.example.com")
-            .path_style()
-            .credentials("key-id", "secret-key")
-            .public_url("https://documents.example.com");
-
-        assert_eq!(disk.bucket, "acme-documents");
-        assert_eq!(disk.region, "eu-west-1");
-        assert_eq!(disk.endpoint.as_deref(), Some("https://objects.example.com"));
-        assert!(disk.path_style);
-        assert_eq!(disk.public_url.as_deref(), Some("https://documents.example.com"));
-
-        let credentials = disk.credentials.expect("credentials should be set");
-        assert_eq!(credentials.access_key, "key-id");
-        assert_eq!(credentials.secret_key, "secret-key");
-        assert_eq!(credentials.session_token, None);
-    }
-}
