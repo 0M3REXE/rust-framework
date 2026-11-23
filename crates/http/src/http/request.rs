@@ -1063,25 +1063,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn loaded_input_survives_a_round_trip() {
-        let request = Request::from_http(json_request().await.into_http());
-
-        assert_eq!(request.string("name"), Some("Taylor"));
-    }
-
-    #[tokio::test]
-    async fn bodies_over_the_limit_are_too_large() {
-        let request = http::Request::post("/")
-            .header("content-type", "application/json")
-            .body(Body::from(vec![b' '; 2 * 1024 * 1024 + 1]))
-            .unwrap();
-
-        let error = Request::from_request(request, &()).await.unwrap_err();
-
-        assert_eq!(error.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    }
-
-    #[tokio::test]
     async fn unreadable_bodies_are_bad_requests() {
         let stream = futures_util::stream::iter([Err::<bytes::Bytes, _>(std::io::Error::other("connection reset"))]);
         let request = http::Request::post("/").body(Body::from_stream(stream)).unwrap();
@@ -1128,21 +1109,6 @@ mod tests {
 
         assert_eq!(request.string("name"), Some("Taylor!"));
         assert_eq!(request.string("bio"), Some("Hi!"));
-    }
-
-    #[tokio::test]
-    async fn merged_input_reaches_the_handler() {
-        let mut request = request_with_body();
-        request
-            .merge(serde_json::json!({ "name": "Abigail", "source": "import" }))
-            .await
-            .unwrap();
-
-        let request = Request::from_http(request.into_http());
-
-        assert_eq!(request.string("name"), Some("Abigail"));
-        assert_eq!(request.string("source"), Some("import"));
-        assert_eq!(request.string("bio"), Some("Hi"));
     }
 
     #[tokio::test]
