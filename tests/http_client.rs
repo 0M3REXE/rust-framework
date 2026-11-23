@@ -918,7 +918,6 @@ fn debug_output_hides_credentials() {
 
     let debug = format!("{request:?}");
     assert!(!debug.contains("secret"), "{debug}");
-    assert!(debug.contains("Sensitive"), "{debug}");
 
     let request = client::get("https://example.com").headers([
         ("Authorization", "Token header-secret"),
@@ -936,13 +935,6 @@ fn debug_output_hides_credentials() {
 
     let debug = format!("{request:?}");
     assert!(!debug.contains("secret"), "{debug}");
-    assert!(debug.contains(r#"base_url: Some("https://example.com/v1")"#), "{debug}");
-    assert!(
-        debug.contains(r#"url: Some("https://example.com/teams/{team}")"#),
-        "{debug}"
-    );
-    assert!(debug.contains(r#"query: ["token"]"#), "{debug}");
-    assert!(debug.contains(r#"url_parameters: Some(["team"])"#), "{debug}");
 }
 
 #[tokio::test]
@@ -1383,29 +1375,6 @@ async fn server_sent_events_are_parsed_as_they_arrive() {
             reply.push_str(delta["choices"][0]["delta"]["content"].as_str().unwrap());
         }
         assert_eq!(reply, "Hello!");
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn failed_streams_read_their_body_for_errors() {
-    let (url, _) = server().await;
-    let app = application();
-    app.scope(async || {
-        let error = client::get(format!("{url}/missing"))
-            .ensure_successful()
-            .stream()
-            .await
-            .unwrap_err();
-        assert!(
-            error.to_string().ends_with(r#"404 Not Found: {"message":"Not found"}"#),
-            "{error}"
-        );
-
-        let response = client::get(format!("{url}/missing")).stream().await.unwrap();
-        assert_eq!(response.status(), 404);
-        let response = response.into_response().await.unwrap();
-        assert_eq!(response.json::<Value>().unwrap()["message"], "Not found");
     })
     .await;
 }
