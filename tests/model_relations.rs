@@ -6,7 +6,7 @@ use laravel::model::{
     BelongsTo, BelongsToMany, Fill, HasMany, HasOne, Joined, ModelList, Relation, SyncChanges, create, join_row,
     joined, model, update,
 };
-use laravel::stream::TryStreamExt;
+use laravel::stream::{BoxStream, TryStreamExt};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::Sometimes;
@@ -1012,6 +1012,13 @@ async fn load_missing_runs_no_query_when_every_model_holds_the_relation() -> lar
         .await
 }
 
+async fn posts_per_page(pages: BoxStream<'static, laravel::Result<Vec<User>>>) -> laravel::Result<Vec<Vec<usize>>> {
+    pages
+        .map_ok(|page| page.iter().map(|user| user.posts.len()).collect())
+        .try_collect()
+        .await
+}
+
 #[tokio::test]
 async fn chunked_reads_load_relations_into_each_page() -> laravel::Result<()> {
     app()
@@ -1019,12 +1026,7 @@ async fn chunked_reads_load_relations_into_each_page() -> laravel::Result<()> {
             seed().await?;
             let query = User::query().with(User::posts);
 
-            let pages: Vec<Vec<User>> = query.chunk_by_id(2).try_collect().await?;
-            let posts: Vec<Vec<usize>> = pages
-                .iter()
-                .map(|page| page.iter().map(|user| user.posts.len()).collect())
-                .collect();
-            assert_eq!(posts, [vec![3, 1], vec![0]]);
+            assert_eq!(posts_per_page(query.chunk_by_id(2)).await?, [vec![3, 1], vec![0]]);
 
             let pages: Vec<Vec<User>> = query.clone().order_by(User::id).chunk(2).try_collect().await?;
             assert_eq!(pages[0][0].posts.len(), 3);

@@ -89,6 +89,31 @@ impl Error {
         error
     }
 
+    /// Creates a `500` error whose message is for developers, such as
+    /// `Error::msg("the import file has no header row")`.
+    ///
+    /// The error is a failure, so the exception handler reports it. Outside debug mode, responses
+    /// leave the message out. To show a message to the application's users, use `abort_with`.
+    ///
+    /// ```
+    /// fn header(lines: &[&str]) -> laravel::Result<String> {
+    ///     let Some(header) = lines.first() else {
+    ///         return Err(laravel::Error::msg("the import file has no header row"));
+    ///     };
+    ///
+    ///     Ok(header.to_string())
+    /// }
+    ///
+    /// let error = header(&[]).unwrap_err();
+    ///
+    /// assert_eq!(error.status(), 500);
+    /// assert_eq!(error.to_string(), "the import file has no header row");
+    /// ```
+    #[track_caller]
+    pub fn msg(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, Message(message.into()))
+    }
+
     #[track_caller]
     fn from_error<E>(error: E) -> Self
     where
@@ -643,13 +668,10 @@ pub fn abort_unless(condition: bool, status: impl IntoStatusCode) -> Result<()> 
     abort_if(!condition, status)
 }
 
-/// Creates a `500` error whose message is for developers.
-///
-/// Outside debug mode, responses leave the message out. An `abort_with(500, ..)` error is for
-/// the application's users, so its response shows the message.
+/// Creates a `500` error whose message is for developers, as [`Error::msg`] does.
 #[track_caller]
 pub fn fail(message: impl Into<String>) -> Error {
-    Error::new(StatusCode::INTERNAL_SERVER_ERROR, Message(message.into()))
+    Error::msg(message)
 }
 
 /// Returns the status's reason phrase, as error pages show it, such as `Not Found`.

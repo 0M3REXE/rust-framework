@@ -113,14 +113,9 @@ impl Builder {
     /// doesn't map into `T`.
     #[track_caller]
     pub fn find<T: FromRow + Send + 'static>(&self, id: impl IntoExpr) -> BoxFuture<'static, Result<Option<T>>> {
-        // A filter applies to a union's first query only...
-        let query = if self.select.unions.is_empty() {
-            let mut query = self.limited(1);
-            query.filter.push(col("id").eq(id));
-            self.prepare(Statement::Select(&query))
-        } else {
-            self.failed("`find` can't filter a `union`; filter each query".into())
-        };
+        let mut query = self.limited(1);
+        query.filter.push(col("id").eq(id));
+        let query = self.prepare(Statement::Select(&query));
         Box::pin(async move { query.select_one_as::<T>().await })
     }
 
@@ -209,14 +204,9 @@ impl Builder {
                     .collect()
             });
         }
-        // A union's other queries keep their own columns, so it can't replace them...
-        let query = if self.select.unions.is_empty() {
-            let mut query = self.select.clone();
-            query.columns = vec![column];
-            self.prepare(Statement::Select(&query))
-        } else {
-            self.failed("`pluck` can't select one column of a `union`; select it in each query".into())
-        };
+        let mut query = self.select.clone();
+        query.columns = vec![column];
+        let query = self.prepare(Statement::Select(&query));
         Box::pin(async move { query.select_as::<T>().await })
     }
 }
@@ -238,8 +228,8 @@ impl<M> Builder<M> {
         async move { Ok(query.scalar::<bool>().await?.unwrap_or(false)) }
     }
 
-    /// Return the number of matching rows. When the query has `distinct`, grouping, `having`,
-    /// unions, a limit, or an offset, `count` counts the rows that the query returns.
+    /// Return the number of matching rows. When the query has `distinct`, grouping, `having`, a
+    /// limit, or an offset, `count` counts the rows that the query returns.
     ///
     /// # Errors
     /// Fails when the query's connection can't be resolved or when the query fails.
@@ -315,8 +305,7 @@ impl<M> Builder<M> {
         aggregate: Aggregate,
         expr: Expr,
     ) -> BoxFuture<'static, Result<Option<T>>> {
-        // A union's grouping belongs to its first query, and the aggregate reads the union's rows...
-        let query = if self.select.group_by.is_empty() || !self.select.unions.is_empty() {
+        let query = if self.select.group_by.is_empty() {
             self.prepare(Statement::Select(&self.aggregate(aggregate, expr)))
         } else {
             self.failed(format!(
@@ -493,9 +482,6 @@ impl Builder {
             let connection: Arc<str> = execution.connection.name().into();
             if size == 0 {
                 Err(crate::error::fail("`chunk_by_id` needs a size of at least 1").at(location))?;
-            }
-            if !query.unions.is_empty() {
-                Err(crate::error::fail("`chunk_by_id` can't filter a `union`; filter each query").at(location))?;
             }
             let Some(key) = key else {
                 Err(crate::error::fail("the `chunk_by_id` key must be a column name, such as `\"id\"`").at(location))?;
@@ -988,17 +974,18 @@ impl<M> Builder<M> {
         query
     }
 
-    /// Select one aggregate. Distinct rows, groups, `having`, unions, limits, and offsets change
+    /// Select one aggregate. Distinct rows, groups, `having`, limits, and offsets change
     /// which rows the aggregate sees, so those queries become a derived table.
     fn aggregate(&self, aggregate: Aggregate, mut expr: Expr) -> Select {
         let query = &self.select;
         let derived = query.distinct
             || !query.group_by.is_empty()
             || !query.having.is_empty()
-            || !query.unions.is_empty()
             || query.limit.is_some()
             || query.offset.is_some();
-        if derived {
+        // A union's rows are named after its first query's table, so another query's tables are gone...
+        let union = matches!(query.from.0, SourceKind::Union { .. }) && query.joins.is_empty();
+        if derived || union {
             unqualify(&mut expr);
         }
         let selection = Expr(ExprKind::Aggregate(aggregate, Box::new(expr))).alias("aggregate");

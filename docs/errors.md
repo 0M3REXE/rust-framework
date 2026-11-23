@@ -66,6 +66,20 @@ pub async fn show(Params(id): Params<i64>) -> laravel::Result<Json<User>> {
 
 If the database query fails, `find_or_fail` returns a `500` error. If no user matches the given ID, it returns a `404` because `ModelNotFound` carries a [status of `404`](#errors-with-their-own-status).
 
+When you want to return a one-off error without defining a custom error type, create one from a message with `laravel::Error::msg`:
+
+```rust
+pub fn header_row(contents: &str) -> laravel::Result<&str> {
+    let Some(header) = contents.lines().next() else {
+        return Err(laravel::Error::msg("the import file has no header row"));
+    };
+
+    Ok(header)
+}
+```
+
+Laravel treats this error as a `500` [failure](#failures-and-expected-outcomes), logging the message while showing `"Server Error"` to users outside debug mode. If you want the message returned to the client instead, use `laravel::abort_with(500, message)`.
+
 <a name="defining-your-own-errors"></a>
 ### Defining your own errors
 

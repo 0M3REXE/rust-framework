@@ -114,6 +114,14 @@ fn filters_order_and_limit_compile_for_sqlite() {
     );
     assert_sql(
         &sqlite()
+            .table("threads")
+            .latest(db::raw!("coalesce(last_reply_at, created_at)"))
+            .oldest(col("id")),
+        r#"select * from `threads` order by coalesce(last_reply_at, created_at) desc, `id` asc"#,
+        &[],
+    );
+    assert_sql(
+        &sqlite()
             .table("users")
             .order_by(col("created_at").desc())
             .unordered()
@@ -193,6 +201,12 @@ fn conditions_group_with_sql_precedence() {
         &users().filter(a() | (b() & !c())),
         r#"select * from `users` where `a` = ? or (`b` = ? and not (`c` = ?))"#,
         &[value(1), value(2), value(3)],
+    );
+    let views = 5_i64;
+    assert_sql(
+        &users().filter((db::raw!("views > {views}") | !db::raw!("hidden")) & a()),
+        r#"select * from `users` where ((views > ?) or not (hidden)) and `a` = ?"#,
+        &[value(5_i64), value(1)],
     );
     let mut combined = a() | db::raw!("b = 2");
     combined &= col("active");
@@ -366,7 +380,7 @@ fn subquery_bindings_follow_their_placeholders_across_clauses() {
         .select(["followed_id"])
         .filter(col("follower_id").eq(7_i64));
     let comments = db::table("comments").select(["post_id"]).filter(col("spam").eq(false));
-    let query = postgres()
+    let posts = postgres()
         .table("posts")
         .join(
             "users",
@@ -376,8 +390,8 @@ fn subquery_bindings_follow_their_placeholders_across_clauses() {
         .filter(col("posts.user_id").is_in(following))
         .filter(col("posts.votes").gt(10_i64))
         .group_by(["posts.id"])
-        .having(col("*").count().gt(2_i64))
-        .union(db::table("archived_posts").filter(col("year").eq(2020_i64)))
+        .having(col("*").count().gt(2_i64));
+    let query = db::union([posts, db::table("archived_posts").filter(col("year").eq(2020_i64))])
         .order_by(col("votes").desc())
         .limit(5);
 
@@ -529,7 +543,7 @@ fn locks_follow_each_dialect_and_sqlite_omits_them() {
         &[value(1_i64)],
     );
     assert_error(
-        &accounts(postgres()).union(db::table("accounts")).lock_for_update(),
+        &db::union([accounts(postgres()), db::table("accounts")]).lock_for_update(),
         "a query with a `union` can't lock rows",
     );
 }
@@ -539,23 +553,34 @@ fn sqlite_unions_select_from_each_member() {
     let names = |id: i64| db::table("users").select(["name"]).filter(col("id").eq(id));
 
     assert_sql(
-        &sqlite()
-            .table("users")
-            .select(["name"])
-            .filter(col("id").eq(1_i64))
-            .union(names(2)),
+        &db::union([
+            sqlite().table("users").select(["name"]).filter(col("id").eq(1_i64)),
+            names(2),
+        ]),
         r#"select * from (select `name` from `users` where `id` = ?) union select * from (select `name` from `users` where `id` = ?)"#,
         &[value(1_i64), value(2_i64)],
     );
     assert_sql(
-        &sqlite()
-            .table("users")
-            .select(["name"])
-            .union_all(names(2))
-            .order_by("name")
-            .limit(5),
-        r#"select * from (select `name` from `users`) union all select * from (select `name` from `users` where `id` = ?) order by `name` asc limit 5"#,
+        &db::union_all([
+            sqlite().table("users").select(["name"]).order_by("id").limit(2),
+            names(2),
+        ])
+        .order_by("name")
+        .limit(5),
+        r#"select * from (select `name` from `users` order by `id` asc limit 2) union all select * from (select `name` from `users` where `id` = ?) order by `name` asc limit 5"#,
         &[value(2_i64)],
+    );
+    assert_sql(
+        &db::union([
+            sqlite().table("users").select(["name"]).filter(col("id").eq(1_i64)),
+            names(2),
+        ])
+        .filter(col("users.name").ne("Taylor")),
+        concat!(
+            r#"select * from (select * from (select `name` from `users` where `id` = ?) "#,
+            r#"union select * from (select `name` from `users` where `id` = ?)) as `users` where `users`.`name` <> ?"#,
+        ),
+        &[value(1_i64), value(2_i64), text("Taylor")],
     );
 }
 
@@ -563,13 +588,12 @@ fn sqlite_unions_select_from_each_member() {
 #[test]
 fn unions_parenthesize_members_on_postgres_and_mysql() {
     let build = |connection: AnyConnection| {
-        connection
-            .table("users")
-            .select(["name"])
-            .filter(col("id").eq(1_i64))
-            .union_all(db::table("admins").select(["name"]).limit(3))
-            .order_by("name")
-            .limit(5)
+        db::union_all([
+            connection.table("users").select(["name"]).filter(col("id").eq(1_i64)),
+            db::table("admins").select(["name"]).limit(3),
+        ])
+        .order_by("name")
+        .limit(5)
     };
 
     assert_sql(
@@ -760,33 +784,6 @@ async fn mariadb_upserts_read_the_new_values_with_values() {
 
 #[tokio::test]
 async fn reads_that_need_one_query_shape_fail_before_running() {
-    let union = sqlite().table("a").select(["x"]).union(db::table("b").select(["x"]));
-    assert_eq!(
-        union.pluck::<i64>("y").await.unwrap_err().to_string(),
-        "`pluck` can't select one column of a `union`; select it in each query"
-    );
-    assert_eq!(
-        union.find::<i64>(1).await.unwrap_err().to_string(),
-        "`find` can't filter a `union`; filter each query"
-    );
-    assert_eq!(
-        union
-            .chunk_by_id::<i64>(2, "x")
-            .try_next()
-            .await
-            .unwrap_err()
-            .to_string(),
-        "`chunk_by_id` can't filter a `union`; filter each query"
-    );
-    assert_eq!(
-        union
-            .lazy_by_id::<i64>(2, "x")
-            .try_next()
-            .await
-            .unwrap_err()
-            .to_string(),
-        "`chunk_by_id` can't filter a `union`; filter each query"
-    );
     assert_eq!(
         sqlite()
             .table("a")
@@ -851,13 +848,11 @@ async fn invalid_writes_fail_before_running() {
     );
     assert_eq!(
         error(
-            users
-                .clone()
-                .union(db::table("admins"))
+            db::union([users.clone(), db::table("admins")])
                 .update(values! { name: "b" })
                 .await
         ),
-        "`update` can't use `union`; filter with a subquery instead"
+        "`update` needs a table, not a subquery, a union, or raw SQL"
     );
     assert_eq!(
         error(users.insert_using([db::raw!("upper(name)")], db::table("people")).await),
@@ -1636,21 +1631,44 @@ async fn joins_and_unions() -> laravel::Result<()> {
         .await?;
     assert_eq!(authors.len(), 2);
 
-    let names = db::table("qb_users")
-        .select(["name"])
-        .filter(col("votes").gt(20))
-        .union(
-            db::table("qb_posts")
-                .select(["title as name"])
-                .filter(col("user_id").eq(2)),
-        )
-        .order_by("name");
+    let names = db::union([
+        db::table("qb_users").select(["name"]).filter(col("votes").gt(20)),
+        db::table("qb_posts")
+            .select(["title as name"])
+            .filter(col("user_id").eq(2)),
+    ])
+    .order_by("name");
     assert_eq!(names.get::<String>().await?, ["Abigail", "Queues", "Taylor Otwell"]);
     assert_eq!(
         names.pluck::<String>("name").await?,
         ["Abigail", "Queues", "Taylor Otwell"]
     );
     assert_eq!(names.count().await?, 3);
+    let most_votes = db::table("qb_users")
+        .select(["name"])
+        .order_by(col("votes").desc())
+        .order_by("id")
+        .limit(1);
+    let first_post = db::table("qb_posts").select(["title as name"]).order_by("id").limit(1);
+    let mut expected = most_votes.pluck::<String>("name").await?;
+    expected.extend(first_post.pluck::<String>("name").await?);
+    expected.sort();
+    let extremes = db::union_all([most_votes, first_post]).order_by("name");
+    assert_eq!(extremes.pluck::<String>("name").await?, expected);
+    assert_eq!(expected.len(), 2);
+    assert_eq!(
+        names
+            .clone()
+            .filter(col("qb_users.name").like("%a%"))
+            .pluck::<String>("name")
+            .await?,
+        ["Abigail", "Taylor Otwell"]
+    );
+    let union = db::union(Vec::<db::Builder>::new());
+    assert_eq!(
+        union.count().await.unwrap_err().to_string(),
+        "a `union` needs at least one query"
+    );
 
     let top_two = db::table("qb_users").order_by(col("qb_users.votes").desc()).limit(2);
     let votes: Vec<i64> = top_two.pluck("votes").await?;

@@ -19,6 +19,33 @@
 //! assert_eq!(doubled, [2, 4, 6]);
 //! # }
 //! ```
+//!
+//! Methods that stream rows, such as a query's `cursor` and `chunk_by_id`, return a
+//! [`BoxStream`], so a function that takes their stream can name its type:
+//!
+//! ```no_run
+//! use laravel::model::model;
+//! use laravel::stream::{BoxStream, TryStreamExt};
+//!
+//! #[model]
+//! pub struct Post {
+//!     pub id: i64,
+//!     pub title: String,
+//! }
+//!
+//! async fn titles(mut pages: BoxStream<'static, laravel::Result<Vec<Post>>>) -> laravel::Result<Vec<String>> {
+//!     let mut titles = Vec::new();
+//!     while let Some(page) = pages.try_next().await? {
+//!         titles.extend(page.into_iter().map(|post| post.title));
+//!     }
+//!
+//!     Ok(titles)
+//! }
+//!
+//! # async fn example() -> laravel::Result<()> {
+//! let titles = titles(Post::query().chunk_by_id(100)).await?;
+//! # Ok(()) }
+//! ```
 
 #[doc(inline)]
-pub use laravel_core::stream::{Stream, StreamExt, TryStreamExt, empty, iter, once};
+pub use laravel_core::stream::{BoxStream, Stream, StreamExt, TryStreamExt, empty, iter, once};

@@ -41,7 +41,8 @@ pub use self::backend::Backend;
 pub use self::builder::{
     Builder, Condition, Direction, Expr, InOrderOfColumn, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoRows,
     IntoSelections, IntoUpdates, MultipleRecordsFound, Order, OrderColumn, Raw, RecordNotFound, Search, Selection,
-    Source, Sql, Values, Vector, all, any, col, excluded, exists, expr, random, search, sub, table, vector,
+    Source, Sql, Values, Vector, all, any, col, excluded, exists, expr, random, search, sub, table, union, union_all,
+    vector,
 };
 pub(crate) use self::builder::{ColumnName, ExprKind, On, Requalify, SourceKind, row_number};
 pub(crate) use self::builder::{Creates, Entries, Loader, Timestamps};

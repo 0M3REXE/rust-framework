@@ -325,7 +325,7 @@ let mut order = create!(Order { total: usd(1500), refunded: (Money { amount: 0, 
 update!(order { refunded: usd(500) }).await?;
 ```
 
-`Order::total` exposes a typed column for each embedded field, so you can filter with `Order::total.amount.gt(1000)`, pluck a single column with `pluck(Order::total.currency)`, or compare the whole value with `Order::total.eq(&price)`. Updates only write the sub-columns that actually changed, and JSON serialization represents the field as a nested object (such as `"total": { "amount": 1500, "currency": "USD" }`).
+`Order::total` exposes a typed column for each embedded field, so you can filter with `Order::total.amount.gt(1000)`, pluck a single column with `pluck(Order::total.currency)`, or compare the whole value with `Order::total.eq(&price)` and `Order::total.ne(&price)`. Updates only write the sub-columns that actually changed, and JSON serialization represents the field as a nested object (such as `"total": { "amount": 1500, "currency": "USD" }`).
 
 <a name="retrieving-models"></a>
 ## Retrieving models
@@ -405,7 +405,7 @@ for comment in &post.comments {
 | Method | Columns | SQL |
 | --- | --- | --- |
 | `eq`, `ne`, `lt`, `le`, `gt`, `ge` | Every column | `=`, `<>`, `<`, `<=`, `>`, `>=` |
-| `is_in(values)` | Every column | `in (...)`. An empty list matches no rows |
+| `is_in(values)` | Every column | `in (...)`. An empty list matches no rows, and a [subquery](#comparing-with-subqueries) matches the rows it returns |
 | `between(low, high)` | Every column | `between ... and ...` |
 | `is_null()` | `Option<T>` columns | `is null` |
 | `like(pattern)` | `String` and `Option<String>` columns | `like`, where `%` and `_` are wildcards |
@@ -426,6 +426,28 @@ let posts = Post::query()
     .get()
     .await?;
 ```
+
+<a name="comparing-with-subqueries"></a>
+#### Comparing with subqueries
+
+Sometimes the value you want to compare against lives in another table. For example, you might list the posts written by anyone who has commented on a featured post, or the posts with more votes than the site's average. Rather than loading those values first, pass a `db::table` query that selects one column to `is_in` or to any comparison, and the database runs it as a subquery:
+
+```rust
+use laravel::db::{self, col};
+
+let commented = db::table("comments")
+    .join("posts", col("posts.id").eq(col("comments.post_id")))
+    .filter(col("posts.featured").eq(true))
+    .select(["comments.user_id"]);
+
+let posts = Post::query().filter(Post::user_id.is_in(commented)).get().await?;
+
+let average = db::table("posts").select([col("votes").avg()]);
+
+let popular = Post::query().filter(Post::votes.gt(average)).get().await?;
+```
+
+Because a model query always selects every column, pass a `db::table` query that selects a single column matching the model column's type.
 
 When you need a SQL condition that typed columns do not model, combine them with `db::raw!`:
 

@@ -2,10 +2,12 @@
 //! between dialects is a `match` on the driver.
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use super::expr::{
     Aggregate, Arithmetic, Case, ColumnName, ColumnRef, Comparison, Condition, ConditionKind, Escape, Expr, ExprKind,
     Function, JsonKey, JsonPath, List, Order, Raw, RawPart, Search, SearchMode, Source, SourceKind, Target, Values,
+    union_alias,
 };
 use super::{Direction, JoinKind, Lock, Select, Strength, Wait};
 use crate::Result;
@@ -182,19 +184,18 @@ enum Operand {
 
 impl Compiler<'_> {
     fn select(&mut self, query: &Select) -> Result<()> {
-        if query.lock.is_some() && !query.unions.is_empty() {
-            return Err(crate::error::fail("a query with a `union` can't lock rows"));
-        }
-        if query.unions.is_empty() {
-            self.select_body(query)?;
-        } else {
-            self.union_member(|compiler| compiler.select_body(query))?;
-            for union in &query.unions {
-                self.sql.push_str(if union.all { " union all " } else { " union " });
-                self.union_member(|compiler| compiler.select(&union.query))?;
+        let union = match &query.from.0 {
+            SourceKind::Union { .. } if query.lock.is_some() => {
+                return Err(crate::error::fail("a query with a `union` can't lock rows"));
             }
+            SourceKind::Union { all, queries } if query.only_reads_from() => Some((*all, queries)),
+            _ => None,
+        };
+        match union {
+            Some((all, queries)) => self.union(all, queries)?,
+            None => self.select_body(query)?,
         }
-        self.order_by(&query.order_by, !query.unions.is_empty())?;
+        self.order_by(&query.order_by, union.is_some())?;
         self.limit_offset(query.limit, query.offset);
         if let Some(lock) = query.lock {
             self.lock(lock);
@@ -203,7 +204,20 @@ impl Compiler<'_> {
         Ok(())
     }
 
-    /// Everything up to `having`. Ordering, limits, and locks apply to a whole union.
+    /// The union's queries, each with its own ordering and limit.
+    fn union(&mut self, all: bool, queries: &[Arc<Select>]) -> Result<()> {
+        if queries.is_empty() {
+            return Err(crate::error::fail("a `union` needs at least one query"));
+        }
+        for (index, query) in queries.iter().enumerate() {
+            self.separator(index, if all { " union all " } else { " union " });
+            self.union_member(|compiler| compiler.select(query))?;
+        }
+
+        Ok(())
+    }
+
+    /// Everything up to `having`.
     fn select_body(&mut self, query: &Select) -> Result<()> {
         self.sql
             .push_str(if query.distinct { "select distinct " } else { "select " });
@@ -339,6 +353,12 @@ impl Compiler<'_> {
                 self.select(query)?;
                 self.sql.push_str(") as ");
                 self.identifier(alias);
+            }
+            SourceKind::Union { all, queries } => {
+                self.sql.push('(');
+                self.union(*all, queries)?;
+                self.sql.push_str(") as ");
+                self.identifier(union_alias(queries));
             }
             SourceKind::Raw(raw) => self.raw(raw)?,
         }
@@ -1452,7 +1472,7 @@ impl Compiler<'_> {
         } = &source.0
         else {
             return Err(crate::error::fail(format!(
-                "`{statement}` needs a table, not a subquery or raw SQL"
+                "`{statement}` needs a table, not a subquery, a union, or raw SQL"
             )));
         };
         self.sql.push_str(&name.quoted(self.driver));
@@ -1611,7 +1631,6 @@ fn single_table(statement: &str, query: &Select) -> Result<()> {
     let clause = [
         (!query.joins.is_empty(), "a join"),
         (!query.having.is_empty(), "`having`"),
-        (!query.unions.is_empty(), "`union`"),
         (!query.order_by.is_empty(), "`order_by`"),
         (query.limit.is_some(), "`limit`"),
         (query.offset.is_some(), "`offset`"),

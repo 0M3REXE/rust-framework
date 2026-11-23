@@ -456,8 +456,10 @@ impl Requalify<'_> {
         for selection in &mut query.columns {
             self.expr(&mut selection.expr);
         }
-        if let SourceKind::Subquery { query, .. } = &mut query.from.0 {
-            self.select(Arc::make_mut(query));
+        match &mut query.from.0 {
+            SourceKind::Subquery { query, .. } => self.select(Arc::make_mut(query)),
+            SourceKind::Union { queries, .. } => queries.iter_mut().for_each(|query| self.select(Arc::make_mut(query))),
+            SourceKind::Table { .. } | SourceKind::Raw(_) => {}
         }
         for join in &mut query.joins {
             if let SourceKind::Subquery { query, .. } = &mut join.source.0 {
@@ -471,9 +473,6 @@ impl Requalify<'_> {
         query.group_by.iter_mut().for_each(|expr| self.expr(expr));
         query.having.iter_mut().for_each(|condition| self.condition(condition));
         query.order_by.iter_mut().for_each(|order| self.expr(&mut order.expr));
-        for union in &mut query.unions {
-            self.select(Arc::make_mut(&mut union.query));
-        }
     }
 
     fn column(&self, column: &mut ColumnRef) {
@@ -1125,7 +1124,8 @@ impl From<Raw> for Expr {
 ///
 /// Combine conditions with `&` for and, `|` for or, and `!` for not. The operators group as SQL
 /// does, so `a & b | c` means `(a and b) or c`. The right side of `&` and `|` may also be a
-/// boolean expression or raw SQL, such as `col("active")` or `db::raw!(..)`.
+/// boolean expression or raw SQL, such as `col("active")` or `db::raw!(..)`, and raw SQL may also
+/// come first, as in `db::raw!("views > {views}") & col("votes").gt(5)`.
 ///
 /// `filter`, `having`, [`any`], and [`all`] also take an `Option<Condition>`. A `None` adds no
 /// condition, so optional filters need no branching.
@@ -1391,6 +1391,30 @@ impl From<Raw> for Condition {
     }
 }
 
+impl<T: Into<Condition>> std::ops::BitAnd<T> for Raw {
+    type Output = Condition;
+
+    fn bitand(self, rhs: T) -> Condition {
+        Condition::from(self) & rhs
+    }
+}
+
+impl<T: Into<Condition>> std::ops::BitOr<T> for Raw {
+    type Output = Condition;
+
+    fn bitor(self, rhs: T) -> Condition {
+        Condition::from(self) | rhs
+    }
+}
+
+impl std::ops::Not for Raw {
+    type Output = Condition;
+
+    fn not(self) -> Condition {
+        !Condition::from(self)
+    }
+}
+
 /// Raw SQL with its bound values, which [`db::raw!`](crate::db::raw) returns.
 #[derive(Clone, Debug)]
 pub struct Raw {
@@ -1597,8 +1621,9 @@ untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 
 /// A column that [`latest`](Builder::latest) and [`oldest`](Builder::oldest) order by.
 ///
-/// On a [`db::table`](super::table) query, the column is a name. On a model query, it is a column
-/// of the query's model, such as `Post::created_at`. The query of a `#[belongs_to_many]`
+/// On a [`db::table`](super::table) query, the column is a name or an expression, as
+/// [`order_by`](Builder::order_by) takes. On a model query, it is a column of the query's model,
+/// such as `Post::created_at`. The query of a `#[belongs_to_many]`
 /// relation's related models also accepts a column of its [`JoinRow`](crate::model::JoinRow),
 /// such as `Membership::created_at`.
 ///
@@ -1608,6 +1633,7 @@ untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 /// use laravel::db;
 ///
 /// let events = db::table("events").latest("created_at");
+/// let active = db::table("posts").latest(db::raw!("coalesce(updated_at, created_at)"));
 /// let posts = Post::query().latest(Post::created_at);
 /// ```
 ///
@@ -1620,7 +1646,7 @@ untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't order this query by recency",
-    label = "expected a column of the query's model or of a join row, or a column name on a `db::table` query",
+    label = "expected a column of the query's model or of a join row, or a column name or expression on a `db::table` query",
     note = "on a model query, pass the model's column, such as `Post::created_at`"
 )]
 pub trait OrderColumn<M> {
@@ -1628,17 +1654,17 @@ pub trait OrderColumn<M> {
     fn __order(self, direction: Direction) -> Order;
 }
 
-impl OrderColumn<()> for &str {
-    fn __order(self, direction: Direction) -> Order {
-        col(self).order(direction)
-    }
+macro_rules! untyped_order_columns {
+    ($($column:ty),*) => { $(
+        impl OrderColumn<()> for $column {
+            fn __order(self, direction: Direction) -> Order {
+                self.into_column().order(direction)
+            }
+        }
+    )* };
 }
 
-impl OrderColumn<()> for String {
-    fn __order(self, direction: Direction) -> Order {
-        col(self).order(direction)
-    }
-}
+untyped_order_columns!(&str, String, Expr, Raw);
 
 /// A type that [`Expr::is_in`] accepts as its list, which may be a collection of values or a
 /// query.
@@ -1872,15 +1898,39 @@ impl From<Raw> for Order {
 }
 
 /// A table that a query reads from or joins. It may be a table name with an optional alias, such
-/// as `"users as u"`, a subquery from [`sub`](crate::db::sub), or raw SQL.
+/// as `"users as u"`, a subquery from [`sub`](crate::db::sub), or raw SQL. A query from
+/// [`union`](crate::db::union) reads from the rows of its queries.
 #[derive(Clone, Debug)]
 pub struct Source(pub(crate) SourceKind);
 
 #[derive(Clone, Debug)]
 pub(crate) enum SourceKind {
-    Table { name: TableName, alias: Option<String> },
-    Subquery { query: Arc<Select>, alias: String },
+    Table {
+        name: TableName,
+        alias: Option<String>,
+    },
+    Subquery {
+        query: Arc<Select>,
+        alias: String,
+    },
+    /// The rows of `queries`, which [`union`](crate::db::union) and
+    /// [`union_all`](crate::db::union_all) build. Each query keeps its own clauses.
+    Union {
+        all: bool,
+        queries: Vec<Arc<Select>>,
+    },
     Raw(Raw),
+}
+
+/// The name a union reads under as a derived table: its first query's table, so that the first
+/// query's qualified columns, such as a model's `"songs"."plays"`, still name its columns.
+pub(crate) fn union_alias(queries: &[Arc<Select>]) -> &str {
+    match queries.first().map(|query| &query.from.0) {
+        Some(SourceKind::Table { alias: Some(alias), .. } | SourceKind::Subquery { alias, .. }) => alias,
+        Some(SourceKind::Table { name, alias: None }) => &name.name,
+        Some(SourceKind::Union { queries, .. }) => union_alias(queries),
+        Some(SourceKind::Raw(_)) | None => "union",
+    }
 }
 
 impl From<&str> for Source {

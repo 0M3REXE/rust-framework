@@ -225,7 +225,7 @@ pub mod __route_field {
 
     use super::{Column, Model};
     use crate::Result;
-    use crate::db::{Condition, IntoExpr};
+    use crate::db::{Condition, Decode, IntoExpr};
     use crate::routing::__Parameter;
     use crate::url::RouteParam;
 
@@ -241,7 +241,7 @@ pub mod __route_field {
     impl<M, T> Routable<M> for Field<M, T>
     where
         M: Model,
-        T: DeserializeOwned + IntoExpr + RouteParam + Clone + Send + Sync + 'static,
+        T: DeserializeOwned + IntoExpr + Decode + RouteParam + Clone + Send + Sync + 'static,
     {
         fn condition(&self, field: &str, param: &__Parameter) -> Result<Condition> {
             let value: T = crate::routing::parse_params(&[(param.name.clone(), param.value.clone())], |error| {

@@ -102,6 +102,14 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             {
                 #(self.#idents.eq(::core::clone::Clone::clone(&value.#idents)))&*
             }
+
+            /// Build the condition that some column doesn't equal the matching field of `value`.
+            ///
+            /// The condition matches the same rows as `!self.eq(value)`, including rows with NULL
+            /// columns.
+            #vis fn ne(self, value: &#name) -> ::laravel::db::Condition {
+                #(self.#idents.ne(::core::clone::Clone::clone(&value.#idents)))|*
+            }
         }
 
         impl<M: 'static> #laravel::ColumnsOf<M> for #columns<M> {

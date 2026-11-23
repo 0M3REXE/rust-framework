@@ -79,11 +79,12 @@ async fn aggregates_of_a_union_read_its_rows_when_its_first_query_is_grouped(app
                 .select(("status", col("total").sum().alias("revenue")))
                 .group_by(["status"])
         };
-        let union = per_status().union_all(
+        let union = db::union_all([
+            per_status(),
             db::table("orders")
                 .select(["status", "total"])
                 .filter(col("total").lt(50)),
-        );
+        ]);
 
         assert_eq!(union.count().await?, 3);
         assert_eq!(union.sum::<i64>("revenue").await?, Some(530));
@@ -98,8 +99,49 @@ async fn aggregates_of_a_union_read_its_rows_when_its_first_query_is_grouped(app
     .await
 }
 
+async fn aggregates_of_a_union_read_columns_any_member_qualifies(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        orders().await?;
+        let union = db::union_all([
+            db::table("orders as paid")
+                .select(["paid.total"])
+                .filter(col("paid.status").eq("paid")),
+            db::table("orders as refunded")
+                .select(["refunded.total"])
+                .filter(col("refunded.status").eq("refunded")),
+        ]);
+
+        assert_eq!(union.sum::<i64>("refunded.total").await?, Some(490));
+        assert_eq!(union.max::<i64>(col("paid.total") * 2).await?, Some(500));
+
+        Ok(())
+    })
+    .await
+}
+
+async fn queries_order_by_a_subquerys_value(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        orders().await?;
+        let peers = || {
+            db::table("orders as peers")
+                .select([col("*").count()])
+                .filter(col("peers.status").eq(col("orders.status")))
+        };
+
+        let rarest_first = db::table("orders").order_by(peers().asc()).order_by(col("id").desc());
+        assert_eq!(rarest_first.pluck::<i64>("id").await?, [3, 4, 2, 1]);
+        let commonest_first = db::table("orders").order_by(peers().desc()).order_by("id");
+        assert_eq!(commonest_first.pluck::<i64>("id").await?, [1, 2, 4, 3]);
+
+        Ok(())
+    })
+    .await
+}
+
 on_each_database! {
     count_reads_the_rows_a_query_with_having_but_no_grouping_returns => "omega_aggregates_having",
     aggregates_of_derived_queries_read_qualified_columns_inside_expressions => "omega_aggregates_derived",
     aggregates_of_a_union_read_its_rows_when_its_first_query_is_grouped => "omega_aggregates_union",
+    aggregates_of_a_union_read_columns_any_member_qualifies => "omega_aggregates_union_qualified",
+    queries_order_by_a_subquerys_value => "omega_aggregates_subquery_order",
 }
