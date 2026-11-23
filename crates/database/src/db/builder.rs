@@ -451,9 +451,9 @@ impl<M> Builder<M> {
 
     /// Order the rows by `column`, newest first.
     ///
-    /// On a [`db::table`](super::table) query, `column` is a column name. On a model query, it is
-    /// a column of the model or of a join row, such as `Post::created_at`, as [`OrderColumn`]
-    /// describes. Each call adds to the existing ordering, as [`order_by`](Self::order_by) does.
+    /// On a [`db::table`](super::table) query, `column` is a column name or an expression, such as
+    /// `col(..)` or `db::raw!(..)`. On a model query, it is a column of the model or of a join row,
+    /// such as `Post::created_at`, as [`OrderColumn`] describes. Each call adds to the existing ordering, as [`order_by`](Self::order_by) does.
     ///
     /// ```no_run
     /// # use laravel::model::model;

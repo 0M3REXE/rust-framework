@@ -114,6 +114,14 @@ fn filters_order_and_limit_compile_for_sqlite() {
     );
     assert_sql(
         &sqlite()
+            .table("threads")
+            .latest(db::raw!("coalesce(last_reply_at, created_at)"))
+            .oldest(col("id")),
+        r#"select * from `threads` order by coalesce(last_reply_at, created_at) desc, `id` asc"#,
+        &[],
+    );
+    assert_sql(
+        &sqlite()
             .table("users")
             .order_by(col("created_at").desc())
             .unordered()

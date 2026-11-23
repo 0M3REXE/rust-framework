@@ -536,6 +536,12 @@ db::table("users").order_by(col("created_at").desc()).order_by("name");
 db::table("logins").latest("created_at").limit(10);
 ```
 
+Like `order_by`, `latest` and `oldest` also take an expression. For example, a forum might list its threads by their last activity, which is the time of the latest reply, or the time the thread started when nobody has replied yet:
+
+```rust
+db::table("threads").latest(db::raw!("coalesce(last_reply_at, created_at)"));
+```
+
 To sort rows by a list of values in an order you choose, such as ticket statuses in the order your support team works through them, use `in_order_of`. Rows whose value isn't in the list come last. The values may be strings, numbers, or `db::Enum` enums:
 
 ```rust

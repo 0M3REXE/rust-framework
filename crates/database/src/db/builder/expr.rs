@@ -1622,8 +1622,9 @@ untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 
 /// A column that [`latest`](Builder::latest) and [`oldest`](Builder::oldest) order by.
 ///
-/// On a [`db::table`](super::table) query, the column is a name. On a model query, it is a column
-/// of the query's model, such as `Post::created_at`. The query of a `#[belongs_to_many]`
+/// On a [`db::table`](super::table) query, the column is a name or an expression, as
+/// [`order_by`](Builder::order_by) takes. On a model query, it is a column of the query's model,
+/// such as `Post::created_at`. The query of a `#[belongs_to_many]`
 /// relation's related models also accepts a column of its [`JoinRow`](crate::model::JoinRow),
 /// such as `Membership::created_at`.
 ///
@@ -1633,6 +1634,7 @@ untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 /// use laravel::db;
 ///
 /// let events = db::table("events").latest("created_at");
+/// let active = db::table("posts").latest(db::raw!("coalesce(updated_at, created_at)"));
 /// let posts = Post::query().latest(Post::created_at);
 /// ```
 ///
@@ -1645,7 +1647,7 @@ untyped_in_order_of_columns!(&str, String, &String, Expr, Raw);
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't order this query by recency",
-    label = "expected a column of the query's model or of a join row, or a column name on a `db::table` query",
+    label = "expected a column of the query's model or of a join row, or a column name or expression on a `db::table` query",
     note = "on a model query, pass the model's column, such as `Post::created_at`"
 )]
 pub trait OrderColumn<M> {
@@ -1653,17 +1655,17 @@ pub trait OrderColumn<M> {
     fn __order(self, direction: Direction) -> Order;
 }
 
-impl OrderColumn<()> for &str {
-    fn __order(self, direction: Direction) -> Order {
-        col(self).order(direction)
-    }
+macro_rules! untyped_order_columns {
+    ($($column:ty),*) => { $(
+        impl OrderColumn<()> for $column {
+            fn __order(self, direction: Direction) -> Order {
+                self.into_column().order(direction)
+            }
+        }
+    )* };
 }
 
-impl OrderColumn<()> for String {
-    fn __order(self, direction: Direction) -> Order {
-        col(self).order(direction)
-    }
-}
+untyped_order_columns!(&str, String, Expr, Raw);
 
 /// A type that [`Expr::is_in`] accepts as its list, which may be a collection of values or a
 /// query.
