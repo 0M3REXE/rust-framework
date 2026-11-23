@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use super::Model;
 use crate::db::{
-    Condition, Decode, Direction, Expr, InOrderOfColumn, IntoColumn, IntoExpr, Order, OrderColumn, Selection, col,
+    Builder, Condition, Decode, Direction, Expr, InOrderOfColumn, IntoColumn, IntoExpr, Order, OrderColumn, Selection,
+    col,
 };
 use crate::time::{Timestamp, ZonedDateTime};
 
@@ -46,6 +47,41 @@ use crate::time::{Timestamp, ZonedDateTime};
 /// # use laravel::model::model;
 /// # #[model] pub struct User { pub id: i64 }
 /// let condition = User::id.eq("x");
+/// ```
+///
+/// A comparison or `is_in` also accepts a `db::table` query that selects one column, which runs as
+/// a subquery:
+///
+/// ```no_run
+/// # async fn example() -> laravel::Result<()> {
+/// # use laravel::model::model;
+/// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub votes: i64 }
+/// use laravel::db::{self, col};
+///
+/// let active = db::table("users").filter(col("active").eq(true)).select(["id"]);
+/// let average = db::table("posts").select([col("votes").avg()]);
+///
+/// let posts = Post::query()
+///     .filter(Post::user_id.is_in(active) & Post::votes.gt(average))
+///     .get()
+///     .await?;
+/// # Ok(()) }
+/// ```
+///
+/// A model query selects every column, so it isn't a subquery:
+///
+/// ```compile_fail
+/// # use laravel::model::model;
+/// # #[model] pub struct User { pub id: i64 }
+/// let condition = User::id.is_in(User::query());
+/// ```
+///
+/// A list of another type doesn't compile either:
+///
+/// ```compile_fail
+/// # use laravel::model::model;
+/// # #[model] pub struct User { pub id: i64 }
+/// let condition = User::id.is_in(["x"]);
 /// ```
 ///
 /// Only a column of an `Option` type has `is_null`:
@@ -163,10 +199,10 @@ impl<M, T> Column<M, T> {
         self.expr().ge(value.into_expr())
     }
 
-    /// Matches rows where the column equals one of `values`. An empty list matches no rows.
-    pub fn is_in(self, values: impl IntoIterator<Item: ComparableTo<T>>) -> Condition {
-        let values: Vec<Expr> = values.into_iter().map(IntoExpr::into_expr).collect();
-        self.expr().is_in(values)
+    /// Matches rows where the column equals one of `values`, or one of the rows of a `db::table`
+    /// subquery. An empty list matches no rows.
+    pub fn is_in(self, values: impl ComparableList<T>) -> Condition {
+        values.__in(self.expr())
     }
 
     /// Matches rows where the column is between `low` and `high`, including both ends.
@@ -409,7 +445,8 @@ impl<M, T> From<Column<M, T>> for Selection {
 
 /// A value that a column of type `T` can be compared with.
 ///
-/// Every column compares with a `T`, a reference to a `T`, or another column of type `T`. A
+/// Every column compares with a `T`, a reference to a `T`, another column of type `T`, or a
+/// `db::table` query that selects one column. A
 /// column of `Option<T>` also compares with a `T` and with `None`. Text columns accept `&str`,
 /// integer columns accept any integer type, and `Timestamp` columns accept a `ZonedDateTime`,
 /// such as `laravel::now()`.
@@ -427,7 +464,9 @@ pub trait ComparableTo<T>: IntoExpr {
     }
 }
 
-impl<T: IntoExpr + Clone> ComparableTo<T> for T {
+// `Decode` holds for every column type and not for `Builder`, which lets a subquery compare with
+// every column.
+impl<T: IntoExpr + Clone + Decode> ComparableTo<T> for T {
     fn __typed(&self) -> Option<T> {
         Some(self.clone())
     }
@@ -442,7 +481,7 @@ where
     }
 }
 
-impl<T: IntoExpr + Clone> ComparableTo<Option<T>> for T {
+impl<T: IntoExpr + Clone + Decode> ComparableTo<Option<T>> for T {
     fn __typed(&self) -> Option<Option<T>> {
         Some(Some(self.clone()))
     }
@@ -469,6 +508,31 @@ impl ComparableTo<Option<String>> for &str {
     }
 }
 
+/// What a column's [`is_in`](Column::is_in) accepts: a list of values that the column can be
+/// [compared with](ComparableTo), or a `db::table` query that selects one column.
+#[diagnostic::on_unimplemented(
+    message = "a `{T}` column's `is_in` can't take `{Self}`",
+    label = "expected a list of values of the column's type, or a `db::table` query",
+    note = "pass an array, a `Vec`, or another iterator of the column's values, or a `db::table` query that selects one column"
+)]
+pub trait ComparableList<T> {
+    #[doc(hidden)]
+    fn __in(self, column: Expr) -> Condition;
+}
+
+impl<T, I: IntoIterator<Item: ComparableTo<T>>> ComparableList<T> for I {
+    fn __in(self, column: Expr) -> Condition {
+        let values: Vec<Expr> = self.into_iter().map(IntoExpr::into_expr).collect();
+        column.is_in(values)
+    }
+}
+
+impl<T> ComparableList<T> for Builder {
+    fn __in(self, column: Expr) -> Condition {
+        column.is_in(self)
+    }
+}
+
 /// Lets a `ZonedDateTime`, such as `laravel::now()`, compare with a `Timestamp` column as an
 /// instant.
 macro_rules! comparable_zoned {
@@ -490,6 +554,10 @@ macro_rules! comparable_zoned {
 comparable_zoned!(ZonedDateTime, &ZonedDateTime);
 
 impl<N, T> ComparableTo<T> for Column<N, T> {}
+
+/// A `db::table` query that selects one column, as a subquery. The database, not the compiler,
+/// checks the column's type.
+impl<T> ComparableTo<T> for Builder {}
 
 impl<N, T> ComparableTo<Option<T>> for Column<N, T> {}
 

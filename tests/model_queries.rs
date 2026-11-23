@@ -40,6 +40,23 @@ async fn create_songs() -> laravel::Result<Vec<i64>> {
     Ok(ids)
 }
 
+async fn typed_columns_compare_with_subqueries(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        create_songs().await?;
+        let titles = |condition| Song::query().filter(condition).order_by(Song::id).pluck(Song::title);
+
+        let quiet = db::table("songs").filter(db::col("plays").lt(10)).select(["id"]);
+        assert_eq!(titles(Song::id.is_in(quiet)).await?, ["One", "Three"]);
+        let average = db::table("songs").select([db::col("plays").avg()]);
+        assert_eq!(titles(Song::plays.gt(average)).await?, ["Two", "Four"]);
+        let most = db::table("songs").select([db::col("plays").max()]);
+        assert_eq!(titles(Song::plays.eq(most)).await?, ["Four"]);
+
+        Ok(())
+    })
+    .await
+}
+
 /// The ordering of a union applies to its combined rows, where a typed column's table no longer exists.
 async fn unions_of_model_queries_order_by_typed_columns(app: Application) -> laravel::Result<()> {
     app.scope(async || {
@@ -122,6 +139,7 @@ async fn grouped_model_queries_check_existence(app: Application) -> laravel::Res
 }
 
 on_each_database! {
+    typed_columns_compare_with_subqueries => "omega_model_subqueries",
     grouped_model_queries_check_existence => "omega_model_grouped_exists",
     unions_of_model_queries_order_by_typed_columns => "omega_model_union_orders",
 }

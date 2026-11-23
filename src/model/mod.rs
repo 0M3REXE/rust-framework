@@ -53,7 +53,7 @@ pub use laravel_database::model::{
 };
 #[doc(inline)]
 pub use laravel_database::model::{
-    BelongsTo, BelongsToMany, Change, Changes, ChildrenQuery, Column, Columns, ComparableTo, CreateMany, Created,
+    BelongsTo, BelongsToMany, Change, Changes, ChildrenQuery, Column, Columns, ComparableList, ComparableTo, CreateMany, Created,
     Deleted, Draft, Eager, Factory, FakeInteger, Faker, Field, Fill, FillValue, FindOrCreate, ForMorph, ForParent,
     ForeignKey, FoundOrCreated, HasMany, HasManyThrough, HasOne, HasOneThrough, Hooks, IntoAggregate, IntoChildren,
     IntoCount, IntoCreate, IntoEager, IntoHas, IntoJoinValue, IntoKeys, IntoModels, IntoMorph, IntoMorphParent,
