@@ -389,6 +389,18 @@ let users = User::query().order_by(User::name).limit(10).get().await?;
 let posts = Post::query().filter(Post::user_id.is_in(users.keys())).get().await?;
 ```
 
+`pluck` and `value` also work on a [union](queries.md#unions) of model queries. For example, a moderation page might list the IDs of posts that are either heavily voted or never published. Laravel reads the column from the combined posts, after the union's ordering and limit:
+
+```rust
+let ids = db::union([
+    Post::query().filter(Post::votes.ge(100)),
+    Post::query().filter(Post::published_at.is_null()),
+])
+.order_by(Post::id)
+.pluck(Post::id)
+.await?;
+```
+
 Because hydrating a model requires every column, model queries always select all columns and do not expose `select` or `add_select`. To include computed values from related records, such as each post's comment count, use [`with_count` and other relationship aggregates](model-relationships.md#counting-related-rows). To select only a subset of columns into a custom struct, use [`db::table`](queries.md#retrieving-rows) instead.
 
 <a name="comparing-models"></a>

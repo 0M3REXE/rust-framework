@@ -409,8 +409,9 @@ impl<M: Model> Builder<M> {
 
     /// Returns one column of every matching row, as the column's type.
     ///
-    /// An `Option` column returns `None` for each NULL. A query of a `#[belongs_to_many]`
-    /// relation's related models may also pluck a column of the relation's
+    /// An `Option` column returns `None` for each NULL. On a union of model queries, the values come
+    /// from the combined rows, after the union's ordering, limit, and offset. A query of a
+    /// `#[belongs_to_many]` relation's related models may also pluck a column of the relation's
     /// [`JoinRow`](super::JoinRow), such as `Membership::expires_at`.
     ///
     /// ```no_run
@@ -456,7 +457,7 @@ impl<M: Model> Builder<M> {
         &self,
         column: Column<C, T>,
     ) -> BoxFuture<'static, Result<Option<T>>> {
-        let values = self.retyped::<()>().limit(1).pluck(column);
+        let values = self.clone().limit(1).pluck(column);
         Box::pin(async move { Ok(values.await?.into_iter().next()) })
     }
 

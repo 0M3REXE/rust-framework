@@ -57,6 +57,37 @@ async fn typed_columns_compare_with_subqueries(app: Application) -> laravel::Res
     .await
 }
 
+/// A union of model queries plucks from its combined rows, after its ordering, limit, and offset.
+async fn unions_of_model_queries_pluck_typed_columns(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        let ids = create_songs().await?;
+        let union = || {
+            db::union([
+                Song::query().filter(Song::plays.ge(50)),
+                Song::query().filter(Song::title.eq("Three")),
+            ])
+        };
+
+        let titles = union().order_by(Song::plays.desc()).pluck(Song::title).await?;
+        assert_eq!(titles, ["Four", "Two", "Three"]);
+        let plays = union().order_by(Song::id).offset(1).limit(1).pluck(Song::plays).await?;
+        assert_eq!(plays, [0]);
+        let first = union().order_by(Song::id.desc()).value(Song::id).await?;
+        assert_eq!(first, Some(ids[3]));
+        let repeated = db::union_all([
+            Song::query().filter(Song::plays.eq(5)),
+            Song::query().filter(Song::plays.lt(10)),
+        ])
+        .order_by(Song::id)
+            .pluck(Song::title)
+            .await?;
+        assert_eq!(repeated, ["One", "One", "Three"], "union_all keeps duplicate rows");
+
+        Ok(())
+    })
+    .await
+}
+
 /// The ordering of a union applies to its combined rows, where a typed column's table no longer exists.
 async fn unions_of_model_queries_order_by_typed_columns(app: Application) -> laravel::Result<()> {
     app.scope(async || {
@@ -140,6 +171,7 @@ async fn grouped_model_queries_check_existence(app: Application) -> laravel::Res
 
 on_each_database! {
     typed_columns_compare_with_subqueries => "omega_model_subqueries",
+    unions_of_model_queries_pluck_typed_columns => "omega_model_union_pluck",
     grouped_model_queries_check_existence => "omega_model_grouped_exists",
     unions_of_model_queries_order_by_typed_columns => "omega_model_union_orders",
 }
