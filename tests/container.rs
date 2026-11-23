@@ -855,6 +855,32 @@ async fn shared_trait_instances_are_injected_into_commands_listeners_and_schedul
 }
 
 #[tokio::test]
+async fn trait_contracts_are_injected_into_middleware_functions() {
+    #[laravel::http::middleware]
+    async fn number(store: Inject<dyn SequenceStore>, request: Request, next: Next) -> Response {
+        let number = store.next();
+        let mut response = next.run(request).await;
+        response.headers_mut().insert("x-sequence", HeaderValue::from(number));
+        response
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_services(|app| {
+            app.instance_as(Arc::new(AtomicSequence(AtomicUsize::new(7))) as Arc<dyn SequenceStore>);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/", || async { "ok" }).middleware(number);
+            });
+        })
+        .create();
+
+    app.get("/").await.assert_ok().assert_header("x-sequence", "7");
+    app.get("/").await.assert_ok().assert_header("x-sequence", "8");
+}
+
+#[tokio::test]
 async fn trait_factory_failures_preserve_their_error_type_and_contract_name() {
     let app = Application::configure()
         .replace_env(Env::default())

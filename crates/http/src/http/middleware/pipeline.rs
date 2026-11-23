@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use axum::response::IntoResponse;
 use axum::routing::{MethodRouter, Route};
+use futures_util::future::BoxFuture;
 use tower::{Layer as TowerLayer, Service};
 
 use super::limits::Limits;
@@ -54,14 +55,19 @@ pub trait Middleware: Send + Sync + 'static {
 /// Extract one of a middleware function's leading arguments from the request, as a handler's
 /// arguments are extracted. A rejection becomes the response, and the rest of the function doesn't
 /// run.
+///
+/// The future is boxed so the middleware's own future doesn't name `T`. Otherwise proving that
+/// future `Send` loses `T`'s lifetime bounds, and `Inject<dyn Trait>` fails with E0477.
 #[doc(hidden)]
-pub async fn __extract<T>(request: &mut Request) -> std::result::Result<T, Box<Response>>
+pub fn __extract<T>(request: &mut Request) -> BoxFuture<'_, std::result::Result<T, Box<Response>>>
 where
     T: axum::extract::FromRequestParts<()>,
 {
-    T::from_request_parts(request.parts_mut(), &())
-        .await
-        .map_err(|rejection| Box::new(Response::from_http(rejection.into_response())))
+    Box::pin(async move {
+        T::from_request_parts(request.parts_mut(), &())
+            .await
+            .map_err(|rejection| Box::new(Response::from_http(rejection.into_response())))
+    })
 }
 
 /// What a middleware function may return: a `Response`, or a `laravel::Result<Response>`.
