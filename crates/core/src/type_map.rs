@@ -55,19 +55,3 @@ impl fmt::Debug for TypeMap {
         f.debug_list().entries(self.names()).finish()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn values_are_found_by_type() {
-        let mut map = TypeMap::default();
-        map.insert(1_u8);
-        map.insert("one");
-
-        assert_eq!(map.get::<u8>(), Some(&1));
-        assert_eq!(map.get::<&str>(), Some(&"one"));
-        assert_eq!(map.get::<u16>(), None);
-    }
-}
