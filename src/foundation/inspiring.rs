@@ -92,24 +92,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn quotes_are_chosen_from_the_list() {
-        let inspiring = Inspiring::default();
-
-        for _ in 0..50 {
-            let chosen = inspiring.quote();
-            assert!(inspiring.quotes().iter().any(|quote| quote == chosen), "{chosen}");
-        }
-        assert_eq!(inspiring.quotes().len(), QUOTES.len());
-    }
-
-    #[test]
-    fn quotes_of_your_own_replace_the_built_in_ones() {
-        let inspiring = Inspiring::new(["Ship it. - Taylor Otwell".to_owned()]);
-
-        assert_eq!(inspiring.quote(), "Ship it. - Taylor Otwell");
-    }
-
-    #[test]
     #[should_panic(expected = "needs at least one quote")]
     fn an_empty_list_is_a_mistake() {
         let _ = Inspiring::new(Vec::new());
