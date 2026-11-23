@@ -139,21 +139,6 @@ async fn data_can_be_any_serialize_value() {
 }
 
 #[tokio::test]
-async fn displayed_values_are_escaped() {
-    let root = root(
-        "escape",
-        &[("resources/views/note.html", "<p title=\"{{ note }}\">{{ note }}</p>")],
-    );
-
-    let html = render(&root, view("note", data! { note => r#"<script>alert("hi")</script>"# }))
-        .await
-        .unwrap();
-
-    let escaped = "&lt;script&gt;alert(&quot;hi&quot;)&lt;/script&gt;";
-    assert_eq!(html, format!(r#"<p title="{escaped}">{escaped}</p>"#));
-}
-
-#[tokio::test]
 async fn fragments_render_their_block_alone_with_the_templates_imports_and_variables() {
     let root = root(
         "fragment-state",
@@ -722,14 +707,15 @@ async fn none_prints_nothing_and_booleans_print_as_in_html() {
 async fn the_escape_filter_escapes_as_printing_does() {
     let root = root(
         "escape-filter",
-        &[("resources/views/note.html", "{{ note|e }}|{{ note }}")],
+        &[("resources/views/note.html", r#"<p title="{{ note }}">{{ note|e }}</p>"#)],
     );
 
-    let html = render(&root, view("note", data! { note => "a/b's <c>" }))
+    let html = render(&root, view("note", data! { note => r#"a/b's "<c>""# }))
         .await
         .unwrap();
 
-    assert_eq!(html, "a/b&#039;s &lt;c&gt;|a/b&#039;s &lt;c&gt;");
+    let escaped = "a/b&#039;s &quot;&lt;c&gt;&quot;";
+    assert_eq!(html, format!(r#"<p title="{escaped}">{escaped}</p>"#));
 }
 
 #[tokio::test]
