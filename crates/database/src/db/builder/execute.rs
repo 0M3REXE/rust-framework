@@ -994,12 +994,7 @@ impl<M> Builder<M> {
             || query.limit.is_some()
             || query.offset.is_some();
         if derived {
-            // The derived table's columns have no table, so `scores.points` is `points` there...
-            match &mut expr.0 {
-                ExprKind::Column(column) => column.qualifiers.clear(),
-                ExprKind::Json(path) => path.column.qualifiers.clear(),
-                _ => {}
-            }
+            unqualify(&mut expr);
         }
         let selection = Expr(ExprKind::Aggregate(aggregate, Box::new(expr))).alias("aggregate");
         if derived {
@@ -1029,6 +1024,22 @@ impl<M> Builder<M> {
         query.order_by.clear();
         query.lock = None;
         query
+    }
+}
+
+/// Drop the tables from the columns of an aggregated expression, because a derived table's columns
+/// have no table: `scores.points` is `points` there. A subquery keeps its columns, which may name
+/// its own tables.
+fn unqualify(expr: &mut Expr) {
+    match &mut expr.0 {
+        ExprKind::Column(column) => column.qualifiers.clear(),
+        ExprKind::Json(path) => path.column.qualifiers.clear(),
+        ExprKind::Binary(left, _, right) => {
+            unqualify(left);
+            unqualify(right);
+        }
+        ExprKind::Function(_, inner) | ExprKind::JsonLength(inner) => unqualify(inner),
+        _ => {}
     }
 }
 

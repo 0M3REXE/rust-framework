@@ -51,6 +51,27 @@ async fn count_reads_the_rows_a_query_with_having_but_no_grouping_returns(app: A
     .await
 }
 
+async fn aggregates_of_derived_queries_read_qualified_columns_inside_expressions(
+    app: Application,
+) -> laravel::Result<()> {
+    app.scope(async || {
+        orders().await?;
+        let distinct = db::table("orders").select(["orders.total"]).distinct();
+
+        assert_eq!(distinct.sum::<i64>("orders.total").await?, Some(390));
+        assert_eq!(distinct.sum::<i64>(col("orders.total") * 2).await?, Some(780));
+        let first_two = db::table("orders").order_by("orders.id").limit(2);
+        assert_eq!(
+            first_two.max::<i64>(col("orders.total") - col("orders.id")).await?,
+            Some(248)
+        );
+
+        Ok(())
+    })
+    .await
+}
+
 on_each_database! {
     count_reads_the_rows_a_query_with_having_but_no_grouping_returns => "omega_aggregates_having",
+    aggregates_of_derived_queries_read_qualified_columns_inside_expressions => "omega_aggregates_derived",
 }
