@@ -145,16 +145,6 @@ async fn producers_send_chunks_in_the_requests_context() {
 }
 
 #[tokio::test]
-async fn a_failing_producer_is_reported_and_cuts_the_response_short() {
-    let reported = Arc::default();
-
-    let body = body_of(app(Arc::clone(&reported)), "/api/failing").await;
-
-    assert!(body.is_err(), "the client can tell: {body:?}");
-    assert_eq!(*reported.lock().unwrap(), ["the model went away"]);
-}
-
-#[tokio::test]
 async fn a_panicking_producer_is_reported_and_cuts_the_response_short() {
     let reported = Arc::default();
 
@@ -211,6 +201,9 @@ async fn json_streams_are_arrays_of_their_items() {
         .assert_json(serde_json::json!({ "users": [{ "name": "Taylor" }, { "name": "Abigail" }] }));
     app.get("/api/numbers").await.assert_json(serde_json::json!([1, 2, 3]));
     app.get("/api/nothing").await.assert_json(serde_json::json!([]));
+    app.get("/api/rows")
+        .await
+        .assert_exact_json(serde_json::json!({ "rows": [1, 2] }));
 }
 
 #[tokio::test]
@@ -226,30 +219,17 @@ async fn an_item_that_cant_be_serialized_breaks_the_json_stream() {
 }
 
 #[tokio::test]
-async fn fallible_json_streams_send_their_items() {
-    app(Arc::default())
-        .get("/api/rows")
-        .await
-        .assert_exact_json(serde_json::json!({ "rows": [1, 2] }));
-}
+async fn a_failing_producer_or_stream_is_reported_and_cuts_the_response_short() {
+    for (uri, message) in [
+        ("/api/failing", "the model went away"),
+        ("/api/failing-rows", "the connection dropped"),
+        ("/api/failing-export", "the export failed"),
+    ] {
+        let reported = Arc::default();
 
-#[tokio::test]
-async fn a_stream_error_is_reported_and_breaks_the_json_stream() {
-    let reported = Arc::default();
+        let body = body_of(app(Arc::clone(&reported)), uri).await;
 
-    let body = body_of(app(Arc::clone(&reported)), "/api/failing-rows").await;
-
-    assert!(body.is_err(), "{body:?}");
-    let reported = reported.lock().unwrap();
-    assert_eq!(*reported, ["the connection dropped"], "{reported:?}");
-}
-
-#[tokio::test]
-async fn a_stream_error_is_reported_and_breaks_the_download() {
-    let reported = Arc::default();
-
-    let body = body_of(app(Arc::clone(&reported)), "/api/failing-export").await;
-
-    assert!(body.is_err(), "{body:?}");
-    assert_eq!(*reported.lock().unwrap(), ["the export failed"]);
+        assert!(body.is_err(), "the client can tell {uri} failed: {body:?}");
+        assert_eq!(*reported.lock().unwrap(), [message]);
+    }
 }
