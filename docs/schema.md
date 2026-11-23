@@ -28,7 +28,7 @@
 
 Every database engine uses slightly different DDL syntax for `CREATE TABLE` and `ALTER TABLE`, so raw schema SQL written for PostgreSQL may fail against the SQLite database used in local tests. Laravel's schema builder lets you define tables, columns, and indexes once in Rust while generating database-specific SQL for PostgreSQL, MySQL, MariaDB, and SQLite.
 
-Most schema changes live inside [migrations](migrations.md). Call `schema()` on the migration transaction, define your changes, and `.await` them:
+Most schema changes live inside [migrations](migrations.md). You may call `schema()` on the migration's transaction to create or alter tables:
 
 ```rust
 // database/migrations/2026_10_27_143000_create_posts_table.rs
@@ -51,14 +51,14 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-The other examples on this page go in a migration's `migrate` function like this one, where `tx` is the migration's transaction. Each change runs when you `.await` it, so call `schema()` again for the next change:
+Each schema operation runs when you `.await` it, so call `tx.schema()` again for each additional statement inside your migration's `migrate` function:
 
 ```rust
 tx.schema().drop_if_exists("drafts").await?;
 tx.schema().rename("articles", "posts").await?;
 ```
 
-To see the SQL a change would run, call `to_sql()` on it instead of awaiting it.
+To inspect the SQL a schema operation will execute without running it, call `to_sql()` instead of awaiting it.
 
 <a name="tables"></a>
 ## Tables
@@ -66,7 +66,7 @@ To see the SQL a change would run, call `to_sql()` on it instead of awaiting it.
 <a name="creating-tables"></a>
 ### Creating tables
 
-`create` takes the table's name and a closure. The closure receives a `Blueprint`, and adds the table's columns, indexes, and constraints to it:
+To create a new database table, pass the table name and a closure to `create`. The closure receives a `Blueprint` instance that you may use to define the table's columns, indexes, and constraints:
 
 ```rust
 tx.schema()
@@ -82,7 +82,7 @@ tx.schema()
 <a name="changing-tables"></a>
 ### Changing tables
 
-To change a table that already exists, call `alter` with the same kind of closure. `alter` adds each column you define to the table, and methods such as `rename_column` and `drop_column` change what the table already has:
+To modify an existing table, call `alter` with the table name and a `Blueprint` closure. Defining columns inside `alter` adds them to the table, while methods such as `rename_column` and `drop_column` modify existing columns:
 
 ```rust
 tx.schema()
@@ -107,12 +107,12 @@ tx.schema().drop("articles").await?;
 tx.schema().drop_if_exists("drafts").await?;
 ```
 
-`drop` fails when the table doesn't exist, and `drop_if_exists` doesn't. A renamed table's indexes and foreign keys keep the names they had, such as `posts_user_id_foreign`, so drop them by those names afterward.
+Calling `drop` returns an error if the table does not exist, while `drop_if_exists` succeeds silently. Because renaming a table does not rename its existing indexes or foreign keys (such as `posts_user_id_foreign`), reference them by their original names if you drop them in a later migration.
 
 <a name="table-options"></a>
 ### Table options
 
-You may set these options in `create`. MySQL and MariaDB use all of them, and other databases ignore the options they don't support:
+You may configure these table options inside `create`. MySQL and MariaDB honor all of them, while other databases ignore options they do not support:
 
 | Method | Effect |
 | --- | --- |
@@ -128,7 +128,7 @@ You may set these options in `create`. MySQL and MariaDB use all of them, and ot
 <a name="column-types"></a>
 ### Column types
 
-Each column type is a blueprint method that takes the column's name:
+The schema builder provides methods for adding every common column type to your table blueprint. Unless noted with `()`, each method accepts the column's name:
 
 | Method | Column |
 | --- | --- |
@@ -156,7 +156,7 @@ Each column type is a blueprint method that takes the column's name:
 | `morphs`, `uuid_morphs`, `ulid_morphs`, and their `nullable_` forms | `{name}_type` and `{name}_id` columns with an index on both |
 | `remember_token()` | A nullable `remember_token` of 100 characters |
 
-Each column reads into the same Rust type on every database, in a [model](models.md) or a [`FromRow`](database.md#mapping-rows-to-structs) field:
+Each column decodes into the same Rust type across every supported database, whether you map it onto a [model](models.md) or a [`db::FromRow`](database.md#mapping-rows-to-structs) struct:
 
 | Columns | Rust type |
 | --- | --- |
@@ -176,7 +176,7 @@ Each column reads into the same Rust type on every database, in a [model](models
 | `ip_address` | `std::net::IpAddr` |
 | `vector` | `laravel::db::Vector` |
 
-A nullable column reads into an `Option` of its type.
+When a column is marked `.nullable()`, wrap its corresponding Rust field type in `Option<T>`.
 
 <a name="column-modifiers"></a>
 ### Column modifiers
@@ -245,7 +245,7 @@ A model reads a column's database default when you mark its field [`#[default]`]
 <a name="generated-columns"></a>
 ### Generated columns
 
-A generated column computes its value from other columns. Pass an expression built with `col`:
+Generated columns derive their values automatically from other columns in the same row. Pass an expression built with `col` to `stored_as` or `virtual_as`:
 
 ```rust
 use laravel::db::col;
@@ -260,12 +260,12 @@ tx.schema()
     .await?;
 ```
 
-`stored_as` computes the value when you write the row and stores it. `virtual_as` computes it each time you read the column, and needs version 18 or later on PostgreSQL.
+`stored_as` computes and persists the value whenever a row is inserted or updated. `virtual_as` computes the value on read and requires PostgreSQL 18 or later when used on PostgreSQL.
 
 <a name="changing-columns"></a>
 ### Changing columns
 
-To change an existing column, define it again in `alter` and end with `.change()`:
+To modify an existing column's type or attributes, redefine it inside `alter` and chain `.change()`:
 
 ```rust
 tx.schema()
@@ -275,9 +275,9 @@ tx.schema()
     .await?;
 ```
 
-The new definition replaces the old one, so list every modifier the column should keep. A `nullable` column that you don't mark `nullable` again becomes `not null`.
+Because `.change()` replaces the column's full definition, include every modifier the column should retain. Any modifier you omit is removed; for example, omitting `.nullable()` changes a nullable column back to `NOT NULL`.
 
-When the type changes on PostgreSQL, `.using` converts the existing values:
+When changing a column's type on PostgreSQL requires an explicit cast, chain `.using(...)` to convert existing values:
 
 ```rust
 use laravel::db;
@@ -299,7 +299,7 @@ tx.schema()
     .await?;
 ```
 
-`drop_column` takes one name or a list, and drops the indexes on those columns too. `drop_timestamps`, `drop_soft_deletes`, `drop_remember_token`, and `drop_morphs` drop the columns their counterparts add.
+`drop_column` accepts either a single column name or a list of names and automatically removes indexes associated with those columns. You may also use `drop_timestamps`, `drop_soft_deletes`, `drop_remember_token`, and `drop_morphs` to remove the columns created by their corresponding helper methods.
 
 <a name="indexes"></a>
 ## Indexes
@@ -307,7 +307,7 @@ tx.schema()
 <a name="creating-indexes"></a>
 ### Creating indexes
 
-An index lets the database find rows without reading the whole table, and a unique index also refuses a second row with the same value. Add an index on one column with a modifier, or on several columns with a blueprint method:
+Indexes let the database locate matching rows without scanning the entire table, and unique indexes also prevent duplicate values. You may attach an index to a single column with a column modifier, or define composite indexes across multiple columns on the blueprint:
 
 ```rust
 tx.schema()
@@ -337,18 +337,18 @@ Laravel generates index names using the convention `{table}_{columns}_{kind}`, s
 table.unique(["team_id", "email"]).name("users_team_email_unique");
 ```
 
-`.algorithm(..)` picks the kind of index, such as `gin` for a PostgreSQL `jsonb` column:
+To choose a specific index algorithm, such as `gin` for a PostgreSQL `jsonb` column, chain `.algorithm(..)`:
 
 ```rust
 table.index("attributes").algorithm("gin");
 ```
 
-A full-text index on PostgreSQL uses the `english` text search configuration. To use another, set it with `.language("simple")`, and pass the same one to the search, so searches use the index.
+On PostgreSQL, full-text indexes use the `english` text search configuration by default. To use a different configuration, chain `.language("simple")` on the index and pass the same language to [`db::search`](queries.md#full-text-search) so queries can use the index.
 
 <a name="renaming-and-dropping-indexes"></a>
 ### Renaming and dropping indexes
 
-Drop an index by its name, or pass its columns as a list to drop the index with the conventional name:
+To drop an index, pass either its explicit name or the list of indexed columns so Laravel can derive its conventional name:
 
 ```rust
 tx.schema()
@@ -360,7 +360,7 @@ tx.schema()
     .await?;
 ```
 
-The drop methods are `drop_unique`, `drop_index`, `drop_full_text`, `drop_spatial_index`, and `drop_vector_index`. `drop_primary()` takes no arguments, because a table has only one primary key.
+Alongside `drop_index` and `drop_unique`, the blueprint provides `drop_full_text`, `drop_spatial_index`, `drop_vector_index`, and `drop_primary()` (which takes no arguments since a table has only one primary key).
 
 <a name="foreign-keys"></a>
 ## Foreign keys
@@ -393,7 +393,7 @@ Configure delete and update actions with these methods:
 | `null_on_delete()`, `null_on_update()` | Sets the key to NULL |
 | `no_action_on_delete()`, `no_action_on_update()` | Refuses the change, checked at the end of the statement |
 
-Laravel names a foreign key `{table}_{columns}_foreign`, such as `posts_user_id_foreign`. Give it another name with `.name(..)`. Drop it by its name or by its columns. `drop_constrained_foreign_id` drops the foreign key, then the column:
+Laravel generates foreign key names using the convention `{table}_{columns}_foreign` (such as `posts_user_id_foreign`), or you can specify a custom name with `.name(..)`. You may drop a foreign key by name or by its columns, or call `drop_constrained_foreign_id` to drop both the constraint and its column in one step:
 
 ```rust
 table.drop_foreign("posts_user_id_foreign");
@@ -404,7 +404,7 @@ table.drop_constrained_foreign_id("author_id");
 <a name="turning-foreign-key-checks-off"></a>
 ### Turning foreign key checks off
 
-When you truncate or seed tables, foreign keys can force an awkward order. `without_foreign_key_constraints` runs your work in a transaction with the checks off, and turns them back on when the transaction ends, even if the work fails. Call it on a connection's schema, such as in a seeder or a console command:
+When truncating or seeding related tables, foreign key constraints can force an awkward execution order. `without_foreign_key_constraints` runs your callback inside a transaction with foreign key checks disabled and restores them automatically when the transaction finishes, even if the callback returns an error. Call it on a connection's schema, such as in a seeder or console command:
 
 ```rust
 use laravel::db;
@@ -418,12 +418,12 @@ db::default_connection()?
     .await?;
 ```
 
-On PostgreSQL and SQLite, leave every reference valid by the time the work ends. SQLite checks every reference before the commit. PostgreSQL can't turn checks off, so it delays only the checks of foreign keys created with `.deferrable()` until the commit.
+On PostgreSQL and SQLite, all foreign key references must be valid again before the transaction commits. SQLite verifies every reference at commit time, while PostgreSQL only defers checks for foreign keys created with `.deferrable()`.
 
 <a name="check-constraints"></a>
 ## Check constraints
 
-A check constraint is a condition every row must meet, such as a price that's never negative. The database refuses an insert or an update that breaks it. Write the condition as a [query builder condition](queries.md#conditions):
+Check constraints enforce a condition on every row written to a table, such as ensuring a product's price is never negative. The database rejects any insert or update that violates the constraint. Build the expression using the [query builder condition API](queries.md#conditions):
 
 ```rust
 use laravel::db::col;
@@ -437,12 +437,12 @@ tx.schema()
     .await?;
 ```
 
-Drop a check with `table.drop_check("products_price_check")`.
+To remove an existing check constraint, call `table.drop_check("products_price_check")`.
 
 <a name="vector-columns"></a>
 ## Vector columns
 
-A vector column stores an embedding for [vector similarity](queries.md#vector-similarity) search. Vector columns work on PostgreSQL with the pgvector extension, and on MariaDB 11.7 or later. `ensure_vector_extension` installs pgvector on PostgreSQL if it's missing:
+Vector columns store fixed-length embeddings for [vector similarity](queries.md#vector-similarity) queries. They are supported on PostgreSQL (with the `pgvector` extension) and MariaDB 11.7 or later. Call `ensure_vector_extension` to install `pgvector` on PostgreSQL if it is not already enabled:
 
 ```rust
 tx.schema().ensure_vector_extension().await?;
@@ -456,14 +456,14 @@ tx.schema()
     .await?;
 ```
 
-`.index()` on a vector column adds a cosine-distance index, as `vector_index` does. MariaDB can index only one vector column per table, and only a `not null` one.
+Chaining `.index()` on a vector column creates a cosine-distance index, matching `table.vector_index("embedding")`. MariaDB supports indexing at most one vector column per table, and the column must be `NOT NULL`.
 
 <a name="changing-large-tables"></a>
 ## Changing large tables
 
 A change that completes instantly on a new table can block a busy production table for minutes if the database rewrites rows or locks writes. Each database engine provides specific options to keep tables available during alterations.
 
-On PostgreSQL, building an index blocks writes to the table until the index is built. `.online()` builds it `concurrently`, so writes continue. PostgreSQL can't build an index that way inside a transaction, so put it in a [migration without one](migrations.md#running-a-migration-without-a-transaction), which takes the connection as `db`. Other databases ignore `.online()`:
+On PostgreSQL, creating an index normally blocks writes to the table until the index finishes building. Chain `.online()` to emit `CREATE INDEX CONCURRENTLY` so writes can continue. Because PostgreSQL does not allow concurrent index creation inside a transaction, place it in a [non-transactional migration](migrations.md#running-a-migration-without-a-transaction) that accepts `&AnyConnection`. Other databases ignore `.online()`:
 
 ```rust
 use laravel::db::AnyConnection;
@@ -477,7 +477,7 @@ pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
 }
 ```
 
-On MySQL and MariaDB, `.instant()` adds, changes, or drops a column by updating only the table's metadata, without copying its rows. `.lock(..)` on a column, an index, or a foreign key limits what the change may block: `Lock::None` keeps reads and writes going, and `Lock::Shared` keeps reads going. If the database can't make the change that way, the statement fails instead of copying or locking the table. Other databases ignore both options:
+On MySQL and MariaDB, chaining `.instant()` adds, modifies, or drops a column by updating only table metadata without copying rows. Chaining `.lock(..)` on a column, index, or foreign key caps the locking level allowed for the statement: `Lock::None` permits concurrent reads and writes, while `Lock::Shared` permits concurrent reads. If the database cannot perform the operation under those constraints, the statement fails instead of copying or locking the table. Other databases ignore both options:
 
 ```rust
 use laravel::db::schema::Lock;
@@ -493,7 +493,7 @@ tx.schema()
 <a name="inspecting-the-schema"></a>
 ## Inspecting the schema
 
-You can inspect the existing database schema from migrations or console commands using these methods:
+You may inspect your database's existing tables, columns, and indexes from migrations or console commands:
 
 ```rust
 if !tx.schema().has_table("flights").await? {
@@ -508,10 +508,10 @@ if tx.schema().has_column("users", "email").await? {
 | Method | Returns |
 | --- | --- |
 | `has_table(table)` | Whether the table exists |
-| `has_column(table, column)`, `has_columns(table, columns)` | Whether the table has the column, or every one of the columns |
-| `has_index(table, index)`, `has_unique(table, index)` | Whether the table has an index, or a unique index, with that name or on those columns |
+| `has_column(table, column)`, `has_columns(table, columns)` | Whether the table has the given column, or all of the given columns |
+| `has_index(table, index)`, `has_unique(table, index)` | Whether the table has an index or unique index with that name or on those columns |
 | `has_view(view)` | Whether the view exists |
 | `tables()`, `views()`, `types()` | The database's tables, views, and PostgreSQL types |
 | `columns(table)`, `indexes(table)`, `foreign_keys(table)` | The table's columns, indexes, and foreign keys |
 
-Types and defaults come back as each database reports them, so they differ between databases.
+Column type names and default expressions are returned in each database engine's native format, so they vary across PostgreSQL, MySQL, MariaDB, and SQLite.

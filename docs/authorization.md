@@ -18,9 +18,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-[Authentication](authentication.md) tells you who the user is, but being logged in doesn't let a user do everything. In a blog, any user may read a published post, while only its author may edit or delete it. Authorization is how your application decides.
+While [authentication](authentication.md) identifies who the current user is, authorization determines which actions they are permitted to perform. For example, in a blog application, any user may read a published post, while only its author may edit or delete it.
 
-Laravel keeps these rules in policies. A policy is a type whose methods each decide one ability, such as `update` or `delete`, for one kind of record. You check an ability by passing the policy method itself, so a misspelled ability, or a record of the wrong type, doesn't compile:
+Laravel organizes authorization rules into policies. Each policy is a struct whose methods define abilities (such as `update` or `delete`) for a specific model or resource. Because you pass the policy method itself when checking an ability, misspelled names or mismatched model types are caught at compile time:
 
 ```rust
 user.authorize(PostPolicy::update, &post).await?;
@@ -29,7 +29,7 @@ user.authorize(PostPolicy::update, &post).await?;
 <a name="writing-policies"></a>
 ## Writing policies
 
-A policy is an `impl` block marked `#[policy]`, usually on a unit struct named after the record. Each method takes the user first, then the record, and returns whether the user may act.
+Define a policy by annotating an `impl` block with `#[policy]`, typically on a unit struct named after the model. Each method accepts the user first, followed by the model (if applicable), and returns whether the action is allowed.
 
 For example, suppose each `Post` model stores the author's `user_id`. This policy in `src/policies/post.rs` allows only the author to update or delete a post:
 
@@ -192,9 +192,9 @@ An error, such as a database outage, fails the request with a server error rathe
 <a name="checking-abilities"></a>
 ## Checking abilities
 
-Once you've written a policy, check it in the handler before you act. Your user type has two methods for this: `authorize` and `can`. Pass each one the policy method, then the method's other arguments.
+Once your policy is defined, check abilities in your handlers using `authorize` or `can` on your user type, passing the policy method followed by any additional arguments.
 
-In a handler, take the user as an `Authenticated<User>`, and the post as a `Post`, which [finds the post](models.md#route-model-binding) that the route's `{post}` parameter names:
+In a handler, extract the signed-in user with `Authenticated<User>` and resolve the target model via [route model binding](models.md#route-model-binding):
 
 ```rust
 use laravel::inertia::{self, props};
@@ -216,14 +216,14 @@ pub async fn show(user: Authenticated<User>, post: Post) -> laravel::Result<iner
 }
 ```
 
-`authorize` returns an error for a denial, so `?` ends the handler with the [denial's response](#denying-with-a-message). `can` returns whether the action is allowed, so you can decide what happens next yourself.
+`authorize` returns an error when denied so `?` aborts the handler with the [configured status and message](#denying-with-a-message), while `can` returns a `bool` so you can branch on it yourself.
 
-The methods come from the `Authorizable` trait, which the [prelude](prelude.md) imports. Every type that implements `Authenticatable` implements it.
+Both methods come from the `Authorizable` trait imported by the [prelude](prelude.md) and automatically implemented for every `Authenticatable` model.
 
 <a name="checking-the-current-user"></a>
 ### Checking the current user
 
-`Auth<User>` and `Request` also have `can` and `authorize`, for a current user who may be a guest. Pass `()` when the method takes nothing after the user:
+When a route is accessible to guests as well as signed-in users, call `can` or `authorize` on `Auth<User>` or `Request`. Pass `()` for abilities that take no arguments beyond the user:
 
 ```rust
 use laravel::auth::Auth;
@@ -246,7 +246,7 @@ pub async fn create(request: Request) -> laravel::Result<inertia::Response> {
 }
 ```
 
-A guest gets a `403` from `authorize`, and `false` from `can`, unless the method takes an [`Option<&User>`](#guests).
+Guests receive a `403` from `authorize` and `false` from `can` unless the policy method accepts [`Option<&User>`](#guests).
 
 <a name="passing-more-arguments"></a>
 ### Passing more arguments

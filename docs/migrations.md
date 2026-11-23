@@ -40,7 +40,7 @@ If the table cannot be inferred from the name, the generated migration starts em
 <a name="migration-structure"></a>
 ## Migration structure
 
-A migration has one public `migrate` function, which Laravel calls once on each database. Here's the `create_posts_table` migration from above, after you add a post's columns. The [schema builder](schema.md) writes the SQL for your connection's database, so the same migration runs on PostgreSQL, MySQL, MariaDB, and SQLite:
+Each migration defines a single public `migrate` function that Laravel executes once per database. For example, this migration creates a `posts` table using the [schema builder](schema.md), generating the appropriate SQL for PostgreSQL, MySQL, MariaDB, or SQLite automatically:
 
 ```rust
 // database/migrations/2026_10_27_143000_create_posts_table.rs
@@ -61,16 +61,16 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-The schema builder guide covers every column type, index, and constraint you can add. A migration may also run SQL with the same [query API](database.md#raw-queries) as the rest of your application, such as `db::query!` to fill in a new column for existing rows. `migrate` runs inside your application, so `config()` and the container work there too.
+To see every column type, index, and constraint available on the table blueprint, check out the [Schema Builder](schema.md) guide. Migrations may also execute queries with the same [query API](database.md#raw-queries) as the rest of your application, such as running `db::query!` to backfill a new column. Because `migrate` runs inside your application context, `config()` and container services are available as well.
 
-A migration that takes `&mut AnyTransaction<'_>`, as this one does, runs in a transaction, and Laravel records the migration in that same transaction. On PostgreSQL and SQLite, a failed migration leaves neither its changes nor its record behind, so you can fix the migration and run it again. Every query on the migration's connection joins the transaction, as in any [transaction](database.md#transactions).
+When `migrate` accepts `&mut AnyTransaction<'_>`, Laravel wraps both your migration and its entry in the `migrations` table inside a single transaction. On PostgreSQL and SQLite, a failed migration rolls back cleanly without leaving partial schema changes behind, so you can fix the file and re-run `migrate`. Any query executed on the migration's connection automatically participates in the transaction.
 
-MySQL and MariaDB commit the transaction when they run a statement that changes a table, such as `CREATE TABLE`, and each statement after it commits as it runs. On those databases, a failed migration can leave its earlier changes behind for you to undo by hand, so give each table change its own migration.
+MySQL and MariaDB issue an implicit commit whenever a DDL statement such as `CREATE TABLE` runs, so a failed migration on those engines can leave earlier statements applied. To avoid half-applied migrations on MySQL and MariaDB, keep each table change in its own migration file.
 
 <a name="changing-a-migration-that-has-run"></a>
 ### Changing a migration that has run
 
-Migrations only run forward. There's no `down` function and no command that rolls a migration back. To change or undo what a migration did, add a new migration, such as one that drops a column an earlier migration added:
+Migrations are forward-only: there is no `down` function or rollback command. To modify or undo a previous migration, generate a new migration, such as one that drops a column added earlier:
 
 ```rust
 // database/migrations/2026_11_02_090000_drop_posts_published_at.rs
@@ -85,12 +85,12 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-Laravel records each migration by its file name, without `.rs`. Once another database, such as production, has run a migration, don't edit or rename it. That database never runs an edited migration, and it runs a renamed one a second time. When only your development database has run it, you may edit the migration, then rebuild the database with [`migrate:fresh`](#dropping-all-tables).
+Laravel tracks each migration by its filename (without `.rs`). Once a migration has run in a shared or production environment, never edit or rename it: an edited migration will not run again, and a renamed migration will run a second time. During local development, you may edit a migration freely and rebuild your database with [`migrate:fresh`](#dropping-all-tables).
 
 <a name="running-a-migration-without-a-transaction"></a>
 ### Running a migration without a transaction
 
-Some statements can't run in a transaction, such as an [`online`](schema.md#changing-large-tables) index build on PostgreSQL. A large backfill may also need to commit in chunks rather than hold one long transaction open. To run a migration without a transaction, take `&AnyConnection` instead:
+Some statements cannot execute inside a transaction, such as an [`online`](schema.md#changing-large-tables) concurrent index build on PostgreSQL, and large data backfills often need to commit in batches rather than holding a single long-running transaction. To opt out of the automatic transaction, accept `&AnyConnection` instead of `&mut AnyTransaction<'_>`:
 
 ```rust
 // database/migrations/2026_10_27_160000_index_posts_slug.rs
@@ -110,12 +110,12 @@ pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
 }
 ```
 
-Each statement commits on its own, and Laravel records the migration once `migrate` returns `Ok`. If the migration fails partway, the statements that already ran stay, and the next `migrate` runs the whole migration again. Write these migrations so they're safe to run twice, as the `IF EXISTS` above does.
+Each statement commits immediately, and Laravel records the migration once `migrate` returns `Ok(())`. If a non-transactional migration fails partway through, statements that already ran remain applied and the next `migrate` run will execute the file from the top, so write these migrations to be idempotent (such as using `IF EXISTS` above).
 
 <a name="supporting-several-databases"></a>
 ### Supporting several databases
 
-While most applications target a single database, a package's migrations run on whichever database each consuming application uses. The schema builder writes each database's SQL for you, but Laravel doesn't translate raw SQL. When a migration needs SQL that the schema builder doesn't write, match on the connection's driver:
+While most applications target a single database engine, packages often ship migrations that need to run on whichever database an application uses. The schema builder translates portable schema definitions for you, whereas raw SQL is sent as written. When a migration requires engine-specific SQL, branch on `tx.driver()`:
 
 ```rust
 // database/migrations/2026_10_28_090000_index_published_posts.rs
@@ -168,20 +168,20 @@ Migration                                  Batch  Status
 2026_10_28_101500_create_comments_table           Pending
 ```
 
-`Pending, out of order` marks a pending migration that's older than one that has already run, such as one merged from another branch. `migrate` still runs it. `Ran, not registered` marks a migration that the database has run but your application no longer includes, such as one whose file you deleted or renamed.
+`Pending, out of order` indicates a pending migration with an earlier timestamp than one that has already run (such as a migration merged from another branch); `migrate` will still execute it. `Ran, not registered` indicates a migration recorded in the database that is no longer present in your application, usually because its file was renamed or deleted.
 
 <a name="dropping-all-tables"></a>
 ### Dropping all tables
 
-During development, you may want to rebuild your database from scratch. `migrate:fresh` drops every table and view in the database, then runs all migrations from the beginning:
+During local development, you may want to rebuild your database from scratch. The `migrate:fresh` command drops every table and view in the database and then runs all migrations from the beginning:
 
 ```shell
 cargo run -- migrate:fresh
 ```
 
-`migrate:fresh` drops tables that no migration created too, and deletes all of their data, so don't run it against a database that another application shares.
+`migrate:fresh` drops all tables in the database, including tables created outside Laravel migrations, so avoid running it against a database shared with another application.
 
-To fill the rebuilt database, pass `--seed`, which runs your [default seeder](seeding.md) after the migrations. `--seeder=posts` runs another seeder instead:
+To seed the database immediately after rebuilding it, pass `--seed` to run your [default seeder](seeding.md), or pass `--seeder=posts` to run a specific seeder:
 
 ```shell
 cargo run -- migrate:fresh --seed
@@ -199,13 +199,13 @@ cargo run -- migrate --database reporting
 <a name="running-migrations-in-production"></a>
 ### Running migrations in production
 
-Some migrations destroy data, such as one that drops a column. To protect your production database, `migrate` and `migrate:fresh` ask for confirmation when `APP_ENV` is `production` or isn't set. To run without the prompt, such as in a deploy script, pass `--force`. On a server, you run your compiled binary instead of `cargo run`:
+Because migrations can alter or drop production data, `migrate` and `migrate:fresh` ask for confirmation whenever `APP_ENV` is `production` or unset. Pass `--force` to run without prompting, such as in a deployment script (on a server, invoke your compiled binary directly rather than `cargo run`):
 
 ```shell
 ./app migrate --force
 ```
 
-If you deploy to several servers, run `migrate` from only one of them. `migrate` doesn't lock the database, so two servers that run it at the same time can both run the same migration.
+When deploying across multiple servers, run `migrate` from a single server or deployment step. Because `migrate` does not acquire a distributed lock, running it concurrently from multiple instances can cause two servers to execute the same migration at once.
 
 <a name="registering-migrations"></a>
 ## Registering migrations
@@ -223,12 +223,12 @@ pub fn configure() -> ApplicationBuilder {
 }
 ```
 
-`migrations!` reads the directory when your application compiles and includes each `.rs` file in it. It doesn't read subdirectories, so keep each migration directly in the directory.
+The `migrations!` macro reads that directory at compile time and embeds every `.rs` file directly inside it. Subdirectories are not scanned, so keep all migration files directly inside `database/migrations`.
 
 <a name="rebuilding-after-adding-a-migration"></a>
 ### Rebuilding after adding a migration
 
-Cargo rebuilds your application when you edit a migration, but it doesn't notice added or deleted files on its own. Your application's `build.rs` tells Cargo to watch the migrations directory:
+Cargo recompiles automatically when you edit an existing migration, but it does not detect newly added or deleted files on its own. Your application's `build.rs` instructs Cargo to watch the migrations directory:
 
 ```rust
 // build.rs
@@ -237,7 +237,7 @@ fn main() {
 }
 ```
 
-If you move your migrations, change the path in both places.
+If you move your migrations to a different directory, update the path in both `src/app.rs` and `build.rs`.
 
 <a name="package-migrations"></a>
 ### Package migrations
@@ -257,4 +257,4 @@ The path is relative to the package's `Cargo.toml`, and the package needs a `bui
 <a name="testing"></a>
 ## Testing
 
-Tests that call [`refresh_database`](testing.md#refreshing-the-database) build their test database from your migrations and re-run them automatically whenever a migration changes.
+To run your migrations automatically before each test, call [`refresh_database`](testing.md#refreshing-the-database) when building your test application. Laravel caches the migrated schema and re-runs migrations whenever a migration file changes.

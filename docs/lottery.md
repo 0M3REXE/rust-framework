@@ -8,12 +8,12 @@
 <a name="introduction"></a>
 ## Introduction
 
-Sometimes you want code to run on only a share of your requests, such as logging extra detail for 1 request in 100, or asking 1 visitor in 20 to fill in a feedback survey. A lottery decides whether that code runs, with odds that you choose. Laravel uses one itself to clean up expired [sessions](session.md#the-database-session-table) on 2 requests in 100.
+Sometimes you want code to run on only a fraction of your requests, such as logging extra diagnostics for 1 request in 100 or showing a feedback survey to 1 visitor in 20. `Lottery` decides whether an action runs based on the odds you specify. Laravel uses a lottery internally to prune expired [sessions](session.md#the-database-session-table) on 2 out of every 100 requests.
 
 <a name="drawing"></a>
 ## Drawing
 
-Create a lottery with `Lottery::odds(wins, out_of)`, then call `draw`, which returns `true` when the draw wins. You may draw anywhere in your application, such as in a handler or middleware. This dashboard handler asks for feedback on 1 visit in 20:
+Define a lottery with `Lottery::odds(wins, out_of)` and call `draw()`, which returns `true` when the draw wins. You may draw anywhere in your application, such as inside a handler or middleware. For example, this dashboard handler shows a survey on 1 visit in 20:
 
 ```rust
 use laravel::inertia::{self, Response, props};

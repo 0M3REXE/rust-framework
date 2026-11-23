@@ -31,7 +31,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Every change you make to an application can break a page you didn't touch, and tests catch that before your users do. Laravel is built with testing in mind. A test sends requests through your whole application without starting a server, then checks the responses, so a test that proves a page works can be a single line:
+Laravel is built with testing in mind. You can send HTTP requests directly through your application's full middleware, routing, and handler stack without binding a network port, then assert on the resulting responses in a few lines of code:
 
 ```rust
 use laravel::testing::prelude::*;
@@ -42,9 +42,9 @@ async fn the_application_returns_a_successful_response(app: Application) {
 }
 ```
 
-`get` makes a `GET` request, and `assert_ok` asserts a `200` status code. The request goes through middleware, routing, and error handling, as a request from a browser does. Most of your tests should look like this one, because a test that makes a request checks your routes, middleware, and handlers together.
+In this test, `app.get("/")` dispatches a `GET` request through your full middleware, routing, and error-handling pipeline, and `assert_ok()` verifies a `200` status code. Writing feature tests like this exercises your routes, middleware, and handlers together as real browser requests hit them.
 
-`laravel::testing::prelude` imports everything in the [prelude](prelude.md), plus the traits that add test client methods to `Application` and the `json!` macro for JSON bodies and assertions.
+`laravel::testing::prelude` imports everything from the [prelude](prelude.md) along with the test client traits on `Application` and the `json!` macro for building JSON payloads and assertions.
 
 <a name="unit-and-application-tests"></a>
 ## Writing tests
@@ -157,7 +157,7 @@ fn the_application_refuses_an_invalid_debug_flag() {
 <a name="making-requests"></a>
 ## Making requests
 
-To make a request, call `get`, `post`, `put`, `patch`, or `delete` with a path, then await it. Awaiting sends the request and returns a `TestResponse` for your [assertions](#available-assertions):
+Send HTTP requests in a test by calling `get`, `post`, `put`, `patch`, or `delete` on `app` and awaiting the request, which returns a `TestResponse` for chaining [assertions](#available-assertions):
 
 ```rust
 use laravel::testing::prelude::*;
@@ -168,12 +168,12 @@ async fn posts_are_listed(app: Application) {
 }
 ```
 
-Requests go to the host in your `APP_URL`, from the IP address `127.0.0.1`. The test client marks each request as coming from your own pages, as a browser does, so [CSRF protection](csrf.md) lets it through.
+Requests target the host configured in `APP_URL` from `127.0.0.1`, and the test client automatically marks them as same-origin requests so [CSRF protection](csrf.md) allows them through.
 
 <a name="customizing-request-headers"></a>
 ### Customizing request headers
 
-To set a request's headers, call `header`:
+Use `header` to attach custom headers to a test request:
 
 ```rust
 app.get("/users")
@@ -183,13 +183,13 @@ app.get("/users")
     .assert_ok();
 ```
 
-To call an API with a bearer token, use `token`, which sets the `Authorization` header:
+To authenticate an API request with a bearer token, call `token`, which sets the `Authorization` header:
 
 ```rust
 app.get("/api/me").token("my-api-token").await.assert_ok();
 ```
 
-To send a request from another IP address, such as when you test [trusted proxies](middleware.md#trusting-proxies) or [rate limits](rate-limiting.md#testing), use `with_ip`:
+To simulate a request arriving from a specific IP address, such as when testing [trusted proxies](middleware.md#trusting-proxies) or [rate limits](rate-limiting.md#testing), call `with_ip`:
 
 ```rust
 app.post("/login").with_ip([203, 0, 113, 7]).await.assert_redirect();
@@ -198,7 +198,7 @@ app.post("/login").with_ip([203, 0, 113, 7]).await.assert_redirect();
 <a name="sending-input"></a>
 ### Sending input
 
-To send a form, as a browser does, use `form`. To send JSON, use `json`, which also asks for a JSON response:
+Use `form` to submit URL-encoded form fields as a browser does, or `json` to send a JSON payload and set the `Accept: application/json` header:
 
 ```rust
 use laravel::testing::prelude::*;
@@ -222,7 +222,7 @@ async fn users_can_sign_up(app: Application) {
 }
 ```
 
-To upload a file, `attach` an [`Attachment`](http-client.md#attaching-files). The request becomes a multipart form, with any `form` fields alongside. `Attachment::from_path` reads a file relative to your application's base path:
+To test file uploads, pass an [`Attachment`](http-client.md#attaching-files) to `attach`, which encodes the request as a multipart form alongside any `form` fields. `Attachment::from_path` reads a fixture file relative to your application's base path:
 
 ```rust
 use laravel::http::client::Attachment;
@@ -234,7 +234,7 @@ app.post("/avatar")
     .assert_ok();
 ```
 
-For a file built in the test, use `Attachment::from_data(bytes, "taylor.png")`. To test a size limit or an image upload without a fixture file, use `Attachment::fake(name, kilobytes)`, a file of that size, or `Attachment::fake_image(name, width, height)`, a PNG of those dimensions:
+For files created inline during a test, use `Attachment::from_data(bytes, "taylor.png")`. To test file size limits or image uploads without checking fixture files into your repository, use `Attachment::fake(name, kilobytes)` or `Attachment::fake_image(name, width, height)` (which generates a valid PNG):
 
 ```rust
 app.post("/avatar")
@@ -248,9 +248,9 @@ app.post("/documents")
     .assert_invalid(&["document"]);
 ```
 
-A fake file holds only zeros, so rules that check what a file contains, such as `image` or `mimes`, reject it.
+Because `Attachment::fake` fills the file with zero bytes, validation rules that inspect file contents (such as `image` or `mimes`) will reject it.
 
-To send a body exactly as given, such as a webhook's payload, use `body`, and set its content type with `header`:
+To send a raw request body verbatim, such as a signed webhook payload, use `body` together with `header` for the content type:
 
 ```rust
 app.post("/webhooks/stripe")
@@ -263,7 +263,7 @@ app.post("/webhooks/stripe")
 <a name="cookies-and-sessions"></a>
 ### Cookies and sessions
 
-Each request starts with no cookies, as a new browser does. To carry the cookies from one response to the next request, and with them the user's session, use `with_cookies_from`:
+Each test request starts with an empty cookie jar. To carry cookies (including the session cookie) from one response into a subsequent request, pass the first response to `with_cookies_from`:
 
 ```rust
 let first = app.post("/settings/theme").form([("theme", "dark")]).await;
@@ -274,7 +274,7 @@ app.get("/settings")
     .assert_see("Dark theme");
 ```
 
-To start a request with session data, use `with_session`. To check what the request left in the session, including flashed data, use `assert_session_has` and `assert_session_missing`:
+Use `with_session` to seed session data before a request runs, and `assert_session_has` or `assert_session_missing` to verify what the handler stored or flashed:
 
 ```rust
 app.post("/checkout")
@@ -285,7 +285,7 @@ app.post("/checkout")
     .assert_session_missing("coupon");
 ```
 
-Session keys may use "dot" notation, such as `settings.theme`. To check only that a key has a value, use `assert_session_present`. To check a value with your own code, use `assert_session_where`, and name the type to read it as in the closure:
+Session keys support dot notation such as `settings.theme`. Use `assert_session_present` to check only that a key exists, or `assert_session_where` to inspect a deserialized session value with a closure:
 
 ```rust
 app.post("/cart")
@@ -295,9 +295,9 @@ app.post("/cart")
     .assert_session_where("cart", |cart: Vec<u64>| cart.contains(&7));
 ```
 
-These methods work only for routes that start a session, as the `web` group's routes do.
+Session helpers apply only to routes running the session middleware (such as routes in the `web` group).
 
-To send a cookie of your own, use `cookie` with its plain value. To check a cookie that a response set, use `assert_cookie`, which compares the decrypted value, or `assert_cookie_expired` for a cookie the response removes. `assert_cookie_present` and `assert_cookie_missing` check only whether the response sets the cookie:
+To attach a plain cookie to an outgoing request, call `cookie(name, value)`. On the response, assert decrypted cookie values with `assert_cookie`, removed cookies with `assert_cookie_expired`, or presence with `assert_cookie_present` and `assert_cookie_missing`:
 
 ```rust
 app.get("/").cookie("theme", "dark").await.assert_see("dark");
@@ -416,9 +416,9 @@ async fn sign_ups_need_a_valid_email(app: Application) {
 | `assert_authenticated()`, `assert_authenticated_as(&user)`, `assert_guest()` | Who the session has [logged in](#acting-as-a-user) |
 | `assert_error::<E>()` | That the response was rendered for an [error](#testing-errors) of the type |
 
-`TestResponse`'s Rustdoc lists every assertion. For anything they don't cover, the response also has `status`, `header`, `cookie`, `text`, and `json`.
+For custom assertions beyond these helpers, inspect the response directly with `status()`, `header(name)`, `cookie(name)`, `text()`, and `json()`.
 
-Assertions borrow the response. To keep using it afterward, such as to send its cookies with the next request or to print its body while you debug a test, bind it first:
+Each assertion borrows the response, so bind it to a variable if you also want to reuse its cookies or print its body while debugging:
 
 ```rust
 let response = app.get("/posts").await;
@@ -428,12 +428,12 @@ response.assert_ok().assert_see("Posts");
 println!("{}", response.text());
 ```
 
-Cargo shows what a test printed only when the test fails, unless you run `cargo test -- --nocapture`.
+Cargo suppresses output from passing tests unless you pass `-- --nocapture` to `cargo test`.
 
 <a name="testing-json-apis"></a>
 ## Testing JSON APIs
 
-`assert_json` asserts that the response's JSON contains the given JSON. The response may have keys you don't mention, and a list may have more items after the ones you give:
+`assert_json` verifies that the response's JSON contains the specified subset of keys and values, allowing extra keys or additional array items to appear in the response:
 
 ```rust
 use laravel::testing::prelude::*;
@@ -447,9 +447,9 @@ async fn users_are_listed(app: Application) {
 }
 ```
 
-A failure names where the JSON first differs, such as `data.1.name`.
+When the assertion fails, the failure message points directly to the first mismatched path, such as `data.1.name`.
 
-To assert one value, use `assert_json_path` with a "dot" notation path. To count the items in a list, use `assert_json_count`, or `assert_json_count_at` for a list at a path:
+To assert a single value using dot notation, call `assert_json_path`; to check an array's length, use `assert_json_count` or `assert_json_count_at`:
 
 ```rust
 app.get("/api/users")
@@ -458,7 +458,7 @@ app.get("/api/users")
     .assert_json_count_at("data", 2);
 ```
 
-To check a value with your own code, use `assert_json_path_where`, and name the type to read it as in the closure. To check that a path has no value, use `assert_json_missing_path`:
+To inspect a deserialized value with custom logic, pass a typed closure to `assert_json_path_where`, or verify that a key is absent with `assert_json_missing_path`:
 
 ```rust
 app.get("/api/users")
@@ -467,9 +467,9 @@ app.get("/api/users")
     .assert_json_missing_path("data.0.password");
 ```
 
-To assert the whole body, with no extra keys or items, use `assert_exact_json`. `assert_similar_json` is the same, but accepts lists in any order.
+When you want to match the entire JSON payload with no extra keys or elements, use `assert_exact_json`, or `assert_similar_json` to ignore array ordering.
 
-`assert_json` matches from the top of the body. To find JSON anywhere in it, such as one user in a list, use `assert_json_fragment`. `assert_json_missing` asserts that the JSON appears nowhere:
+Whereas `assert_json` matches from the root of the response, `assert_json_fragment` verifies that a JSON object appears anywhere in the payload (such as one item inside an array), and `assert_json_missing` verifies that it does not appear anywhere:
 
 ```rust
 app.get("/api/users")
@@ -478,7 +478,7 @@ app.get("/api/users")
     .assert_json_missing(json!({ "name": "Jess" }));
 ```
 
-To check the shape of a response without its values, use `assert_json_structure`. A list names keys, an object names keys with the structure of their values, and the key `*` gives the structure of every item in a list:
+To verify the keys and nesting of a JSON payload without pinning down exact values, use `assert_json_structure`. Arrays list required keys, objects map keys to nested structures, and `"*"` validates every item in an array:
 
 ```rust
 app.get("/api/users")
@@ -489,12 +489,12 @@ app.get("/api/users")
     }));
 ```
 
-`assert_exact_json_structure` also fails when the body has a key the structure doesn't name.
+Use `assert_exact_json_structure` if unexpected extra keys should also fail the test.
 
 <a name="fluent-json-assertions"></a>
 ### Fluent JSON assertions
 
-An API response often grows a field nobody meant to send, such as a password hash. `assert_json_matches` gives a closure the response's JSON, and fails unless the closure asserts on every key, so a new key fails your test until you check it:
+API responses can accidentally start exposing unintended fields, such as a sensitive attribute added to a model. `assert_json_matches` passes a fluent assertion builder to your closure and fails if any key in the response is left unchecked unless you explicitly opt out with `etc()`:
 
 ```rust
 use laravel::testing::prelude::*;
@@ -510,7 +510,7 @@ async fn users_are_shown_without_their_password(app: Application) {
 }
 ```
 
-`scope` asserts on the object or list at a path, with paths that start there, and the same rule applies inside it. Call `etc` to allow the keys you don't assert on. For a list, `first` asserts on its first item and `each` asserts on every item:
+Use `scope` to zoom into a nested object or array (paths inside the closure are relative to that path), `first` to inspect an array's first element, `each` to assert on every element, and `etc()` to allow remaining unchecked keys:
 
 ```rust
 app.get("/api/users").await.assert_json_matches(|json| {
@@ -599,12 +599,12 @@ app.post("/checkout")
     .assert_error_where(|error: &PaymentFailed| error.reason == "insufficient funds");
 ```
 
-`assert_reported::<E>()` asserts that an error of the type was [reported](errors.md#failures-and-expected-outcomes), whether it failed the request or you passed it to [`laravel::report`](errors.md#reporting-and-carrying-on). `assert_not_reported::<E>()` asserts that no error of the type was, and `assert_nothing_reported()` asserts that nothing was.
+`assert_reported::<E>()` verifies that an error of type `E` was [reported](errors.md#failures-and-expected-outcomes) (either because it failed the request or because it was passed to [`laravel::report`](errors.md#reporting-and-carrying-on)). Use `assert_not_reported::<E>()` to verify that no error of type `E` was reported, and `assert_nothing_reported()` to assert that no errors were reported at all.
 
 <a name="testing-the-database"></a>
 ## Testing the database
 
-A test that signs a user up or places an order needs a database with your tables in it, and with no rows left over from the tests before it. Laravel gives each test a database of its own and rolls back what the test wrote.
+Tests that create users or place orders need a migrated database isolated from other tests. Laravel gives each test its own database copy and rolls back all writes automatically when the test finishes.
 
 <a name="refreshing-the-database"></a>
 ### Refreshing the database
@@ -725,7 +725,7 @@ Your tests shouldn't call another site's API or run real programs, and sometimes
 
 Each `fake` function returns a handle, and the fake lasts until the handle drops. Keep the handle in a variable until your assertions are done, because `let _ = event::fake();` drops it at once and fakes nothing.
 
-To record [events](events.md#testing-events) without executing their listeners, call `laravel::event::fake()`. To test an individual listener directly, see [Testing a listener](events.md#testing-a-listener). For example, suppose placing an order dispatches an `OrderPlaced` event:
+To record [events](events.md#testing-events) without executing their listeners, call `laravel::event::fake()`. (To test an individual listener in isolation, check out [Testing a listener](events.md#testing-a-listener).) For example, suppose placing an order dispatches an `OrderPlaced` event:
 
 ```rust
 use laravel::event;
@@ -774,7 +774,7 @@ async fn deploying_reads_the_commit(app: Application) {
 }
 ```
 
-[Mail](mail.md#testing), [notifications](notifications.md#testing), [queues](queues.md#testing), and [file storage](filesystem.md#testing) have fakes of their own, which their guides describe.
+[Mail](mail.md#testing), [notifications](notifications.md#testing), [queues](queues.md#testing), and [file storage](filesystem.md#testing) each provide dedicated fakes as well; check out their respective guides for the full assertion APIs.
 
 <a name="swapping-services"></a>
 ## Swapping services
@@ -794,7 +794,7 @@ async fn checkout_charges_the_customer(app: Application) {
 }
 ```
 
-Swap before you make the requests that use the service.
+Be sure to swap the service before sending any requests that resolve it.
 
 When your handlers take a [trait contract](container.md#trait-contracts), such as `Inject<dyn Geocoder>`, your fake can be a small struct of its own that implements the trait. Keep your own `Arc` of it for your assertions, and swap it in with `swap_as`. This fake geocoder returns fixed coordinates and records each address it's asked about, so the test never calls the real geocoding service:
 
@@ -878,7 +878,7 @@ async fn the_cart_starts_empty(app: Application) {
 <a name="testing-console-commands"></a>
 ## Testing console commands
 
-`command` runs a [console command](console.md) and captures its output, so you may assert on the output and the exit status:
+Call `app.command(...)` to execute a [console command](console.md), capture its output, and assert on both the exit status and output streams:
 
 ```rust
 use laravel::testing::prelude::*;
@@ -892,6 +892,6 @@ async fn newsletters_can_be_sent(app: Application) {
 }
 ```
 
-Messages such as `console.success` go to stderr, so check them with `assert_error_output_contains`. Check `line` and table output, which go to stdout, with `assert_output_contains`. `assert_output_missing` and `assert_error_output_missing` check that a stream doesn't contain the text, and `assert_no_output` checks that the command printed nothing.
+Status messages such as `console.success` write to stderr, so verify them with `assert_error_output_contains`. Verify stdout output (from `line` and tables) with `assert_output_contains`. You may also assert absence with `assert_output_missing`, `assert_error_output_missing`, and `assert_no_output`.
 
-To answer a command's prompts, call `expects_question`, `expects_confirmation`, or the other `expects_` methods before you await the command. [Testing commands](console.md#testing-commands) shows each one.
+To simulate interactive user input, chain `expects_question`, `expects_confirmation`, or other `expects_` helpers before awaiting the command. To learn more, check out [Testing commands](console.md#testing-commands) in the console guide.

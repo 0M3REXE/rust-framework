@@ -14,7 +14,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-While building your application, you'll often reshape a string before you store or show it. A post's title becomes the slug in its URL, a form field's name becomes a label in an error message, and a long comment becomes a one-line preview. The `Str` trait adds helpers for these as methods on every `&str` and `String`. The [prelude](prelude.md) imports the trait, so you may call them anywhere in your application:
+Laravel includes a variety of string manipulation helpers through the `Str` extension trait, available directly on every `&str` and `String` for common tasks like generating URL slugs, formatting field labels, and truncating previews. Because the [prelude](prelude.md) imports `Str`, these methods are ready to use throughout your application:
 
 ```rust
 use laravel::prelude::*;
@@ -25,19 +25,19 @@ let table = "BlogPost".snake().plural();                                 // blog
 let preview = "Thanks for the detailed write-up on queues".limit(20);    // Thanks for the detai...
 ```
 
-In a file without the prelude, import the trait with `use laravel::str::Str`.
+In a file that does not import the prelude, bring the trait into scope with `use laravel::str::Str`.
 
-Lengths, positions, and widths count characters, not bytes, so `"这是一段中文".take(2)` is `这是`. Methods that return part of the string, such as `after` and `take`, borrow it and return a `&str`, which can't outlive the original. The rest return a new `String`.
+All lengths, positions, and widths operate on Unicode characters rather than raw bytes, so `"这是一段中文".take(2)` returns `"这是"`. Methods that slice part of the input (such as `after` and `take`) return a borrowed `&str`, while methods that transform text return a new `String`.
 
 <a name="available-methods"></a>
 ## Available methods
 
-The tables below list every method the `Str` trait adds, grouped by what you'd use it for. The trait's Rustdoc describes each one in full.
+The tables below list the methods provided by the `Str` trait, grouped by category.
 
 <a name="case"></a>
 ### Case
 
-Case conversions move a name from one convention to another, such as a struct's name to a table name, or a column to a heading:
+Use these methods to convert identifiers and titles between naming conventions:
 
 | Method | Result |
 | --- | --- |
@@ -154,7 +154,7 @@ For a plain substring, prefix, or suffix, use the standard library's `contains`,
 <a name="random-strings-and-identifiers"></a>
 ## Random strings and identifiers
 
-When you send an invitation link or create an API token, you need a value that nobody can guess. The `laravel::str` module's functions make random strings and unique IDs from the operating system's secure random number generator:
+When generating invitation links, API tokens, or unique identifiers, use the functions in `laravel::str`, which draw from the operating system's cryptographically secure random number generator:
 
 ```rust
 use laravel::str;
@@ -166,6 +166,6 @@ let ordered = str::uuid7();          // a version 7 UUID, which sorts by time
 let ulid = str::ulid();              // a ULID, such as 01K7XRWX0E4CMFRGZ8F5T0XFJN
 ```
 
-`uuid7` and `ulid` start with the current time, so they sort by when you created them. Prefer them over `uuid` for primary keys, because new rows go at the end of the index instead of at random places in it.
+Because `uuid7` and `ulid` embed a creation timestamp at the start, they sort chronologically and append cleanly to database B-tree indexes, making them a better choice for primary keys than random `uuid` values.
 
-`laravel::str` re-exports the `Uuid` and `Ulid` types, and models, queries, and route parameters accept both. A model with a `Uuid` or `Ulid` key generates one for you when you create it, as [Primary keys](models.md#primary-keys) describes, so you need `uuid7` and `ulid` only for IDs outside a model's key.
+`laravel::str` also re-exports `Uuid` and `Ulid`, both of which work directly in models, queries, and route parameters. Models with a `Uuid` or `Ulid` [primary key](models.md#primary-keys) generate IDs automatically on creation, so call `uuid7` or `ulid` directly only when generating identifiers outside a model key.

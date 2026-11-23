@@ -16,7 +16,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-A fresh database is empty, so a new teammate who clones your application has nothing to log in with, and every page that lists posts shows an empty state. A seeder fills the database with the rows you need to work: a user to log in as, a few dozen posts, the roles your application expects.
+Laravel includes the ability to seed your database with test data using seeder functions, giving you a test account, sample records, and baseline reference data right after running migrations.
 
 A seeder is an async function annotated with `#[seeder]`. New applications place seeders in `database/seeders`, and `db:seed` runs the default `database` seeder unless you specify another:
 
@@ -51,7 +51,7 @@ cargo run -- db:seed
 <a name="writing-seeders"></a>
 ## Writing seeders
 
-A seeder takes no parameters and returns `laravel::Result<()>`. Inside it, write rows however you like: with [`create!`](models.md#creating-models), the [query builder](queries.md), raw SQL, or [model factories](factories.md). The function's name is the seeder's name. This seeder creates the roles an application expects:
+A seeder takes no parameters and returns `laravel::Result<()>`. Inside a seeder, you may insert records using [`create!`](models.md#creating-models), the [query builder](queries.md), raw SQL, or [model factories](factories.md). The function's name serves as the seeder's CLI name. For example, this seeder creates your application's default roles:
 
 ```rust
 // database/seeders/roles.rs
@@ -70,9 +70,9 @@ pub async fn roles() -> laravel::Result<()> {
 }
 ```
 
-`upsert` matches roles by `name`, which needs a unique index, so running the seeder again adds no duplicates.
+Because `upsert` matches roles by `name` (assuming a unique index on `name`), re-running this seeder will not insert duplicate rows.
 
-A seeder runs inside your application, like a [console command](console.md), so `config()`, `laravel::resolve`, and your models all work. To use a service, resolve it in the body:
+Seeders run inside your application context like [console commands](console.md), so `config()`, `laravel::resolve`, and your models are all available:
 
 ```rust
 let importer = laravel::resolve::<CatalogImporter>().await?;
@@ -89,7 +89,7 @@ New applications mount `database/seeders` as the `seeders` module in `src/lib.rs
 pub mod seeders;
 ```
 
-Your application finds every `#[seeder]` function in its crate on its own, so a new seeder needs only a file and a `mod` line. Declare each file in `database/seeders/mod.rs`, and export the seeder so other seeders and your tests can call it:
+Laravel discovers every `#[seeder]` function compiled into your crate automatically, so adding a new seeder only requires declaring its module in `database/seeders/mod.rs`. Re-export the seeder function as well so other seeders and tests can invoke it:
 
 ```rust
 // database/seeders/mod.rs
@@ -103,7 +103,7 @@ pub use roles::roles;
 <a name="using-model-factories"></a>
 ### Using model factories
 
-Writing out every column of fifty users by hand is tedious. [Model factories](factories.md) generate realistic fake records for you. For example, this seeder creates ten users, each with five published posts:
+Writing out columns for dozens of records by hand quickly becomes tedious. You may use [model factories](factories.md) inside seeders to generate realistic test data. For example, this seeder creates ten users with five published posts each:
 
 ```rust
 // database/seeders/posts.rs
@@ -124,12 +124,12 @@ pub async fn posts() -> laravel::Result<()> {
 }
 ```
 
-When you seed thousands of rows and don't need them back as models, use the factory's [`insert`](factories.md#inserting-many-rows) instead of `create`. It writes the rows in a few statements instead of one per row.
+When seeding thousands of rows that you do not need returned as model instances, call [`insert`](factories.md#inserting-many-rows) on the factory instead of `create` to write rows in bulk statements rather than one insert per record.
 
 <a name="calling-additional-seeders"></a>
 ### Calling additional seeders
 
-As your seed data grows, you may split it into several seeders, so that no single one gets too long. To run one seeder from another, call it. Your `database` seeder can then run every other seeder in the order you choose:
+As your seed data grows, split it into focused seeder functions and invoke them in order from your default `database` seeder:
 
 ```rust
 /// Seed the application's database.
@@ -143,7 +143,7 @@ pub async fn database() -> laravel::Result<()> {
 }
 ```
 
-Each seeder runs at most once each time you seed, even when two seeders call it. So a seeder may call the seeders it depends on, and their rows still appear once. Here, `comments` needs posts, so it runs `posts` itself when you seed only the comments:
+Each seeder executes at most once per `db:seed` run, even when multiple seeders call it. That means a seeder can safely call the seeders it depends on without creating duplicate records. For example, `comments` calls `super::posts()` so running `db:seed comments` on its own still has posts to comment on:
 
 ```rust
 // database/seeders/comments.rs
@@ -165,19 +165,19 @@ pub async fn comments() -> laravel::Result<()> {
 }
 ```
 
-When you need the same rows several times with different values, such as two teams of different sizes, write a plain `async fn` that takes them, and call it from your seeders.
+If you need a reusable helper that runs multiple times with different arguments, such as creating two teams of different sizes, write a regular `async fn` instead of a `#[seeder]` and call it from your seeders.
 
 <a name="muting-model-events"></a>
 ### Muting model events
 
-Seeding fifty users shouldn't send fifty welcome emails. `#[seeder(without_events)]` mutes [model events](models.md#muting-events) while the seeder runs, including in every seeder it calls, so listeners for `Created<User>` don't run. Hooks still run, so a slug that `creating` sets is still written. The default `database` seeder mutes events this way.
+When seeding development data, you typically do not want model events firing side effects such as welcome emails. Adding `without_events` to `#[seeder(without_events)]` mutes [model events](models.md#muting-events) for that seeder and every seeder it calls, so listeners like `Created<User>` will not run. Model hooks still execute, so fields populated in a `creating` hook (such as slugs) are still set. The default `database` seeder enables `without_events` out of the box.
 
 <a name="seeders-you-can-run-again"></a>
 ### Seeders you can run again
 
-Running the default seeder twice fails on the `email` column's unique index, because the test user already exists. During development, that's rarely a problem: `migrate:fresh --seed` starts from an empty database. A seeder you run in production, such as one that adds new roles, should be safe to run again. Find or create its rows with [`first_or_create`](models.md#finding-or-creating-models), `update_or_create`, or `upsert`, as the `roles` seeder above does with `upsert`.
+Running the default seeder twice fails on the `email` column's unique index because the test user already exists. During local development, `migrate:fresh --seed` avoids this by starting from an empty database. For a seeder you intend to run in production, such as one that adds default roles, make it idempotent using [`first_or_create`](models.md#finding-or-creating-models), `update_or_create`, or `upsert` (as in the `roles` seeder above).
 
-When the new row comes from a factory, set the columns you search by in the factory too:
+When passing a factory to `first_or_create`, include the lookup columns in the factory attributes as well:
 
 ```rust
 User::first_or_create(
@@ -189,19 +189,19 @@ User::first_or_create(
 
 Without overriding `email` in the factory, each run would generate a random email address and insert a duplicate user.
 
-Data that your code needs before it can run, such as a row it reads on every request, belongs in a [migration](migrations.md), which runs once per database and runs in every deploy.
+Required reference data that your application depends on before handling requests belongs in a [migration](migrations.md), so it runs once per database during every deployment.
 
 <a name="running-seeders"></a>
 ## Running seeders
 
-`db:seed` runs your default seeder. To run one seeder instead, name it:
+Run `db:seed` to execute your default seeder, or pass a seeder's name to run only that seeder:
 
 ```shell
 cargo run -- db:seed
 cargo run -- db:seed posts
 ```
 
-`db:seed` outputs each completed seeder alongside its execution time:
+`db:seed` prints each completed seeder alongside its execution time:
 
 ```text
 ◆ roles  2.1ms
@@ -211,14 +211,14 @@ cargo run -- db:seed posts
 ◆ Database seeded.
 ```
 
-Each run is one transaction, so if a seeder fails, nothing it or any other seeder wrote is kept. Fix the seeder, and run it again. On MySQL, `TRUNCATE` and statements such as `CREATE TABLE` commit the transaction early, so the rows written before them stay.
+Laravel wraps each `db:seed` invocation in a single transaction, so if any seeder fails, all changes are rolled back cleanly. On MySQL and MariaDB, statements like `TRUNCATE` or `CREATE TABLE` trigger an implicit commit, so rows inserted before them are kept.
 
-When foreign keys get in the way of the order you want to insert rows, wrap the work in [`without_foreign_key_constraints`](schema.md#turning-foreign-key-checks-off). On PostgreSQL, this works only for foreign keys created with `.deferrable()`.
+If foreign key constraints make insertion order difficult, wrap the operation in [`without_foreign_key_constraints`](schema.md#turning-foreign-key-checks-off) (on PostgreSQL, this applies only to foreign keys defined with `.deferrable()`).
 
 <a name="seeding-after-migrating"></a>
 ### Seeding after migrating
 
-To rebuild your development database and seed it in one step, pass `--seed` to `migrate:fresh`. `--seeder` runs another seeder instead of the default. `migrate` takes the same options:
+To rebuild and seed your development database in one command, pass `--seed` to `migrate:fresh` (or `--seeder=posts` to run a specific seeder). The `migrate` command accepts the same options:
 
 ```shell
 cargo run -- migrate:fresh --seed
@@ -228,7 +228,7 @@ cargo run -- migrate:fresh --seeder=posts
 <a name="choosing-a-connection"></a>
 ### Choosing a connection
 
-Seeders write to your default connection. To seed another, pass `--database`. While the seeders run, that connection is the default, so your models and queries use it without naming it:
+Seeders run against your default connection unless you specify another with `--database`. While the command runs, that connection becomes the default so your models and queries target it automatically:
 
 ```shell
 cargo run -- db:seed --database=reporting
@@ -237,7 +237,7 @@ cargo run -- db:seed --database=reporting
 <a name="forcing-seeding-production"></a>
 ### Forcing seeders to run in production
 
-Because seeding can modify or overwrite data, `db:seed` prompts for confirmation in production. Pass `--force` to run without prompting, such as in a deploy script:
+Because seeding can modify or overwrite data, `db:seed` prompts for confirmation in production. Pass `--force` to run without prompting, such as in a deployment script:
 
 ```shell
 ./app db:seed roles --force
@@ -246,4 +246,4 @@ Because seeding can modify or overwrite data, `db:seed` prompts for confirmation
 <a name="seeding-in-tests"></a>
 ## Seeding in tests
 
-Your tests can run seeders too: one seeder in one test, before every test, or once into each test database. The [testing guide](testing.md#seeding-the-database) shows how.
+To run seeders inside your test suite (for a single test, before every test, or once per test database), check out the [testing guide's section on seeding the database](testing.md#seeding-the-database).

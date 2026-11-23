@@ -16,9 +16,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Once your application runs on more than one server, a value that every request reads and writes, such as a post's view count, has to live somewhere every server can reach. [Redis](https://redis.io) is an in-memory key-value store. Its keys hold strings, hashes, lists, sets, and sorted sets, so it's a good fit for counters, leaderboards, and locks. Laravel gives you named Redis connections, configured like [database connections](database.md), on top of the [`redis`](https://docs.rs/redis) crate.
+[Redis](https://redis.io) is an open source, in-memory key-value store that supports strings, hashes, lists, sets, and sorted sets, making it a great fit for shared counters, leaderboards, and distributed locks across multiple application servers. Laravel provides named Redis connections, configured similarly to [database connections](database.md), on top of the [`redis`](https://docs.rs/redis) crate.
 
-Redis support is the `redis` Cargo feature, which is off by default. Enable it in your `Cargo.toml`:
+Redis support is enabled through the `redis` Cargo feature, which is off by default. Enable it in your `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -78,7 +78,7 @@ By default, connections use a 1-second connect timeout and a 5-second response t
 <a name="clusters"></a>
 ### Clusters
 
-When one Redis server can't hold all your data, you may spread it across a [Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/). In your `src/config/redis.rs` file, list some of the cluster's nodes, and the client discovers the rest:
+If your application uses a [Redis Cluster](https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/), list one or more seed nodes in `src/config/redis.rs` and the client will discover the rest of the topology automatically:
 
 ```rust
 redis.add_connection("sessions", ConnectionConfig::cluster([
@@ -87,12 +87,12 @@ redis.add_connection("sessions", ConnectionConfig::cluster([
 ]));
 ```
 
-A cluster has only database 0. Commands that touch several keys, and transactions, must keep their keys in one hash slot, so give related keys a hash tag, such as `{user:42}:name` and `{user:42}:email`. Cluster connections don't support [Pub / Sub](#pubsub) or [blocking commands](#blocking-commands).
+Redis Cluster supports only database `0`. Multi-key commands and transactions require all involved keys to live in the same hash slot, so group related keys with a hash tag such as `{user:42}:name` and `{user:42}:email`. Cluster connections do not support [Pub / Sub](#pubsub) or [blocking commands](#blocking-commands).
 
 <a name="running-commands"></a>
 ## Running commands
 
-Import the `Commands` trait, then call any Redis command as a method on a connection. This handler counts a post's views and returns the new count:
+With the `Commands` trait in scope, you may call Redis commands directly on a connection. For example, this handler increments a post's view counter and returns the updated count:
 
 ```rust
 use laravel::prelude::*;
@@ -105,7 +105,7 @@ pub async fn view(Params(id): Params<i64>) -> laravel::Result<Json<isize>> {
 }
 ```
 
-Each method returns a fixed Rust type, such as `Option<String>` for `get`, `Vec<String>` for `lrange`, `isize` for `incr`, `bool` for `exists`, and `HashMap<String, String>` for `hgetall`. A missing key is `None` or an empty collection, not an error:
+Each method on `Commands` returns a concrete Rust type, such as `Option<String>` for `get`, `Vec<String>` for `lrange`, `isize` for `incr`, `bool` for `exists`, and `HashMap<String, String>` for `hgetall`. Looking up a missing key returns `None` or an empty collection rather than an error:
 
 ```rust
 redis::default_connection()?.set("name", "Taylor").await?;
@@ -114,9 +114,9 @@ let name = redis::default_connection()?.get("name").await?;
 let names = redis::default_connection()?.lrange("names", 5, 10).await?;
 ```
 
-To give a key a lifetime, use `set_ex(key, value, seconds)` or `expire(key, seconds)`. Both take whole seconds, such as `300`, not a span such as `5.minutes()`.
+To expire a key automatically, call `set_ex(key, value, seconds)` or `expire(key, seconds)` with a whole number of seconds (such as `300`).
 
-Redis stores strings, so serialize structured values yourself. These handlers store a user's preferences as JSON and read them back:
+Because Redis values are stored as strings, serialize structured Rust types yourself when storing them. For example, these handlers store and retrieve a user's preferences as JSON:
 
 ```rust
 use laravel::prelude::*;
@@ -146,7 +146,7 @@ pub async fn show(Params(id): Params<i64>) -> laravel::Result<Json<Option<Prefer
 <a name="choosing-a-connection"></a>
 ### Choosing a connection
 
-`redis::default_connection()` returns the default connection, and `redis::connection` returns one by name:
+Call `redis::default_connection()` to access the default connection, or `redis::connection(name)` to access another configured connection:
 
 ```rust
 use laravel::redis::{self, Commands};
@@ -172,7 +172,7 @@ let mut redis = redis::default_connection()?;
 let avatar: Option<Vec<u8>> = AsyncCommands::get(&mut redis, "avatar:42").await?;
 ```
 
-For commands without a typed helper method, construct the command with `command`, attach arguments with `arg`, and await it. Annotate the expected return type, or bind the reply with `let () =` to ignore it:
+For commands without a typed helper method, build the command with `command`, attach arguments with `arg`, and await it. Annotate the expected return type, or bind the reply with `let () =` to ignore it:
 
 ```rust
 let info: String = redis.command("CLIENT").arg("INFO").await?;
@@ -181,7 +181,7 @@ let info: String = redis.command("CLIENT").arg("INFO").await?;
 <a name="pipelines-and-transactions"></a>
 ## Pipelines and transactions
 
-Sometimes you need to run hundreds of commands at once. Instead of waiting for a round trip to Redis for each one, the `pipeline` method sends them all together. Redis runs them in order, but other clients' commands may run between them. This pipeline resets the view counts of a thousand posts. Mark a command with `ignore` to leave its result out, and write `let () =` when you need no results:
+When you need to send many commands to Redis at once, use `pipeline` to batch them into a single round trip instead of awaiting each command individually. Redis executes pipelined commands in order, though commands from other clients may interleave between them. For example, this pipeline resets the view counters of a thousand posts (calling `ignore` on each command so its reply is discarded):
 
 ```rust
 use laravel::redis;
@@ -195,7 +195,7 @@ let () = redis::default_connection()?
     .await?;
 ```
 
-When no other client's command may run between yours, use `transaction` instead. It sends the commands in one `MULTI` and `EXEC` transaction, and returns their results:
+When your commands must execute atomically without other clients interleaving between them, use `transaction` instead. It sends all commands in a single `MULTI` / `EXEC` block and returns their results as a tuple:
 
 ```rust
 let (user_visits, total_visits): (i64, i64) = redis::default_connection()?
@@ -205,12 +205,12 @@ let (user_visits, total_visits): (i64, i64) = redis::default_connection()?
     .await?;
 ```
 
-Redis runs a transaction's commands only once it receives the whole transaction, so one command can't use another's result. Use a Lua script for that.
+Because Redis executes every command in a transaction together after receiving the entire block, one command cannot inspect the result of an earlier command in the same transaction. Use a Lua script when you need conditional logic based on intermediate values.
 
 <a name="lua-scripts"></a>
 ### Lua scripts
 
-A Lua script also runs as one atomic operation, and it can read values while it runs and decide what to do next. Pass the script to `eval`, then add keys with `key` and other values with `arg`. The script reads them as `KEYS` and `ARGV`. This script increments a counter, and increments a second counter once the first passes five:
+Lua scripts execute atomically on the Redis server while allowing you to read values and branch on the results. Pass the script to `eval`, attach key names with `key` (exposed as `KEYS` in Lua) and additional arguments with `arg` (exposed as `ARGV`). For example, this script increments one counter and also increments a second counter once the first exceeds five:
 
 ```rust
 use laravel::redis;
@@ -230,12 +230,12 @@ let counter: i64 = redis::default_connection()?
     .await?;
 ```
 
-See the [Redis documentation](https://redis.io/docs/latest/develop/programmability/eval-intro/) for more on scripting.
+To learn more about writing Redis scripts, check out the [Redis Lua scripting documentation](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
 <a name="pubsub"></a>
 ## Pub / Sub
 
-Redis can pass messages from one process to many others. A handler may announce that an order shipped, and every process that listens on the `orders` channel receives the announcement. Call `publish` on any connection to send a message. The message may be any type that implements `Serialize`. Strings and numbers go as plain text, and structs as JSON:
+Redis Pub / Sub lets one process broadcast messages to any number of listening processes. For example, a handler may publish an event when an order ships so every process subscribed to the `orders` channel receives it. Call `publish` with any `Serialize` value; strings and numbers are sent as plain text, while structs are serialized as JSON:
 
 ```rust
 use laravel::redis;
@@ -250,7 +250,7 @@ redis::default_connection()?.publish("orders", OrderShipped { id: 42 }).await?;
 redis::default_connection()?.publish("news", "We're open").await?;
 ```
 
-`subscribe` opens a connection of its own and returns its messages as a stream. A subscriber runs until you stop it, so subscribe from a [console command](console.md):
+Calling `subscribe` opens a dedicated connection and returns an async stream of incoming messages. Because a subscriber listens indefinitely until stopped, run it inside a [console command](console.md):
 
 ```rust
 use laravel::redis;
@@ -265,24 +265,24 @@ while let Some(message) = messages.next().await {
 }
 ```
 
-Each `Message` has these methods:
+Each `Message` provides these methods:
 
 | Method | Returns |
 | --- | --- |
 | `channel()` | The channel the message was published on |
-| `pattern()` | The pattern it matched, for a pattern subscription, or `None` |
-| `body()` | The message's bytes, as published |
-| `text()` | The message as text |
-| `json::<T>()` | The message deserialized from JSON |
+| `pattern()` | The pattern it matched for a pattern subscription, or `None` |
+| `body()` | The raw message bytes as published |
+| `text()` | The message payload as UTF-8 text |
+| `json::<T>()` | The message payload deserialized from JSON |
 
-To subscribe to several channels, pass a slice, such as `&["orders", "refunds"]`. To subscribe to every channel that matches a pattern, call `psubscribe("users.*")`. Dropping the stream unsubscribes.
+You may pass a slice such as `&["orders", "refunds"]` to subscribe to multiple channels at once, or call `psubscribe("users.*")` to subscribe to every channel matching a glob pattern. Dropping the stream unsubscribes automatically.
 
 If a subscription loses its connection, it attempts to reconnect for up to 30 seconds before ending the stream and exiting your `while let` loop. Because Redis does not buffer messages while a subscriber is disconnected, messages published during a reconnect are lost. For guaranteed delivery, use a [queue](queues.md) instead.
 
 <a name="blocking-commands"></a>
 ## Blocking commands
 
-Every request shares one connection per name. A blocking command such as `BLPOP` would make every other request's commands wait behind it, and a `WATCH` would apply to other requests' transactions. Run these commands on a dedicated connection instead. This one waits up to 5 seconds for an item on the `uploads` list, and returns the list's name and the item, or `None` when time runs out:
+By default, every request shares a single multiplexed connection per named Redis connection. Running a blocking command such as `BLPOP` on that shared connection would stall other requests waiting on it, and `WATCH` would interfere with other requests' transactions. Run blocking commands on a dedicated connection instead. For example, this worker waits up to 5 seconds for an item on the `uploads` list, returning the list name and item or `None` on timeout:
 
 ```rust
 use laravel::redis::{self, Commands};
@@ -292,17 +292,17 @@ let mut worker = redis::default_connection()?.dedicated().await?;
 let upload: Option<[String; 2]> = worker.blpop("uploads", 5.0).await?;
 ```
 
-`dedicated` opens a new connection to the same server and database, with no response timeout, and closes it when you drop it. It never reconnects, so if it fails, open another one.
+`dedicated` opens a standalone connection to the same server and database with no response timeout and closes it when dropped. Dedicated connections do not reconnect automatically, so open a new one if an error occurs.
 
 <a name="lost-connections"></a>
 ## Lost connections
 
-When Redis restarts or fails over, the next command opens a new connection, so you don't reconnect yourself. A read such as `GET` that was running when the connection dropped runs once more. A write fails instead, because it may already have run. Handle errors from writes where retrying matters.
+When Redis restarts or fails over, Laravel automatically opens a fresh connection on the next command. Read commands such as `GET` that were in flight when the connection dropped are retried once, while write commands return an error because the server may already have executed them.
 
 <a name="adding-connections-at-runtime"></a>
 ## Adding connections at runtime
 
-Some connections aren't known until the application runs, such as one whose URL you load from your database. You may add or replace a connection from a `booted` hook in `src/app.rs`:
+When a Redis connection's URL is not known until startup, such as a connection loaded from your database, you may add or replace connections inside a `booted` hook in `src/app.rs`:
 
 ```rust
 use laravel::config::redis::ConnectionConfig;
@@ -318,4 +318,4 @@ Application::configure().booted(async |app| {
 });
 ```
 
-Handlers and commands may call `redis::manager().add_connection(..)` too. Later lookups use the new configuration, and handles you looked up earlier keep the old connection until you drop them.
+Handlers and console commands may also call `redis::manager().add_connection(..)` directly. Subsequent connection lookups use the new configuration, while handles obtained earlier continue using the previous connection until dropped.

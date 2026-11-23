@@ -26,7 +26,7 @@ Keep notifications short and informational. To send one email with its own layou
 <a name="writing-notifications"></a>
 ## Writing notifications
 
-A notification is a struct that holds the data its messages need, with `#[notification]` on the `impl` that builds them. A `mail` method builds the email, an `sms` method builds the text message, and a notification may have either or both. You may keep your notifications in a module such as `src/notifications.rs`.
+Each notification is a struct holding the data its messages need, paired with an `impl` block annotated with `#[notification]`. Define a `mail`, `sms`, or `slack` method for each channel the notification supports, typically in a module such as `src/notifications.rs`.
 
 For example, suppose your application has an `Invoice` [model](models.md) and an `InvoicePaidEmail` [mailable](#mail-messages). This notification alerts a user when their invoice is paid:
 
@@ -74,7 +74,7 @@ pub struct InvoicePaidEmail {
 }
 ```
 
-Laravel adds the notifiable's address to the email's recipients, so the mailable doesn't name a recipient. [Mail](mail.md#writing-mailables) covers views, subjects, and attachments.
+Laravel automatically attaches the notifiable's email address as the recipient, so the mailable does not need to specify `to`. To learn more about views, subjects, and attachments, check out the [Mail](mail.md#writing-mailables) guide.
 
 <a name="sms-messages"></a>
 ### SMS messages
@@ -339,7 +339,7 @@ async fn paying_an_invoice_notifies_the_customer(app: Application) -> laravel::R
 }
 ```
 
-The fake keeps each notification with the messages it built, one `SentNotification` for each notifiable, and passes it to predicates. `notification()` returns the notification you sent, so you may compare its fields with your test's data. `mail()` returns the rendered email, `mailable::<InvoicePaidEmail>()` the mailable that built it, `sms()` the text message, and `message::<Slack>()` or `message::<Discord>()` the message on that channel. Each of those returns `None` when the notifiable didn't receive the channel, as Taylor, with no phone number, didn't receive the text message above.
+Every `SentNotification` passed to a predicate exposes the original notification via `notification()` along with per-channel accessors: `mail()` for the rendered email, `mailable::<InvoicePaidEmail>()` for the mailable that built it, `sms()` for the text message, and `message::<Slack>()` or `message::<Discord>()` for Slack and package channels. Each accessor returns `None` when that channel was skipped for the notifiable (for example, Taylor above has no phone number, so `sent.sms()` is `None`).
 
 If your handler also notifies the customer's team, create the team in the test and assert on its Slack message:
 

@@ -12,9 +12,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Before you send invoices or password reset links to the address a user signed up with, you'll want to know that they can read mail sent there. Laravel emails the user a signed link, checks the link when they open it, and keeps users who haven't verified their email out of the routes you choose. Your application provides the page that asks users to check their inbox.
+Many web applications require users to confirm their email address before accessing sensitive features or receiving transactional mail. Laravel sends a signed verification link to the user's inbox, validates it when opened, and protects routes with middleware, while leaving your application in charge of rendering the verification notice page.
 
-Before you start, set up [authentication](authentication.md), so users can log in.
+Before getting started, configure [authentication](authentication.md) so users can sign in.
 
 <a name="setting-up-verification"></a>
 ## Setting up verification
@@ -185,7 +185,7 @@ If `User` doesn't derive `MustVerifyEmail`, `EnsureEmailIsVerified` allows every
 <a name="changing-the-email"></a>
 ## Changing a user's email
 
-A new address needs verifying too. When a user changes their email, clear `email_verified_at` in the same update, then send a link to the new address:
+Whenever a user updates their email address, clear `email_verified_at` in the same update and send a new verification link to the updated address:
 
 ```rust
 use laravel::auth::EmailVerification;
@@ -212,7 +212,7 @@ pub async fn update_email(
 }
 ```
 
-Links sent to the old address stop working, because each link works only while the user still has the address it was sent to.
+Any verification link sent to the previous address becomes invalid immediately because each link is hashed against the user's current email address.
 
 <a name="customizing-the-verification-email"></a>
 ## Customizing the verification email

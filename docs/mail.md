@@ -29,9 +29,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-When an order ships or a user requests a password reset, your application needs to send an email. With `laravel::mail`, you describe each kind of email as a mailable, a struct whose fields fill in an email [view](views.md). Then you send it through Resend, Amazon SES, or a transport of your own.
+Sending transactional email such as order confirmations and password resets should be clean and predictable. With `laravel::mail`, you represent each type of email as a mailable struct whose fields populate an email [view](views.md), and deliver it through Resend, Amazon SES, or a custom transport.
 
-Laravel doesn't include an SMTP transport. A package can add one, as [Writing a transport](#writing-a-transport) describes.
+Laravel does not bundle an SMTP transport out of the box, though applications and packages may add one by [writing a custom transport](#writing-a-transport).
 
 <a name="configuration"></a>
 ## Configuration
@@ -255,9 +255,9 @@ impl Mailable for OrderShipped {
 | `tag` | A name and a value that the provider stores with the email, for filtering and webhooks. |
 | `with` | An option for one provider, such as a [Resend template](#transport-options). |
 
-`build` borrows the mailable, so the [mail fake](#testing) can keep it for your tests. Pass fields by reference, as in `.to(&self.user)` and `.text(&self.summary)`, and clone a field you hand to the message, as in `.attach(self.pdf.clone())`. Keep file contents in an `Attachment` field, which shares its bytes when cloned.
+`build` borrows `&self` so the [mail fake](#testing) can retain the mailable for assertions in tests. Pass fields by reference (such as `.to(&self.user)` and `.text(&self.summary)`), and clone owned values when needed (such as `.attach(self.pdf.clone())`, since `Attachment` shares its underlying bytes cheaply).
 
-`Message` is a mailable too, so an email that needs no struct of its own can be a message:
+Because `Message` itself implements `Mailable`, you may send quick one-off emails without defining a dedicated struct:
 
 ```rust
 use laravel::mail::{self, Message};
@@ -440,7 +440,7 @@ There are three ways to send:
 | `send_background` | Nothing | No | No |
 | `queue` | The queue | Yes | Yes |
 
-Each of them renders the email before it returns, so a view that fails to render or an invalid address fails in the code that sends, and nothing reaches the provider. A mailable that sets its own recipients, with `#[mail(to)]`, may skip `to`, as in `mail::queue(invoice_paid)`.
+All three methods render and validate the email immediately before returning, so template errors or invalid addresses surface at the call site before anything reaches your mail provider. If a mailable specifies its own recipient with `#[mail(to)]`, you may omit `mail::to` and call `mail::queue(invoice_paid)` directly.
 
 <a name="recipients"></a>
 ### Recipients
@@ -610,7 +610,7 @@ Laravel [traces](tracing.md) each email in a `mail.render` span and a `mail.send
 <a name="writing-a-transport"></a>
 ## Writing a transport
 
-To send through another provider, write a transport. A transport implements `laravel::mail::Transport`, which has one async method. This Postmark transport uses Laravel's [HTTP client](http-client.md), so the HTTP fake can test it:
+To deliver email through another provider, implement the `laravel::mail::Transport` trait. For example, this Postmark transport uses Laravel's [HTTP client](http-client.md) so you can test it cleanly with the HTTP fake:
 
 ```rust
 use laravel::http::client;

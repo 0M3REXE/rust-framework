@@ -16,17 +16,17 @@
 <a name="introduction"></a>
 ## Introduction
 
-A post shows when it was published, an invitation expires after a week, and a trial ends 30 days after sign-up. Laravel re-exports the [Jiff](https://docs.rs/jiff) date library as `laravel::time`, so you don't need a separate dependency. Jiff converts between timezones, accounts for daylight saving time, and adds months and days by the calendar, so a month after January 31 is the end of February.
+Web applications constantly work with dates and timestamps, from displaying when a post was published to expiring invitations and trials. Laravel re-exports the [Jiff](https://docs.rs/jiff) date and time library as `laravel::time`, so you do not need to add a separate dependency. Jiff handles timezone conversions, daylight saving transitions, and calendar-aware arithmetic (so adding one month to January 31 lands on the end of February).
 
-You'll mostly use three of its types:
+Most application code works with three types:
 
 | Type | Use it for |
 | --- | --- |
-| `ZonedDateTime` | A moment in a timezone, for showing and calculating dates. `laravel::now()` returns one. |
-| `Timestamp` | A moment without a timezone, for storing and comparing, like a Unix timestamp. |
-| `civil::Date` | A date on the calendar, without a time, such as a birthday. |
+| `ZonedDateTime` | A moment paired with a timezone, used for formatting and calendar calculations (`laravel::now()` returns one). |
+| `Timestamp` | A timezone-independent instant, ideal for database storage and comparisons. |
+| `civil::Date` | A calendar date without a time of day, such as a birthday. |
 
-The `Dates` trait in `laravel::time` adds helpers to all three, such as `is_past`, `plus`, `minus`, `diff_in_days`, and `format`. The [prelude](prelude.md) imports it.
+The `Dates` trait in `laravel::time` adds convenience helpers such as `is_past`, `plus`, `minus`, `diff_in_days`, and `format` to all three types, and is included in the [prelude](prelude.md).
 
 <a name="the-current-time"></a>
 ## The current time
@@ -163,7 +163,7 @@ laravel::time::today().for_humans();            // today
 <a name="lengths-of-time"></a>
 ## Lengths of time
 
-Anywhere Laravel takes a length of time, such as a cache lifetime or a job's delay, you may pass a span such as `10.minutes()`. This handler caches the number of users for ten minutes:
+Whenever a Laravel API accepts a duration, such as a cache TTL or a job delay, pass a span like `10.minutes()`. For example, this caches the user count for ten minutes:
 
 ```rust
 use laravel::cache;
@@ -174,9 +174,9 @@ let count = User::query().count().await?;
 cache::put("users:count", count, 10.minutes()).await?;
 ```
 
-A job's delay and a temporary URL's expiration may also be a date, such as `laravel::now().end_of_day()?`, to wait or last until then.
+Job delays and temporary URL expirations also accept an explicit target date such as `laravel::now().end_of_day()?`.
 
-When Laravel holds or reports a length of time, such as the session lifetime in your configuration, it's an `ExactDuration`. You may compare it with a span, as in `lifetime > 1.hour()`, and it dereferences to a `std::time::Duration` for libraries that take one. To set one in [configuration](configuration.md), convert a span with `into` in `src/app.rs`:
+When Laravel stores or exposes a configured duration (such as your session lifetime), it uses `ExactDuration`. You may compare it directly against a span (such as `lifetime > 1.hour()`), and it dereferences to `std::time::Duration` for standard library or third-party APIs. To assign one in [configuration](configuration.md), call `.into()` on a span in `src/app.rs`:
 
 ```rust
 Application::configure()
@@ -188,7 +188,7 @@ Application::configure()
 <a name="parsing-dates"></a>
 ## Parsing dates
 
-Dates often arrive as text, from a form, an API, or a file. To parse one, call `parse` and name the type you expect:
+When dates arrive as strings from a form, API, or file, call `parse` with the target type:
 
 ```rust
 use laravel::time::{Timestamp, ZonedDateTime, civil};
@@ -198,7 +198,7 @@ let zoned: ZonedDateTime = "2026-10-05T14:30:00-05:00[America/Chicago]".parse()?
 let date: civil::Date = "2026-10-05".parse()?;
 ```
 
-To build a date from its parts, such as a meeting a user booked for 2:30 PM their time, start from `civil::date`:
+To construct a date from individual calendar components, such as a meeting scheduled for 2:30 PM in Chicago, start from `civil::date`:
 
 ```rust
 let meeting = civil::date(2026, 10, 5).at(14, 30, 0, 0).in_tz("America/Chicago")?;
@@ -209,7 +209,7 @@ Request [input](requests.md#typed-input-values) deserializes directly into these
 <a name="storing-and-serializing-dates"></a>
 ## Storing dates
 
-Store moments, such as a post's `created_at`, as `Timestamp`s, and convert them to `ZonedDateTime` values when you show them. A `Timestamp` field reads the columns that the schema builder's [`timestamps()`](schema.md#column-types) and `soft_deletes()` add, and a `civil::Date` field reads a `date` column:
+Store instants such as a post's `created_at` as `Timestamp`, and convert them to `ZonedDateTime` when formatting for a user's local timezone. `Timestamp` maps to the columns created by [`timestamps()`](schema.md#column-types) and `soft_deletes()`, while `civil::Date` maps to `date` columns:
 
 ```rust
 use laravel::db;

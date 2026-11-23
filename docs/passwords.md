@@ -42,9 +42,7 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 });
 ```
 
-Throttle the `POST /forgot-password` route too. Laravel ignores repeat requests for the same user, but without a limit one client could send reset emails to thousands of addresses. [Rate limiting](rate-limiting.md#throttling-routes) shows how to attach a `Throttle`.
-
-The sections below implement those four handlers inside a `passwords` module.
+Throttle `POST /forgot-password` as well. Although Laravel ignores rapid duplicate requests for the same email address, rate limiting prevents a single client from flooding thousands of distinct addresses. To learn how to attach a `Throttle` middleware, check out the [rate limiting guide](rate-limiting.md#throttling-routes).
 
 <a name="sending-reset-links"></a>
 ## Sending reset links

@@ -112,19 +112,19 @@ sms::to("+15555550123")
     .await?;
 ```
 
-Laravel checks the message before it sends anything, so an invalid number or an empty text fails at the `send` call, before the request reaches Telnyx. It doesn't shorten or split the text. Telnyx splits a long message into parts and charges for each part. A message of up to 160 characters fits in one part, or up to 70 when it contains emoji or other characters outside the GSM alphabet, so keep sign-in codes and alerts short.
+Laravel validates the recipient and body before calling Telnyx, so an invalid number or empty message fails immediately at the `send` call. Messages are not automatically truncated: Telnyx splits long messages into multiple segments and bills per segment (up to 160 characters for GSM text, or 70 characters when emoji or non-GSM characters are included), so keep alerts and verification codes concise.
 
 <a name="phone-numbers"></a>
 ### Phone numbers
 
-A recipient is a phone number in E.164 format including a leading `+` and country code, such as `+15555550123`. `to` accepts `&str`, `String`, or `PhoneNumber`. Laravel strips spaces, dashes, dots, and parentheses, so `+1 (555) 555-0123` works too.
+Recipient phone numbers must be in E.164 format with a leading `+` and country code, such as `+15555550123`. `sms::to` accepts `&str`, `String`, or `PhoneNumber` and strips formatting characters such as spaces, dashes, dots, and parentheses (so `+1 (555) 555-0123` is valid).
 
-A number without a country code, such as `555-0123`, fails the send, because the same national number exists in many countries. Store numbers in E.164 form when users enter them, rather than fixing them up when you send.
+Numbers without a country code (such as `555-0123`) fail validation because national numbers are ambiguous across countries, so store user phone numbers in E.164 format when collected.
 
 <a name="queueing-messages"></a>
 ### Queueing messages
 
-Waiting on Telnyx slows down the response, and a send that fails because Telnyx is briefly down fails the request too. `queue` sends the message from a [queue worker](queues.md#running-the-worker) instead, which retries it when the provider fails. Before you await it, you may delay the message and choose where its job goes:
+Sending SMS synchronously during a request adds external network latency and ties the request's success to Telnyx availability. Call `queue` instead to deliver messages through a [queue worker](queues.md#running-the-worker) with automatic retries on failure. Before awaiting, you may delay delivery or pick a specific queue:
 
 ```rust
 use laravel::sms;

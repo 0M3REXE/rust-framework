@@ -24,11 +24,11 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel provides built-in authentication backed by [sessions](session.md) and "remember me" cookies, along with [password resets](passwords.md) and [email verification](verification.md), while letting your application control the login pages and forms. To support signing in with Google, GitHub, or Microsoft, see [Social login](social-login.md).
+Laravel provides built-in authentication backed by [sessions](session.md) and "remember me" cookies, along with [password resets](passwords.md) and [email verification](verification.md), while letting your application control its own login pages and forms. If you want users to sign in with Google, GitHub, or Microsoft, check out the [Social login](social-login.md) guide.
 
 Authentication works through a guard and a user provider. The guard identifies the user for each incoming request, while the provider loads that user from storage, typically your `users` table. The built-in session guard uses the session cookie on `web` routes; for token-based APIs, you can define a [request guard](#request-guards).
 
-Once you know who the user is, [authorization](authorization.md) decides what they may do.
+Once authentication determines who the user is, [authorization](authorization.md) decides which actions they are permitted to perform.
 
 <a name="setting-up"></a>
 ## Setting up
@@ -98,9 +98,9 @@ Application::configure()
     })
 ```
 
-`model::Users` looks up the user by the email address they log in with. To stop some users from logging in, such as suspended accounts, write a [provider of your own](#writing-your-own-provider) instead.
+`model::Users` looks up users by their email address (or whichever column is marked `#[auth(username)]`). If you need to block specific accounts from signing in, such as suspended users, implement a [custom user provider](#writing-your-own-provider).
 
-An application has one session guard, for one user type. For roles, such as administrators, store the role on your `User` and check it in a [policy](authorization.md).
+An application registers a single session guard for one user type. For roles such as administrators, store the role on your `User` model and check it in a [policy](authorization.md).
 
 <a name="marking-pages"></a>
 ### Marking pages
@@ -213,7 +213,7 @@ pub async fn sign_up(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::R
 <a name="handling-a-failed-login-yourself"></a>
 ### Handling a failed login yourself
 
-`attempt` calls `validate`, then `login`. To decide what a failed login does, call them yourself. `validate` returns the user whose email and password match, without logging them in, or `None`.
+Internally, `attempt` calls `validate` followed by `login`. When you want custom behavior on failure, call both methods yourself: `validate` checks the email and password and returns `Option<User>` without signing the user in.
 
 For example, suppose your `users` table has a nullable `suspended_at` column. This handler for the `Login` form [above](#attempting-a-login) logs failed attempts and informs suspended users why their account is locked:
 
@@ -242,7 +242,7 @@ pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Resu
 <a name="retrieving-the-logged-in-user"></a>
 ## Retrieving the logged-in user
 
-For a page that only logged-in users see, take an `Authenticated<User>` argument. It derefs to your `User`:
+For handlers that require an authenticated user, extract `Authenticated<User>`, which dereferences directly to your `User` model:
 
 ```rust
 use laravel::auth::Authenticated;
@@ -253,9 +253,9 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<inertia::Respons
 }
 ```
 
-A guest gets the same response that the [`Authenticate`](#redirecting-guests) middleware gives guests, and the handler doesn't run.
+If a guest hits the route, Laravel redirects them to the login page (or responds with `401` for JSON requests) before the handler runs, matching the [`Authenticate`](#redirecting-guests) middleware.
 
-For a page that guests see too, call `user` on `Auth<User>`. It returns the logged-in user, or `None` for a guest:
+For routes accessible to both guests and signed-in users, extract `Auth<User>` and call `auth.user().await?`, which returns `Option<User>`:
 
 ```rust
 use laravel::auth::Auth;
@@ -268,9 +268,9 @@ pub async fn home(auth: Auth<User>) -> laravel::Result<inertia::Response> {
 }
 ```
 
-`Auth` also has `check`, which returns whether a user is logged in, and `id`, which returns the user's ID. `Auth` works wherever extractors do, such as in [middleware](middleware.md).
+`Auth<User>` also provides `check()` (returning a `bool`) and `id()` (returning the user's ID), and works anywhere extractors are supported, including [middleware](middleware.md).
 
-Where you have a `Request` but no extractors, such as in your Inertia middleware's [`share`](inertia.md#shared-data), call `request.user()` and name the user type:
+When you have a `&Request` without extractors, such as inside your Inertia middleware's [`share`](inertia.md#shared-data) method, call `request.user()` with an explicit type annotation:
 
 ```rust
 async fn share(&self, request: &Request) -> laravel::Result<Props> {
@@ -280,7 +280,7 @@ async fn share(&self, request: &Request) -> laravel::Result<Props> {
 }
 ```
 
-If you only need to know whether someone is logged in, call `request.authenticated()`. It returns a `bool`, and doesn't need the user type:
+If you only need to check whether someone is signed in without loading the model, call `request.authenticated()`, which returns a `bool` without requiring a type parameter:
 
 ```rust
 if request.authenticated().await? {
@@ -288,7 +288,7 @@ if request.authenticated().await? {
 }
 ```
 
-Laravel loads the user once per request, so `Auth`, `Authenticated`, `request.user()`, and `request.authenticated()` all see the same user.
+Laravel caches the resolved user for the duration of the request, so `Auth`, `Authenticated`, `request.user()`, and `request.authenticated()` all share the same lookup.
 
 <a name="protecting-routes"></a>
 ## Protecting routes
@@ -579,4 +579,4 @@ async fn users_can_log_in(app: Application) -> laravel::Result<()> {
 }
 ```
 
-`assert_authenticated` checks that the session logged a user in, `assert_authenticated_as(&user)` checks which one, and `assert_guest` checks that it logged no one in, such as after a wrong password. `with_cookies_from` sends the response's cookies, and with them the session, on the next request.
+`assert_authenticated` verifies that a user is signed into the session, `assert_authenticated_as(&user)` verifies which user is signed in, and `assert_guest` confirms that no user is authenticated (such as after submitting an invalid password). Passing `with_cookies_from(&response)` carries the response's session cookie into the next request.

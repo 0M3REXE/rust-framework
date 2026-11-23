@@ -287,17 +287,17 @@ Social login sets `state`, `scope`, `redirect_uri`, and a few other parameters i
 <a name="retrieving-user-details"></a>
 ## Retrieving user details
 
-`social::user` returns a `social::User`. These are its fields:
+`social::user` returns a `social::User` containing the profile fields returned by the provider:
 
-| Field | Type | What it holds |
+| Field | Type | Description |
 | --- | --- | --- |
-| `provider` | `Provider` | The provider the user logged in with |
-| `id` | `String` | The user's ID at the provider. It never changes |
+| `provider` | `Provider` | The provider the user signed in with |
+| `id` | `String` | The user's stable provider ID |
 | `name` | `Option<String>` | The user's full name |
-| `nickname` | `Option<String>` | The user's GitHub username. Google and Microsoft don't have one |
-| `email` | `Option<Email>` | The email address, as `email.address`, and whether the provider verified it, as `email.verified` |
-| `avatar` | `Option<String>` | The URL of the user's picture, from Google and GitHub |
-| `token` | `Token` | The access token, for calling the provider's API on the user's behalf |
+| `nickname` | `Option<String>` | The user's GitHub username (`None` for Google and Microsoft) |
+| `email` | `Option<Email>` | The email address (`email.address`) and whether the provider verified it (`email.verified`) |
+| `avatar` | `Option<String>` | The user's avatar URL (provided by Google and GitHub) |
+| `token` | `Token` | The OAuth access token for calling the provider's API on the user's behalf |
 | `raw` | `serde_json::Value` | Raw claims or profile payload returned by the provider |
 
 `Token::access` holds the OAuth access token, `refresh` and `expires_at` are populated when provided, and `scopes` lists the granted scopes. If you need to call the provider's API later, store the `Token` in an encrypted column as covered in [encrypted lists and structs](encryption.md#encrypted-lists-and-structs).

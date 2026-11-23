@@ -130,7 +130,7 @@ Never pass text that users wrote to `Markdown::raw`.
 <a name="blocks"></a>
 ### Blocks
 
-Each of `Message`'s block methods adds a block below the ones before it:
+Chain block methods on `Message` to stack Block Kit elements in order from top to bottom:
 
 ```rust
 use laravel::slack::{Button, Image, Message, Section};
@@ -162,16 +162,16 @@ let message = Message::new("Invoice #42 was paid")
 | `context(elements)` | Small text and images |
 | `block(block)` | Any block, including a `serde_json::Value` for blocks without a builder, such as `rich_text` |
 
-A `Section` holds markdown text, up to ten fields in two columns, and an accessory beside them: a button, a menu, or an image. `actions` and `context` take an array of one kind of element. To mix kinds, pass a tuple, as in `.context((Image::new(avatar_url, "Taylor"), "Deployed by Taylor"))`.
+A `Section` can contain markdown text, up to ten two-column fields, and a single accessory element (a button, menu, or image). `actions` and `context` accept an array of homogeneous elements, or a tuple when mixing element types (such as `.context((Image::new(avatar_url, "Taylor"), "Deployed by Taylor"))`).
 
-`Button::link(label, url)` opens a URL, and `Button::action(label, action)` runs [your code](#writing-actions). `primary()` shows a button in green and `danger()` in red. `confirm("Refund $1,200?")` asks before the click counts.
+Use `Button::link(label, url)` to open a URL and `Button::action(label, action)` to trigger an [interactive action](#writing-actions). Chain `.primary()` for a green button, `.danger()` for a red button, and `.confirm("Refund $1,200?")` to require confirmation before firing the action.
 
-To preview a message while you design it, print `message.builder_url()`. It links to Slack's Block Kit Builder with the message's blocks.
+To inspect a message's layout while designing it, print `message.builder_url()`, which opens Slack's Block Kit Builder preloaded with your blocks.
 
 <a name="message-options"></a>
 ### Message options
 
-A message has a few options besides its blocks. `thread(ts)` replies in the thread of the message with that timestamp, and `reply_broadcast()` shows the reply in the channel too. `unfurl_links(false)` and `unfurl_media(false)` turn off Slack's previews of links and media.
+Beyond blocks, `Message` supports options for threading and link previews: call `thread(ts)` to reply inside an existing thread, `reply_broadcast()` to also echo the reply to the channel, and `unfurl_links(false)` or `unfurl_media(false)` to disable automatic previews.
 
 To post under another name or icon, such as a "Deploy bot" with a rocket, call `username(name)`, `icon_emoji(":rocket:")`, or `icon_url(url)`. These need the `chat:write.customize` scope, and webhooks ignore them:
 
@@ -296,20 +296,20 @@ let priority = Select::new("Set priority")
 | `UsersSelect::new(placeholder, action)` | A menu of the workspace's users | `interaction.selected_user()` |
 | `ConversationsSelect::new(placeholder, action)` | A menu of channels and conversations | `interaction.selected_conversation()` |
 
-Put menus in `actions`, or beside a section's text with `accessory`.
+Add menus inside an `actions` block or attach them beside a section's text with `accessory`.
 
 <a name="replying-to-the-user"></a>
 ### Replying to the user
 
-`Interaction` replies through a URL that Slack sends with each click, so it needs no token:
+`Interaction` responds through the response URL Slack includes with each interaction payload, so it does not require a bot token:
 
-| Method | Does |
+| Method | Behavior |
 | --- | --- |
-| `reply(message)` | Posts a message that only the person who clicked can see |
-| `update(message)` | Replaces the message that holds the button or menu |
-| `delete()` | Deletes the message that holds the button or menu |
+| `reply(message)` | Posts an ephemeral message visible only to the user who clicked |
+| `update(message)` | Replaces the original message containing the button or menu |
+| `delete()` | Deletes the original message containing the button or menu |
 
-`reply` and `update` take a `slack::Message` or text. Slack accepts up to five replies to a click, within 30 minutes of it. To post after that, send a notification.
+`reply` and `update` accept either a `slack::Message` or plain text. Slack permits up to five replies per interaction within 30 minutes; after that window, send a regular notification instead.
 
 <a name="posting-to-your-users-workspaces"></a>
 ## Posting to your users' workspaces

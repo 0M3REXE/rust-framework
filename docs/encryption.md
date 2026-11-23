@@ -52,7 +52,7 @@ To rotate the key, copy the current `APP_KEY` into `APP_PREVIOUS_KEYS`, then gen
 cargo run -- key:generate --force
 ```
 
-Values you stored in your database stay encrypted with the old key until you encrypt them again, so keep a previous key for as long as you have data encrypted with it. [Re-encrypting columns with a new key](#re-encrypting-columns) shows how to move them over.
+Existing database values remain encrypted under the old key until they are rewritten, so keep old keys in `APP_PREVIOUS_KEYS` until you migrate those rows. To learn how, check out [Re-encrypting columns with a new key](#re-encrypting-columns).
 
 <a name="encrypting-model-columns"></a>
 ## Encrypting model columns
@@ -163,7 +163,7 @@ The [social login](social-login.md) `Token` type also works inside `Encrypted<To
 <a name="querying-encrypted-columns"></a>
 ### Querying encrypted columns
 
-The database can't find a row by an encrypted value, because each encryption of the same value gives a different ciphertext. So an encrypted column's typed column, such as `User::github_token`, takes no value to compare with, and `User::github_token.eq(token)` doesn't compile. `is_null` still works on an `Option` column. When you need to look a row up by a secret, such as an API key a client sends, store a [hash](hashing.md) of it in another column and query that.
+Because encrypting the same value twice produces different ciphertexts, databases cannot filter directly by an encrypted value. As a result, typed columns like `User::github_token` do not expose value comparison methods (`User::github_token.eq(token)` will not compile), though `is_null()` still works on `Option` columns. When you need to look up a record by a secret such as an API key, store a one-way [hash](hashing.md) alongside it in a separate indexed column and query that column instead.
 
 <a name="re-encrypting-columns"></a>
 ### Re-encrypting columns with a new key
