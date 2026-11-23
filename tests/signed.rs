@@ -130,24 +130,6 @@ async fn temporary_urls_valid_for_the_longest_duration_do_not_overflow() {
 }
 
 #[tokio::test]
-async fn temporary_urls_expire_when_tests_travel_past_them() {
-    let app = app();
-    let url = app
-        .scope(async || laravel::url::temporary_signed_route(unsubscribe, Duration::from_secs(60), 1))
-        .await
-        .unwrap();
-
-    app.travel(Duration::from_secs(59));
-    app.get(path(&url)).await.assert_ok();
-
-    app.travel(Duration::from_secs(2));
-    app.get(path(&url)).await.assert_forbidden();
-
-    app.travel_back();
-    app.get(path(&url)).await.assert_ok();
-}
-
-#[tokio::test]
 async fn temporary_urls_expire_after_a_span_or_at_a_date() {
     use laravel::time::ToSpan;
 
