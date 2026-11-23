@@ -456,7 +456,7 @@ tx.schema()
     .await?;
 ```
 
-Chaining `.index()` on a vector column creates a cosine-distance index, matching `table.vector_index("embedding")`. MariaDB supports indexing at most one vector column per table, and the column must be `NOT NULL`.
+Chaining `.index()` directly on a `vector` column automatically creates a cosine-distance vector index (HNSW with `vector_cosine_ops` on PostgreSQL, or `VECTOR INDEX ... DISTANCE=cosine` on MariaDB). When adding a vector index to an existing column inside `alter`, call `table.vector_index("embedding")` instead of `table.index("embedding")`. MariaDB supports indexing at most one vector column per table, and the column must be `NOT NULL`.
 
 <a name="changing-large-tables"></a>
 ## Changing large tables
