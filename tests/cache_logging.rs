@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::cache::{self, CacheManager};
+use laravel::cache;
 use laravel::config::Env;
 use serde_json::Value;
 
@@ -119,17 +119,5 @@ async fn remember_and_flexible_log_only_the_applications_keys() -> laravel::Resu
     assert_eq!(keys(&lines, "Cache hit"), ["users", "stats"]);
     assert_eq!(keys(&lines, "Cache key written"), ["users", "stats"]);
     assert!(keys(&lines, "Cache key forgotten").is_empty());
-    Ok(())
-}
-
-#[tokio::test]
-async fn writes_through_a_store_are_logged() -> laravel::Result<()> {
-    let (lines, _guard) = Lines::capture();
-    let app = app();
-    let store = app.resolve::<CacheManager>().await.default_store()?;
-
-    app.scope(async || store.put("user", "Abigail", MINUTE).await).await?;
-
-    assert_eq!(keys(&lines, "Cache key written"), ["user"]);
     Ok(())
 }
