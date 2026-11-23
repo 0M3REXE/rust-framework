@@ -385,26 +385,26 @@ mod tests {
     }
 
     #[test]
-    fn an_env_file_that_cant_be_read_is_an_error() {
-        let directory = directory("unreadable");
-        std::fs::write(directory.join(".env"), b"DB_PASSWORD=secret\n# caf\xe9\n").unwrap();
-        std::fs::write(directory.join(".env.example"), "APP_KEY=\n").unwrap();
+    fn env_and_example_files_that_cant_be_read_are_errors() {
+        for (name, env, example) in [
+            (
+                "unreadable",
+                Some(&b"DB_PASSWORD=secret\n# caf\xe9\n"[..]),
+                &b"APP_KEY=\n"[..],
+            ),
+            ("unreadable-example", None, &b"APP_KEY=\n# caf\xe9\n"[..]),
+        ] {
+            let directory = directory(name);
+            if let Some(env) = env {
+                std::fs::write(directory.join(".env"), env).unwrap();
+            }
+            std::fs::write(directory.join(".env.example"), example).unwrap();
 
-        let result = read_env_file(&directory.join(".env"), &directory.join(".env.example"));
+            let result = read_env_file(&directory.join(".env"), &directory.join(".env.example"));
 
-        assert!(result.is_err());
-        let _ = std::fs::remove_dir_all(directory);
-    }
-
-    #[test]
-    fn an_example_file_that_cant_be_read_is_an_error() {
-        let directory = directory("unreadable-example");
-        std::fs::write(directory.join(".env.example"), b"APP_KEY=\n# caf\xe9\n").unwrap();
-
-        let result = read_env_file(&directory.join(".env"), &directory.join(".env.example"));
-
-        assert!(result.is_err());
-        let _ = std::fs::remove_dir_all(directory);
+            assert!(result.is_err(), "{name}");
+            let _ = std::fs::remove_dir_all(directory);
+        }
     }
 
     #[test]
