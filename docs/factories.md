@@ -308,7 +308,7 @@ let post = Post::factory()
     .await?;
 ```
 
-For relationships declared with a [typed join row](model-relationships.md#reading-join-row-columns) such as `BelongsToMany<Role, Membership>`, pass the join attributes using `joined!`:
+For relationships declared with a [typed join row](model-relationships.md#defining-join-row-models) such as `BelongsToMany<Role, Membership>`, pass the join attributes using `joined!`:
 
 ```rust
 use laravel::model::joined;
