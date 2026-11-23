@@ -2633,6 +2633,7 @@ dependencies = [
  "aes",
  "aes-gcm",
  "anyhow",
+ "async-stream",
  "async-trait",
  "axum",
  "axum-core",

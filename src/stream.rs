@@ -20,6 +20,47 @@
 //! # }
 //! ```
 //!
+//! To write a stream as a loop, use [`stream!`] and `yield` each value. The loop runs as the
+//! stream is read, so it may `.await` between values:
+//!
+//! ```
+//! use laravel::stream::{StreamExt, stream};
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() {
+//! let countdown = stream! {
+//!     for n in (1..=3).rev() {
+//!         yield n;
+//!     }
+//! };
+//!
+//! assert_eq!(countdown.collect::<Vec<_>>().await, [3, 2, 1]);
+//! # }
+//! ```
+//!
+//! [`try_stream!`] makes a stream of `Result`s, so the loop may use `?`. The stream sends the
+//! error as its last item:
+//!
+//! ```
+//! use std::num::ParseIntError;
+//!
+//! use laravel::stream::{TryStreamExt, try_stream};
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() {
+//! let numbers = try_stream! {
+//!     for line in ["1", "2", "three"] {
+//!         yield line.parse::<u32>()?;
+//!     }
+//! };
+//! let numbers: Result<Vec<u32>, ParseIntError> = numbers.try_collect().await;
+//!
+//! assert!(numbers.is_err());
+//! # }
+//! ```
+//!
+//! These macros come from the `async-stream` crate.
+//!
 //! Methods that stream rows, such as a query's `cursor` and `chunk_by_id`, return a
 //! [`BoxStream`], so a function that takes their stream can name its type:
 //!
@@ -48,4 +89,4 @@
 //! ```
 
 #[doc(inline)]
-pub use laravel_core::stream::{BoxStream, Stream, StreamExt, TryStreamExt, empty, iter, once};
+pub use laravel_core::stream::{BoxStream, Stream, StreamExt, TryStreamExt, empty, iter, once, stream, try_stream};
