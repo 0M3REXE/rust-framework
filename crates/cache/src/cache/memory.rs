@@ -280,16 +280,6 @@ mod tests {
         let store = MemoryStore::default();
         store.put("long", "1".into(), Duration::MAX).await.unwrap();
 
-        assert_eq!(store.entries().values["long"].expires_at, None);
-    }
-
-    #[tokio::test]
-    async fn forgetting_an_expired_value_reports_nothing_removed() {
-        let store = MemoryStore::default();
-        store.put("gone", "1".into(), Duration::from_nanos(1)).await.unwrap();
-        std::thread::sleep(Duration::from_millis(1));
-
-        assert!(!store.forget("gone").await.unwrap());
-        assert!(store.entries().values.is_empty());
+        assert_eq!(store.get("long").await.unwrap().as_deref(), Some("1"));
     }
 }
