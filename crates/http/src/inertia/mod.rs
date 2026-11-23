@@ -741,28 +741,10 @@ mod tests {
 
     impl Middleware for HandleInertiaRequests {}
 
-    fn group() -> MiddlewareGroup {
-        MiddlewareGroup::new().with(middleware(HandleInertiaRequests))
-    }
-
     #[test]
     fn adapted_middleware_is_listed_by_its_own_type() {
-        assert!(group().names().eq([type_name::<HandleInertiaRequests>()]));
-    }
+        let group = MiddlewareGroup::new().with(middleware(HandleInertiaRequests));
 
-    #[test]
-    fn adapted_middleware_is_removed_by_its_own_type() {
-        let mut group = group();
-        group.remove::<HandleInertiaRequests>();
-
-        assert!(group.is_empty());
-    }
-
-    #[test]
-    fn adapted_middleware_is_removed_by_the_adapter_type() {
-        let mut group = group();
-        group.remove::<Adapter<HandleInertiaRequests>>();
-
-        assert!(group.is_empty());
+        assert!(group.names().eq([type_name::<HandleInertiaRequests>()]));
     }
 }

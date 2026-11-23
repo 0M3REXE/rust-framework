@@ -156,6 +156,12 @@ fn app() -> Application {
                     laravel::http::Json(serde_json::json!({ "saved": false }))
                 });
                 route.get("/home", || async { laravel::http::Redirect::to("/") });
+                route
+                    .get("/plain/inner", || async { "plain" })
+                    .without_middleware::<HandleInertiaRequests>();
+                route
+                    .get("/plain/adapter", || async { "plain" })
+                    .without_middleware::<inertia::Adapter<HandleInertiaRequests>>();
             });
             routing.api(|route: &mut Router| {
                 route.get("/helpers/render", || async { inertia::render("Home", Props::new()) });
@@ -227,6 +233,21 @@ async fn outdated_assets_reload_the_page() {
         .await
         .assert_status(409)
         .assert_header("x-inertia-location", "http://localhost/");
+}
+
+#[tokio::test]
+async fn routes_leave_out_inertias_middleware_by_its_type_or_the_adapters() {
+    let app = app();
+
+    for uri in ["/plain/inner", "/plain/adapter"] {
+        app.get(uri)
+            .header("x-inertia", "true")
+            .header("x-inertia-version", "old")
+            .await
+            .assert_ok()
+            .assert_header_missing("x-inertia")
+            .assert_see("plain");
+    }
 }
 
 #[tokio::test]
