@@ -125,21 +125,27 @@ async fn answer(socket: tokio::net::TcpStream, replica: bool) {
 }
 
 async fn read_command(reader: &mut (impl AsyncBufRead + Unpin)) -> Option<String> {
+    let mut parts = read_command_args(reader).await?;
+    let name = parts.drain(..1).next()?;
+    Some(name.to_uppercase())
+}
+
+async fn read_command_args(reader: &mut (impl AsyncBufRead + Unpin)) -> Option<Vec<String>> {
     let mut line = String::new();
     reader.read_line(&mut line).await.ok().filter(|&read| read > 0)?;
     let count: usize = line.trim_end().strip_prefix('*')?.parse().ok()?;
 
-    let mut name = None;
+    let mut parts = Vec::with_capacity(count);
     for _ in 0..count {
         line.clear();
         reader.read_line(&mut line).await.ok()?;
         let length: usize = line.trim_end().strip_prefix('$')?.parse().ok()?;
         let mut argument = vec![0; length + 2];
         reader.read_exact(&mut argument).await.ok()?;
-        name.get_or_insert_with(|| String::from_utf8_lossy(&argument[..length]).to_uppercase());
+        parts.push(String::from_utf8_lossy(&argument[..length]).into_owned());
     }
 
-    name
+    Some(parts)
 }
 
 #[tokio::test]
@@ -313,6 +319,167 @@ async fn dedicated_connections_and_subscriptions_need_a_single_server() {
         subscription.to_string(),
         "Redis connection `sharded` is a cluster, which doesn't support subscriptions"
     );
+}
+
+#[tokio::test]
+async fn top_level_helpers_run_everyday_commands_on_the_default_connection() {
+    use std::collections::{HashMap, HashSet};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("redis://{}", listener.local_addr().unwrap());
+    let recorded = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let log = Arc::clone(&recorded);
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            let log = Arc::clone(&log);
+            tokio::spawn(async move {
+                let (reader, mut writer) = socket.into_split();
+                let mut reader = tokio::io::BufReader::new(reader);
+                while let Some(parts) = read_command_args(&mut reader).await {
+                    let name = parts[0].to_uppercase();
+                    if name != "CLIENT" && name != "HELLO" && name != "SELECT" {
+                        let mut entry = parts.clone();
+                        entry[0] = name.clone();
+                        log.lock().unwrap().push(entry);
+                    }
+                    let reply: &[u8] = match name.as_str() {
+                        "GET" | "HGET" => b"$6\r\nTaylor\r\n",
+                        "SET" | "SETEX" => b"+OK\r\n",
+                        "SETNX" | "EXISTS" | "EXPIRE" | "HSET" | "HDEL" | "LPUSH" | "SADD" | "SREM" | "SISMEMBER"
+                        | "ZADD" | "ZREM" => b":1\r\n",
+                        "DEL" | "RPUSH" | "LLEN" => b":2\r\n",
+                        "TTL" => b":299\r\n",
+                        "INCRBY" => b":5\r\n",
+                        "DECRBY" => b":4\r\n",
+                        "HGETALL" => b"*2\r\n$4\r\nname\r\n$6\r\nTaylor\r\n",
+                        "LPOP" => b"$1\r\na\r\n",
+                        "RPOP" => b"$1\r\nb\r\n",
+                        "LRANGE" => b"*2\r\n$1\r\na\r\n$1\r\nb\r\n",
+                        "SMEMBERS" => b"*2\r\n$4\r\nrust\r\n$7\r\nlaravel\r\n",
+                        "ZRANGE" => b"*2\r\n$5\r\nalice\r\n$3\r\nbob\r\n",
+                        "ZSCORE" => b"$4\r\n42.5\r\n",
+                        _ => b"+OK\r\n",
+                    };
+                    if writer.write_all(reply).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(move |config, _| {
+            config.redis.add_connection("default", ConnectionConfig::new(url));
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/commands", || async {
+                    assert_eq!(redis::get("name").await?, Some("Taylor".to_owned()));
+                    redis::set("name", "Taylor").await?;
+                    redis::set_ex("token", "abc", 60).await?;
+                    assert!(redis::set_nx("lock", "1").await?);
+                    assert_eq!(redis::del(&["a", "b"]).await?, 2);
+                    assert!(redis::exists("name").await?);
+                    assert!(redis::expire("name", 300).await?);
+                    assert_eq!(redis::ttl("name").await?, client::IntegerReplyOrNoOp::IntegerReply(299));
+                    assert_eq!(redis::incr("views", 2).await?, 5);
+                    assert_eq!(redis::decr("views", 1).await?, 4);
+
+                    assert_eq!(redis::hget("user:1", "name").await?, Some("Taylor".to_owned()));
+                    assert_eq!(redis::hset("user:1", "name", "Taylor").await?, 1);
+                    assert_eq!(redis::hdel("user:1", "name").await?, 1);
+                    assert_eq!(
+                        redis::hgetall("user:1").await?,
+                        HashMap::from([("name".to_owned(), "Taylor".to_owned())])
+                    );
+
+                    assert_eq!(redis::lpush("queue", "a").await?, 1);
+                    assert_eq!(redis::rpush("queue", "b").await?, 2);
+                    assert_eq!(redis::lpop("queue").await?, Some("a".to_owned()));
+                    assert_eq!(redis::rpop("queue").await?, Some("b".to_owned()));
+                    assert_eq!(redis::lrange("queue", 0, -1).await?, vec!["a", "b"]);
+                    assert_eq!(redis::llen("queue").await?, 2);
+
+                    assert_eq!(redis::sadd("tags", "rust").await?, 1);
+                    assert_eq!(redis::srem("tags", "rust").await?, 1);
+                    assert_eq!(
+                        redis::smembers("tags").await?,
+                        HashSet::from(["rust".to_owned(), "laravel".to_owned()])
+                    );
+                    assert!(redis::sismember("tags", "rust").await?);
+
+                    assert_eq!(redis::zadd("scores", "alice", 42).await?, 1);
+                    assert_eq!(redis::zrem("scores", "alice").await?, 1);
+                    assert_eq!(redis::zrange("scores", 0, -1).await?, vec!["alice", "bob"]);
+                    assert_eq!(redis::zscore("scores", "alice").await?, Some(42.5));
+
+                    Ok::<_, laravel::Error>("ok")
+                });
+            });
+        })
+        .create();
+
+    app.get("/commands").await.assert_ok().assert_see("ok");
+
+    let recorded = recorded.lock().unwrap().clone();
+    assert_eq!(
+        recorded,
+        vec![
+            vec!["GET", "name"],
+            vec!["SET", "name", "Taylor"],
+            vec!["SETEX", "token", "60", "abc"],
+            vec!["SETNX", "lock", "1"],
+            vec!["DEL", "a", "b"],
+            vec!["EXISTS", "name"],
+            vec!["EXPIRE", "name", "300"],
+            vec!["TTL", "name"],
+            vec!["INCRBY", "views", "2"],
+            vec!["DECRBY", "views", "1"],
+            vec!["HGET", "user:1", "name"],
+            vec!["HSET", "user:1", "name", "Taylor"],
+            vec!["HDEL", "user:1", "name"],
+            vec!["HGETALL", "user:1"],
+            vec!["LPUSH", "queue", "a"],
+            vec!["RPUSH", "queue", "b"],
+            vec!["LPOP", "queue"],
+            vec!["RPOP", "queue"],
+            vec!["LRANGE", "queue", "0", "-1"],
+            vec!["LLEN", "queue"],
+            vec!["SADD", "tags", "rust"],
+            vec!["SREM", "tags", "rust"],
+            vec!["SMEMBERS", "tags"],
+            vec!["SISMEMBER", "tags", "rust"],
+            vec!["ZADD", "scores", "42", "alice"],
+            vec!["ZREM", "scores", "alice"],
+            vec!["ZRANGE", "scores", "0", "-1"],
+            vec!["ZSCORE", "scores", "alice"],
+        ]
+    );
+}
+
+#[tokio::test]
+async fn top_level_helpers_report_when_the_default_connection_is_missing() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.redis.connections.clear();
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/missing", || async {
+                    let message = redis::get("name").await.unwrap_err().to_string();
+                    Ok::<_, laravel::Error>(message)
+                });
+            });
+        })
+        .create();
+
+    app.get("/missing")
+        .await
+        .assert_ok()
+        .assert_see("Redis connection `default` isn't defined");
 }
 
 #[tokio::test]

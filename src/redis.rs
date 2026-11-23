@@ -12,8 +12,8 @@
 //! # async fn example() -> laravel::Result<()> {
 //! use laravel::redis::{self, Commands};
 //!
-//! redis::default_connection()?.set_ex("user:1:name", "Taylor", 60).await?;
-//! let name = redis::default_connection()?.get("user:1:name").await?;
+//! redis::set_ex("user:1:name", "Taylor", 60).await?;
+//! let name = redis::get("user:1:name").await?;
 //! let visits = redis::connection("cache")?.incr("visits", 1).await?;
 //! # Ok(()) }
 //! ```
@@ -23,6 +23,7 @@
 
 #[doc(inline)]
 pub use laravel_redis::redis::{
-    Commands, Connection, Message, PendingCommand, PendingScript, RedisManager, Subscription, client, connection,
-    default_connection, manager,
+    Commands, Connection, Message, PendingCommand, PendingScript, RedisManager, Subscription, client, connection, decr,
+    default_connection, del, exists, expire, get, hdel, hget, hgetall, hset, incr, llen, lpop, lpush, lrange, manager,
+    rpop, rpush, sadd, set, set_ex, set_nx, sismember, smembers, srem, ttl, zadd, zrange, zrem, zscore,
 };

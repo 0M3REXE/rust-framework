@@ -32,7 +32,7 @@ Without the feature, the `laravel::redis` module is not compiled. Enabling it al
 
 Your application's Redis settings live in `config.redis`, which is also fully compatible with Valkey, including managed Laravel Valkey on [Laravel Cloud](https://laravel.com/cloud). It defines two connections: `default`, which most code uses, and `cache`, which the cache store uses. Both read the same environment variables, with defaults preconfigured for a local Redis server:
 
-| Connection | URL | Database, when the URL doesn't name one |
+| Connection | URL | Default database |
 | --- | --- | --- |
 | `default` | `REDIS_URL`, or `redis://127.0.0.1:6379` | `REDIS_DB`, or 0 |
 | `cache` | `REDIS_URL`, or `redis://127.0.0.1:6379` | `REDIS_CACHE_DB`, or 1 |
@@ -46,9 +46,6 @@ REDIS_URL=rediss://app:secret@redis.internal:6380
 ```
 
 Percent-encode the characters that mean something in a URL, such as `@`, `:`, `/`, and `#`, so the password `p@ss` becomes `p%40ss`.
-
-> [!WARNING]
-> Queue keys, such as `queues:{default}`, and the keys you store yourself have no application prefix. If your production and staging environments share a Redis server, give each its own databases with `REDIS_DB` and `REDIS_CACHE_DB`. Otherwise one environment's queue workers run the other's jobs.
 
 When you need an additional Redis connection beyond `default` and `cache`, create a `src/config/redis.rs` [configuration file](configuration.md#config-files). Start from `Redis::from_env`, which already includes those two connections, and add yours. This one adds a `reports` connection on database 2:
 
@@ -75,6 +72,9 @@ mod redis;
 
 By default, connections use a 1-second connect timeout and a 5-second response timeout. You can override either on `ConnectionConfig`, such as `.response_timeout(10.seconds())`.
 
+> [!WARNING]
+> Queue keys, such as `queues:{default}`, and the keys you store yourself have no application prefix. If your production and staging environments share a Redis server, give each its own databases with `REDIS_DB` and `REDIS_CACHE_DB`. Otherwise one environment's queue workers run the other's jobs.
+
 <a name="clusters"></a>
 ### Clusters
 
@@ -92,27 +92,29 @@ Redis Cluster supports only database `0`. Multi-key commands and transactions re
 <a name="running-commands"></a>
 ## Running commands
 
-With the `Commands` trait in scope, you may call Redis commands directly on a connection. For example, this handler increments a post's view counter and returns the updated count:
+Call everyday Redis commands directly on `laravel::redis` to run them against your default connection. For example, this handler increments a post's view counter and returns the updated count:
 
 ```rust
 use laravel::prelude::*;
-use laravel::redis::{self, Commands};
+use laravel::redis;
 
 pub async fn view(Params(id): Params<i64>) -> laravel::Result<Json<isize>> {
-    let views = redis::default_connection()?.incr(format!("post:{id}:views"), 1).await?;
+    let views = redis::incr(format!("post:{id}:views"), 1).await?;
 
     Ok(Json(views))
 }
 ```
 
-Each method on `Commands` returns a concrete Rust type, such as `Option<String>` for `get`, `Vec<String>` for `lrange`, `isize` for `incr`, `bool` for `exists`, and `HashMap<String, String>` for `hgetall`. Looking up a missing key returns `None` or an empty collection rather than an error:
+Each helper returns a concrete Rust type, such as `Option<String>` for `get`, `Vec<String>` for `lrange`, `isize` for `incr`, `bool` for `exists`, and `HashMap<String, String>` for `hgetall`. Looking up a missing key returns `None` or an empty collection rather than an error:
 
 ```rust
-redis::default_connection()?.set("name", "Taylor").await?;
+redis::set("name", "Taylor").await?;
 
-let name = redis::default_connection()?.get("name").await?;
-let names = redis::default_connection()?.lrange("names", 5, 10).await?;
+let name = redis::get("name").await?;
+let names = redis::lrange("names", 5, 10).await?;
 ```
+
+Top-level helpers cover strings and keys (`get`, `set`, `set_ex`, `set_nx`, `del`, `exists`, `expire`, `ttl`, `incr`, `decr`), hashes (`hget`, `hset`, `hdel`, `hgetall`), lists (`lpush`, `rpush`, `lpop`, `rpop`, `lrange`, `llen`), sets (`sadd`, `srem`, `smembers`, `sismember`), and sorted sets (`zadd`, `zrem`, `zrange`, `zscore`). To run any other Redis command on the default connection, import `Commands` and call it on `redis::default_connection()?`.
 
 To expire a key automatically, call `set_ex(key, value, seconds)` or `expire(key, seconds)` with a whole number of seconds (such as `300`).
 
@@ -120,7 +122,7 @@ Because Redis values are stored as strings, serialize structured Rust types your
 
 ```rust
 use laravel::prelude::*;
-use laravel::redis::{self, Commands};
+use laravel::redis;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
@@ -131,13 +133,13 @@ pub struct Preferences {
 pub async fn update(Params(id): Params<i64>, Json(preferences): Json<Preferences>) -> laravel::Result<()> {
     let json = serde_json::to_string(&preferences)?;
 
-    redis::default_connection()?.set(format!("user:{id}:preferences"), json).await?;
+    redis::set(format!("user:{id}:preferences"), json).await?;
 
     Ok(())
 }
 
 pub async fn show(Params(id): Params<i64>) -> laravel::Result<Json<Option<Preferences>>> {
-    let json = redis::default_connection()?.get(format!("user:{id}:preferences")).await?;
+    let json = redis::get(format!("user:{id}:preferences")).await?;
 
     Ok(Json(json.map(|json| serde_json::from_str(&json)).transpose()?))
 }

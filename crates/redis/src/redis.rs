@@ -1,5 +1,6 @@
 //! `laravel::redis`, which the `laravel-rust` package documents.
 
+mod commands;
 mod connection;
 mod message;
 mod pending;
@@ -12,6 +13,10 @@ use crate::Result;
 use crate::config::redis::{ConnectionConfig, Redis as RedisConfig};
 use crate::container::Inject;
 
+pub use self::commands::{
+    decr, del, exists, expire, get, hdel, hget, hgetall, hset, incr, llen, lpop, lpush, lrange, rpop, rpush, sadd, set,
+    set_ex, set_nx, sismember, smembers, srem, ttl, zadd, zrange, zrem, zscore,
+};
 pub use self::connection::Connection;
 pub use self::message::Message;
 pub use self::pending::{PendingCommand, PendingScript};
