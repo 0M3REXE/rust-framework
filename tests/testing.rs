@@ -590,63 +590,44 @@ async fn removed_cookies_arent_sent_back() {
 }
 
 #[rstest]
-#[case::web("/cookies/theme")]
-#[case::api("/api/cookies/theme")]
-#[case::no_group("/plain/cookies/theme")]
-#[tokio::test]
-async fn cookies_are_read_as_given_whether_the_route_decrypts_them_or_not(#[case] uri: &str) {
-    app().get(uri).cookie("theme", "dark").await.assert_see("dark");
-}
-
-#[rstest]
-#[case::excepted(|middleware: &mut MiddlewareConfig| {
+#[case::web("/theme", |_: &mut MiddlewareConfig| {})]
+#[case::api("/api/theme", |_: &mut MiddlewareConfig| {})]
+#[case::no_group("/plain/theme", |_: &mut MiddlewareConfig| {})]
+#[case::excepted("/theme", |middleware: &mut MiddlewareConfig| {
     middleware.replace(EncryptCookies::except(["theme"]));
 })]
-#[case::not_encrypted(|middleware: &mut MiddlewareConfig| {
+#[case::not_encrypted("/theme", |middleware: &mut MiddlewareConfig| {
     middleware.remove::<EncryptCookies>();
 })]
+#[case::global("/plain/theme", |middleware: &mut MiddlewareConfig| {
+    middleware.remove::<EncryptCookies>().append(EncryptCookies::default());
+})]
 #[tokio::test]
-async fn cookies_the_application_doesnt_encrypt_are_read_as_given(#[case] configure: fn(&mut MiddlewareConfig)) {
+async fn cookies_are_read_as_given_however_the_application_encrypts_them(
+    #[case] uri: &str,
+    #[case] configure: fn(&mut MiddlewareConfig),
+) {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_ENV", "testing")]))
         .with_config(|config, _| {
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
         })
         .with_routing(|routing, _| {
-            routing.web(|route| {
-                route.get("/cookies/theme", theme);
-            });
+            routing
+                .web(|route| {
+                    route.get("/theme", theme);
+                })
+                .api(|route| {
+                    route.get("/theme", theme);
+                })
+                .routes(|route| {
+                    route.get("/plain/theme", theme);
+                });
         })
         .with_middleware(move |middleware, _| configure(middleware))
         .create();
 
-    app.get("/cookies/theme")
-        .cookie("theme", "dark")
-        .await
-        .assert_see("dark");
-}
-
-#[tokio::test]
-async fn cookies_are_read_as_given_under_global_cookie_encryption() {
-    let app = Application::configure()
-        .replace_env(Env::from_iter([("APP_ENV", "testing")]))
-        .with_config(|config, _| {
-            config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
-        })
-        .with_routing(|routing, _| {
-            routing.routes(|route| {
-                route.get("/cookies/theme", theme);
-            });
-        })
-        .with_middleware(|middleware, _| {
-            middleware.remove::<EncryptCookies>().append(EncryptCookies::default());
-        })
-        .create();
-
-    app.get("/cookies/theme")
-        .cookie("theme", "dark")
-        .await
-        .assert_see("dark");
+    app.get(uri).cookie("theme", "dark").await.assert_see("dark");
 }
 
 #[tokio::test]
@@ -830,20 +811,13 @@ async fn session_validation_failures_show_the_errors() {
     let valid = failure(|| {
         response.assert_valid(&[]);
     });
-
-    for message in [invalid, valid] {
-        assert!(message.contains("The title field is required."), "{message}");
-    }
-}
-
-#[tokio::test]
-async fn failures_after_a_failed_validation_show_its_errors() {
-    let response = app().post("/invalid").await;
-    let message = failure(|| {
+    let redirect = failure(|| {
         response.assert_redirect_to("/dashboard");
     });
 
-    assert!(message.contains("The title field is required."), "{message}");
+    for message in [invalid, valid, redirect] {
+        assert!(message.contains("The title field is required."), "{message}");
+    }
 }
 
 #[tokio::test]
