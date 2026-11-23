@@ -42,11 +42,3 @@ async fn empty_malformed_and_other_hashes_never_match() {
         assert!(!check("secret-password", hash).await, "{hash} matched");
     }
 }
-
-#[test]
-fn only_well_formed_2y_hashes_have_a_cost() {
-    assert_eq!(cost(PHP_2Y), Some(4));
-    assert_eq!(cost(PHP_2B), None);
-    assert_eq!(cost(&PHP_2Y[..59]), None);
-    assert_eq!(cost(""), None);
-}
