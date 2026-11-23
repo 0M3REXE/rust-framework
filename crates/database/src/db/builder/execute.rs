@@ -1015,6 +1015,7 @@ impl<M> Builder<M> {
             if inner.limit.is_none() && inner.offset.is_none() {
                 inner.order_by.clear();
             }
+            inner.lock = None;
             let mut outer = Select::new(Source(SourceKind::Subquery {
                 query: Arc::new(inner),
                 alias: "aggregate_table".into(),
