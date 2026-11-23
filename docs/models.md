@@ -6,6 +6,7 @@
     - [Primary keys](#primary-keys)
     - [Timestamps](#timestamps)
     - [Enum columns](#enum-columns)
+    - [JSON columns](#json-columns)
     - [Values over several columns](#values-over-several-columns)
 - [Retrieving models](#retrieving-models)
     - [Filtering with typed columns](#filtering-with-typed-columns)
@@ -16,6 +17,9 @@
     - [Chunking and streaming](#chunking-and-streaming)
     - [Ordering results](#ordering-results)
     - [Comparing models](#comparing-models)
+- [Route model binding](#route-model-binding)
+    - [Customizing the key](#customizing-the-key)
+    - [Nested models](#nested-models)
 - [Creating models](#creating-models)
     - [Fill structs](#fill-structs)
     - [Required columns](#required-columns)
@@ -31,9 +35,6 @@
     - [Updating many rows](#updating-many-rows)
     - [Reloading from the database](#reloading-from-the-database)
 - [Deleting models](#deleting-models)
-- [Route model binding](#route-model-binding)
-    - [Customizing the key](#customizing-the-key)
-    - [Nested models](#nested-models)
 - [Hooks](#hooks)
 - [Events](#events)
     - [Muting events](#muting-events)
@@ -178,7 +179,84 @@ pub struct Customer {
 }
 ```
 
-Enum columns work with typed queries and writes, such as `Customer::plan.eq(Plan::Pro)` and `update!(customer { plan: Plan::Pro })`. To store a struct or an enum with fields in a JSON column instead, derive [`db::Json`](database.md#json-collections-and-identifiers).
+Enum columns work with typed queries and writes, such as `Customer::plan.eq(Plan::Pro)` and `update!(customer { plan: Plan::Pro })`. To store an enum whose variants carry data, derive [`db::Json`](#json-columns) and store it in a JSON column instead.
+
+<a name="json-columns"></a>
+### JSON columns
+
+When a column stores structured JSON data, such as user preferences or integration settings, define a Rust struct for the shape and derive `db::Json` alongside `Clone`, `Debug`, `Serialize`, and `Deserialize`. Back the column with `table.json(..)` or `table.jsonb(..)` in your migration:
+
+```rust
+// src/models/user.rs
+use laravel::db;
+use laravel::model::model;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Json)]
+pub struct Preferences {
+    pub theme: String,
+    pub notifications: bool,
+}
+
+#[model]
+pub struct User {
+    pub id: i64,
+    pub email: String,
+    pub preferences: Preferences,
+}
+```
+
+If you don't need a dedicated struct, fields may also use `Json<Vec<T>>`, `Json<HashMap<K, V>>`, or `serde_json::Value`.
+
+When creating a model with a `db::Json` field, pass a variable or wrap an inline struct literal in parentheses inside `create!` so it isn't parsed as a nested [related model](#creating-related-models-together):
+
+```rust
+use laravel::model::create;
+
+let preferences = Preferences {
+    theme: "light".into(),
+    notifications: true,
+};
+
+let mut user = create!(User { email: "taylor@laravel.com", preferences }).await?;
+```
+
+To replace the whole JSON value, pass the updated struct to `update!`:
+
+```rust
+use laravel::model::update;
+
+let mut preferences = user.preferences.clone();
+preferences.theme = "dark".into();
+
+update!(user { preferences }).await?;
+```
+
+To update a single nested key in place without replacing the entire JSON document, call `update_values` with `db::values!` and arrow notation (`column->key`). Calling `update_values` on a model writes the change in SQL and reloads the model in place, while calling it on a query updates all matching rows in a single statement:
+
+```rust
+use laravel::db::values;
+
+user.update_values(values! { "preferences->theme": "dark" }).await?;
+
+User::query()
+    .filter(User::id.eq(user.id))
+    .update_values(values! { "preferences->notifications": false })
+    .await?;
+```
+
+You can also filter models by nested JSON keys using `db::col` with arrow notation:
+
+```rust
+use laravel::db::col;
+
+let dark_mode_users = User::query()
+    .filter(col("preferences->theme").eq("dark"))
+    .get()
+    .await?;
+```
+
+To learn more about JSON path expressions, `json_contains`, and `json_length`, check out the [query builder's JSON columns section](queries.md#json-columns).
 
 <a name="values-over-several-columns"></a>
 ### Values over several columns
@@ -465,7 +543,7 @@ You may also call `simple_paginate` for previous/next pagination without a total
 <a name="scopes"></a>
 ### Scopes
 
-You'll often reuse the same filter across queries, such as popular or published posts. Define a scope as an associated function on the model returning `db::Condition`, then pass it to `filter`:
+If you find yourself reusing the same filter across queries, such as popular or published posts, you can define a scope as an associated function on your model returning `db::Condition`, then pass it to `filter`:
 
 ```rust
 use laravel::db::Condition;
@@ -480,7 +558,10 @@ impl Post {
     }
 }
 
-let posts = Post::query().filter(Post::popular() & Post::is_published()).get().await?;
+let posts = Post::query()
+    .filter(Post::popular() & Post::is_published())
+    .get()
+    .await?;
 ```
 
 Because `#[model]` defines a typed column constant for every field, give scopes distinct names from column fields (such as `is_published` rather than `published_at`).
@@ -493,6 +574,11 @@ impl Post {
         Post::user_id.eq(user.id)
     }
 }
+
+let posts = Post::query()
+    .filter(Post::by(&user) & Post::is_published())
+    .get()
+    .await?;
 ```
 
 If a reusable scope needs to apply ordering, limits, or eager loads in addition to filters, accept and return `Builder<Self>`:
@@ -606,6 +692,119 @@ for comment in &post.comments {
 
 `is` compares only the models' primary keys and database connections, so a user loaded from an `archive` connection is not considered equal to a user with the same key on the default connection, while a model whose other columns were updated still matches its original record. If you want value-level comparison across every field (for example in tests), derive `PartialEq` and use `==`. When a `#[belongs_to]` relationship is not loaded, compare the foreign key directly (`post.user_id == user.id`).
 
+<a name="route-model-binding"></a>
+## Route model binding
+
+Routes that inspect or modify a model typically include its key in the URL, such as `/posts/42`. Instead of querying the post manually, declare it as a handler parameter. Laravel resolves the model from the route parameter matching the struct name in snake case: `{post}` for `Post`, or `{blog_post}` for `BlogPost`:
+
+```rust
+// src/routes/web.rs
+route.get("/posts/{post}", posts::show);
+```
+
+```rust
+use laravel::inertia::{self, props};
+
+use crate::models::Post;
+
+pub async fn show(post: Post) -> laravel::Result<inertia::Response> {
+    inertia::render("Posts/Show", props! { post })
+}
+```
+
+Laravel matches the parameter against the model's primary key or configured `route_key`. A missing record or an unparseable value, such as `/posts/hello` for an `i64` key, returns a `404` response automatically.
+
+You may also pass a model directly to `url::route` and `Redirect::route` in place of its raw key:
+
+```rust
+Ok(Redirect::route(posts::show, &post)) // "/posts/42", or "/posts/hello-world" with route_key = "slug"
+```
+
+When a route binds two parameters of the same model type, such as `/users/{user}/friends/{friend}`, extract one as `user: User` and resolve the other with `request.model::<User>("friend").await?`.
+
+<a name="customizing-the-key"></a>
+### Customizing the key
+
+Sometimes a single route should resolve a model by a different column. For example, a public blog route might look up posts by `slug` while admin routes continue using the primary key. Specify the column name after a colon in the route parameter while still extracting `post: Post` in the handler:
+
+```rust
+// src/routes/web.rs
+route.get("/blog/{post:slug}", blog::show);
+route.get("/admin/posts/{post}", admin::posts::show);
+```
+
+Laravel parses the route segment using that column's Rust type, which must be text, an integer, a UUID, or a ULID. Naming a field that does not exist on the model fails with a `500` error naming the unknown field.
+
+URL generation respects each route's parameter syntax automatically, so passing the same `Post` generates the right URL for both routes:
+
+```rust
+url::route(blog::show, &post)?;         // "http://localhost/blog/hello-world"
+url::route(admin::posts::show, &post)?; // "http://localhost/admin/posts/42"
+```
+
+If every route should bind a model by the same column, set `route_key` on `#[model]` instead as shown in [Table and column names](#table-and-column-names).
+
+<a name="nested-models"></a>
+### Nested models
+
+A route can nest one model under another, such as `/users/{user}/blog/{post:slug}`. When the child parameter uses a [custom key](#customizing-the-key) like `{post:slug}`, Laravel scopes the post to that user automatically. A request for another user's post returns `404`, allowing two users to each own a post with the slug `hello-world`:
+
+```rust
+route.get("/users/{user}/blog/{post:slug}", blog::show);
+
+pub async fn show(user: User, post: Post) -> laravel::Result<inertia::Response> {
+    inertia::render("Posts/Show", props! { user, post })
+}
+```
+
+When the child parameter binds by primary key (as in `/users/{user}/posts/{post}`), Laravel binds it independently by default. To require that the child belong to the parent, call `scope_bindings` on the route:
+
+```rust
+route.get("/users/{user}/posts/{post}", posts::show).scope_bindings();
+```
+
+To enable scoped bindings for an entire group of routes, call `scope_bindings` before `group`:
+
+```rust
+route.scope_bindings().group(|route| {
+    route.get("/users/{user}/posts/{post}", posts::show);
+    route.get("/teams/{team}/members/{user}", members::show);
+});
+```
+
+Laravel resolves the scoped child through a [relationship](model-relationships.md) connecting the two models. First, it looks for a relationship on the parent matching the pluralized child parameter name (such as `User::posts` for `{post}`), supporting `#[has_one]`, `#[has_many]`, `#[belongs_to_many]`, and [through relationships](model-relationships.md#has-many-through). With `scope_bindings`, `/teams/{team}/members/{user}` matches only members of that team, and `/projects/{project}/deployments/{deployment}` matches only deployments belonging to that project's environments. If the parent has no matching relationship name, Laravel falls back to the child's `#[belongs_to]` relationship pointing to the parent, or to the sole relationship between the two models. [Has-one-of-many](model-relationships.md#has-one-of-many) relationships such as `latest_order` are never used to scope bindings, and [filtered relationships](model-relationships.md#filtered-relationships) such as `admins` never shadow an unfiltered relationship such as `members`.
+
+The parent parameter is the parameter immediately preceding the child, named after its model (such as `{user}` for `User`). You may also name the parent parameter after a `#[belongs_to]` relationship on the child, such as `{author}` when `Post` declares an `author` relationship:
+
+```rust
+use laravel::model::{BelongsTo, model};
+
+#[model]
+pub struct Post {
+    pub id: i64,
+    pub author_id: i64,
+    pub title: String,
+    #[belongs_to]
+    pub author: BelongsTo<User>,
+}
+```
+
+```rust
+route.get("/authors/{author}/posts/{post}", posts::show).scope_bindings();
+```
+
+In this handler, extract `post: Post` and look up the author with `request.model::<User>("author").await?`.
+
+If two models share multiple relationships and none matches the parameter names, Laravel responds with a `500` error listing the ambiguous relationships. If no relationship exists between the two models, the child binds without scoping.
+
+To disable automatic scoping on a route with a custom key, call `without_scoped_bindings` on the route or group:
+
+```rust
+route.get("/users/{user}/blog/{post:slug}", blog::show).without_scoped_bindings();
+```
+
+A route-level call overrides its group's setting, so an individual route inside a `scope_bindings` group can opt out with `without_scoped_bindings` and vice versa.
+
 <a name="creating-models"></a>
 ## Creating models
 
@@ -631,7 +830,9 @@ Each field accepts a value of its column's type or a reference to clone from, al
 <a name="fill-structs"></a>
 ### Fill structs
 
-When creating models from request input, a client can submit fields your form never rendered. Allowing arbitrary fields to populate a model would let an attacker send `is_admin=1` and escalate their privileges. A fill struct explicitly lists the columns a request is allowed to write. Annotate it with `#[laravel::form(fills = Post)]` to target the model and derive `Deserialize`, [`Validate`](validation.md), and `Fill`, then spread `..input` at the end of `create!`:
+When creating models from request input, a client can submit fields your form never rendered. Allowing arbitrary fields to populate a model would let an attacker send `is_admin=1` and escalate their privileges.
+
+A fill struct explicitly lists the columns a request is allowed to write. Annotate it with `#[laravel::form(fills = Post)]` to target the model and derive `Deserialize`, [`Validate`](validation.md), and `Fill`, then spread `..input` at the end of `create!`:
 
 ```rust
 use laravel::model::create;
@@ -693,6 +894,8 @@ pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid
 `update!(post { ..&input })` and the builder's `fill(&input)` accept a borrowed reference as well.
 
 When building partial-update endpoints that only submit changed fields, wrap optional form fields in `Sometimes<T>`. To learn more, check out [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends).
+
+To learn more about `#[laravel::form]` structs, validation rules, authorization, and custom error messages, check out the [validation guide](validation.md#validation-quickstart).
 
 <a name="required-columns"></a>
 ### Required columns
@@ -771,7 +974,15 @@ let user = User::first_or_create(User::email.eq(email), create!(User { name, pas
 
 When inserting a new row, Laravel automatically copies any `eq` values combined with `&` from the lookup condition, so you do not need to repeat `email` inside `create!` (the trailing `..` tells `create!` that the condition supplies it). Non-equality clauses such as `gt` or `|` are used only for the lookup.
 
-`update_or_create` accepts the same arguments, but updates the matching row with the provided values if it already exists instead of returning it unchanged.
+`update_or_create` accepts the same arguments, but updates the matching row with the provided values if it already exists instead of returning it unchanged:
+
+```rust
+let user = User::update_or_create(
+    User::email.eq("taylor@laravel.com"),
+    create!(User { name: "Taylor Otwell", password: "secret", .. }),
+)
+.await?;
+```
 
 When you need to know whether the record was newly created or already existed (for example, to send a welcome email only on creation), chain `.found_or_created()` before awaiting. It returns `FoundOrCreated::Created(model)` or `FoundOrCreated::Found(model)`:
 
@@ -813,10 +1024,24 @@ let inserted = User::insert(row!([
 .await?;
 ```
 
+When inserting a dynamic list of records, such as rows parsed from a CSV, map each item with a single-row `row!(User { .. })` instead:
+
+```rust
+let rows = imports.into_iter().map(|item| {
+    row!(User {
+        email: item.email,
+        name: item.name,
+        password: item.password,
+    })
+});
+
+let inserted = User::insert(rows).await?;
+```
+
 `insert` still sets timestamps and hashes `PasswordHash` columns automatically. `row!` verifies required columns at compile time, while fill structs are validated before the statement executes.
 
 <a name="upserts"></a>
-When some incoming rows may already exist, use `upsert` to insert new rows and update existing ones in a single statement. Pass the rows, the unique columns that identify existing records, and the columns to update on conflict (using an array for columns of the same type, or a tuple such as `(User::name, User::email_verified_at)` for mixed types):
+When some incoming rows may already exist, use `upsert` to insert new rows and update existing ones in a single statement. Pass the rows, the unique columns that identify existing records, and the columns to update on conflict:
 
 ```rust
 let rows = row!([
@@ -827,18 +1052,19 @@ let rows = row!([
 let affected = User::upsert(rows, [User::email], [User::name]).await?;
 ```
 
+Because typed columns carry their Rust type, Rust arrays only accept columns of the same type. When matching on or updating columns with different types (such as a `String` and an `Option<Timestamp>`), pass a tuple instead:
+
+```rust
+// Same column types (`i64` and `i64`): pass an array...
+Post::upsert(posts, [Post::id], [Post::votes, Post::views]).await?;
+
+// Mixed column types (`String` and `Option<Timestamp>`): pass a tuple...
+User::upsert(users, [User::email], (User::name, User::email_verified_at)).await?;
+```
+
 When a user with a matching email already exists, `upsert` updates only `name` and `updated_at` while leaving all other columns untouched. As with the [query builder's `upsert`](queries.md#upserts), the identifying columns must have a unique index.
 
-Because `insert` and `upsert` write rows without hydrating models, they do not run [hooks](#hooks), dispatch [events](#events), or create nested related models (pass an existing parent such as `user: &user` instead). Here is how the creation methods compare:
-
-| Write | Hooks and events | Statements | Returns |
-| --- | --- | --- | --- |
-| `create!(Post { .. })` | `creating` and `Created` | One insert, plus any nested related models | The `Post` |
-| `create!([..])` and a query's `create_many` | `creating` and `Created` for each row | One per row inside a transaction | `Vec<Post>` |
-| `Post::insert(rows)` | None | One | Number of rows inserted |
-| `Post::upsert(rows, unique_by, updates)` | None | One | Number of rows inserted or updated (MySQL counts each updated row as two) |
-
-All four forms manage `created_at` and `updated_at` automatically, and `upsert` refreshes `updated_at` on any updated rows.
+Because `insert` and `upsert` write rows without hydrating models, they do not run [hooks](#hooks), dispatch [events](#events), or create nested related models (pass an existing parent such as `user: &user` instead).
 
 <a name="replicating-models"></a>
 ### Replicating models
@@ -965,15 +1191,14 @@ update!(post { votes -= 1 }).await?;
 <a name="building-an-update-in-steps"></a>
 ### Building an update in steps
 
-Just as `Post::create()` builds an insert dynamically, `post.update()` returns a builder exposing a setter for every column along with `fill`, `increment`, and `decrement`. For example, this handler updates a post from a form and unpublishes it if its vote score dropped below `-10`:
+Just as `Post::create()` builds an insert dynamically, `post.update()` returns a builder exposing a setter for every column along with `fill`, `increment`, and `decrement`. For example, this code updates a post from a form and clears `published_at` when saving it as a draft:
 
 ```rust
 use laravel::time::Timestamp;
 
-let hide = post.votes < -10;
-let mut update = post.update().fill(input);
+let mut update = post.update().fill(&input);
 
-if hide {
+if input.draft {
     update = update.published_at(None::<Timestamp>);
 }
 
@@ -994,20 +1219,47 @@ use laravel::prelude::*;
 use crate::models::{Post, User};
 
 pub async fn publish_drafts(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
-    let drafts = user.posts().filter(Post::published_at.is_null());
-    let published = update!(drafts { published_at: laravel::now() }).await?;
-
-    tracing::info!(published, "published the drafts");
+    update!(user.posts().filter(Post::published_at.is_null()) {
+        published_at: laravel::now(),
+    })
+    .await?;
 
     Ok(Redirect::back())
 }
 ```
 
-`update!` returns the number of affected rows. Fields work like single-model updates, so misspelled columns and mismatched types fail to compile, and `views += 1`, `..input`, and `user: &editor` all work. Laravel also updates `updated_at` automatically unless you set it explicitly.
+`update!` returns the number of affected rows. Fields work like single-model updates, so misspelled columns and mismatched types fail to compile, and `views += 1`, `..input`, and `user: &editor` all work. Laravel also updates `updated_at` automatically unless you set it explicitly:
+
+```rust
+update!(Post::query().filter(Post::user_id.eq(old_author.id)) {
+    user: &new_author,
+})
+.await?;
+
+update!(Post::query().filter(!Post::published_at.is_null()) {
+    views += 1,
+})
+.await?;
+```
 
 Because bulk query updates never instantiate models, they do not run [hooks](#hooks) or dispatch [events](#events). When listeners must receive events for each changed record, load the models and update them individually.
 
-You may also pass a relationship query to `update!`, including `#[belongs_to_many]` relationships (for instance, `update!(post.tags() { featured: true })` updates only that post's tags). You may also build a bulk update dynamically with `Post::query().update()`, `increment`, or `decrement`.
+You may also pass a relationship query to `update!`, including `#[belongs_to_many]` relationships, or build a bulk update dynamically with `update()`, `increment`, and `decrement`:
+
+```rust
+update!(post.tags() { featured: true }).await?;
+
+Post::query()
+    .filter(Post::published_at.is_null())
+    .update()
+    .published_at(laravel::now())
+    .await?;
+
+Post::query()
+    .filter(!Post::published_at.is_null())
+    .increment(Post::views, 1)
+    .await?;
+```
 
 For writes that typed setters cannot express, such as updating a single JSON path or computing a column from another column in SQL, call `update_values` with `db::values!`. Your query's filters, table, connection, and `updated_at` timestamp still apply, though column names and value types are not checked at compile time:
 
@@ -1052,7 +1304,16 @@ If you already know the primary keys of the records to delete, such as IDs selec
 let deleted = Post::destroy([1, 2, 3]).await?;
 ```
 
-To delete matching rows directly in SQL without loading them, call `delete` on a query (such as `Post::query().filter(..).delete()`). It returns the number of deleted rows and, like [bulk updates](#updating-many-rows), skips hooks and events. Note that calling `post.tags().delete()` on a `#[belongs_to_many]` relationship deletes the `Tag` rows themselves; to only unlink tags from the post, call [`detach`](model-relationships.md#attaching-and-syncing-join-rows) instead.
+To delete matching rows directly in SQL without loading them, call `delete` on a query. It returns the number of deleted rows and, like [bulk updates](#updating-many-rows), skips hooks and events:
+
+```rust
+let deleted = Post::query()
+    .filter(Post::votes.eq(0))
+    .delete()
+    .await?;
+```
+
+Note that calling `post.tags().delete()` on a `#[belongs_to_many]` relationship deletes the `Tag` rows themselves; to only unlink tags from the post, call [`detach`](model-relationships.md#attaching-and-syncing-join-rows) instead.
 
 Model query deletes also support `order_by` and `limit`, making it easy to prune old rows in bounded batches. For example, this query deletes the 1,000 oldest posts:
 
@@ -1066,119 +1327,6 @@ let deleted = Post::query().oldest(Post::created_at).limit(1000).delete().await?
 let drafts = Post::query().filter(Post::published_at.is_null()).oldest(Post::created_at).limit(10);
 update!(drafts { published_at: laravel::now() }).await?;
 ```
-
-<a name="route-model-binding"></a>
-## Route model binding
-
-Routes that inspect or modify a model typically include its key in the URL, such as `/posts/42`. Instead of querying the post manually, declare it as a handler parameter. Laravel resolves the model from the route parameter matching the struct name in snake case: `{post}` for `Post`, or `{blog_post}` for `BlogPost`:
-
-```rust
-// src/routes/web.rs
-route.get("/posts/{post}", posts::show);
-```
-
-```rust
-use laravel::inertia::{self, props};
-
-use crate::models::Post;
-
-pub async fn show(post: Post) -> laravel::Result<inertia::Response> {
-    inertia::render("Posts/Show", props! { post })
-}
-```
-
-Laravel matches the parameter against the model's primary key or configured `route_key`. A missing record or an unparseable value, such as `/posts/hello` for an `i64` key, returns a `404` response automatically.
-
-You may also pass a model directly to `url::route` and `Redirect::route` in place of its raw key:
-
-```rust
-Ok(Redirect::route(posts::show, &post)) // "/posts/42", or "/posts/hello-world" with route_key = "slug"
-```
-
-When a route binds two parameters of the same model type, such as `/users/{user}/friends/{friend}`, extract one as `user: User` and resolve the other with `request.model::<User>("friend").await?`.
-
-<a name="customizing-the-key"></a>
-### Customizing the key
-
-Sometimes a single route should resolve a model by a different column. For example, a public blog route might look up posts by `slug` while admin routes continue using the primary key. Specify the column name after a colon in the route parameter while still extracting `post: Post` in the handler:
-
-```rust
-// src/routes/web.rs
-route.get("/blog/{post:slug}", blog::show);
-route.get("/admin/posts/{post}", admin::posts::show);
-```
-
-Laravel parses the route segment using that column's Rust type, which must be text, an integer, a UUID, or a ULID. Naming a field that does not exist on the model fails with a `500` error naming the unknown field.
-
-URL generation respects each route's parameter syntax automatically, so passing the same `Post` generates the right URL for both routes:
-
-```rust
-url::route(blog::show, &post)?;         // "http://localhost/blog/hello-world"
-url::route(admin::posts::show, &post)?; // "http://localhost/admin/posts/42"
-```
-
-If every route should bind a model by the same column, set `route_key` on `#[model]` instead as shown in [Table and column names](#table-and-column-names).
-
-<a name="nested-models"></a>
-### Nested models
-
-A route can nest one model under another, such as `/users/{user}/blog/{post:slug}`. When the child parameter uses a [custom key](#customizing-the-key) like `{post:slug}`, Laravel scopes the post to that user automatically. A request for another user's post returns `404`, allowing two users to each own a post with the slug `hello-world`:
-
-```rust
-route.get("/users/{user}/blog/{post:slug}", blog::show);
-
-pub async fn show(user: User, post: Post) -> laravel::Result<inertia::Response> {
-    inertia::render("Posts/Show", props! { user, post })
-}
-```
-
-When the child parameter binds by primary key (as in `/users/{user}/posts/{post}`), Laravel binds it independently by default. To require that the child belong to the parent, call `scope_bindings` on the route:
-
-```rust
-route.get("/users/{user}/posts/{post}", posts::show).scope_bindings();
-```
-
-To enable scoped bindings for an entire group of routes, call `scope_bindings` before `group`:
-
-```rust
-route.scope_bindings().group(|route| {
-    route.get("/users/{user}/posts/{post}", posts::show);
-    route.get("/teams/{team}/members/{user}", members::show);
-});
-```
-
-Laravel resolves the scoped child through a [relationship](model-relationships.md) connecting the two models. First, it looks for a relationship on the parent matching the pluralized child parameter name (such as `User::posts` for `{post}`), supporting `#[has_one]`, `#[has_many]`, `#[belongs_to_many]`, and [through relationships](model-relationships.md#has-many-through). With `scope_bindings`, `/teams/{team}/members/{user}` matches only members of that team, and `/projects/{project}/deployments/{deployment}` matches only deployments belonging to that project's environments. If the parent has no matching relationship name, Laravel falls back to the child's `#[belongs_to]` relationship pointing to the parent, or to the sole relationship between the two models. [Has-one-of-many](model-relationships.md#has-one-of-many) relationships such as `latest_order` are never used to scope bindings, and [filtered relationships](model-relationships.md#filtered-relationships) such as `admins` never shadow an unfiltered relationship such as `members`.
-
-The parent parameter is the parameter immediately preceding the child, named after its model (such as `{user}` for `User`). You may also name the parent parameter after a `#[belongs_to]` relationship on the child, such as `{author}` when `Post` declares an `author` relationship:
-
-```rust
-use laravel::model::{BelongsTo, model};
-
-#[model]
-pub struct Post {
-    pub id: i64,
-    pub author_id: i64,
-    pub title: String,
-    #[belongs_to]
-    pub author: BelongsTo<User>,
-}
-```
-
-```rust
-route.get("/authors/{author}/posts/{post}", posts::show).scope_bindings();
-```
-
-In this handler, extract `post: Post` and look up the author with `request.model::<User>("author").await?`.
-
-If two models share multiple relationships and none matches the parameter names, Laravel responds with a `500` error listing the ambiguous relationships. If no relationship exists between the two models, the child binds without scoping.
-
-To disable automatic scoping on a route with a custom key, call `without_scoped_bindings` on the route or group:
-
-```rust
-route.get("/users/{user}/blog/{post:slug}", blog::show).without_scoped_bindings();
-```
-
-A route-level call overrides its group's setting, so an individual route inside a `scope_bindings` group can opt out with `without_scoped_bindings` and vice versa.
 
 <a name="hooks"></a>
 ## Hooks
@@ -1317,7 +1465,7 @@ Hooks and events run only for writes that operate on model instances. Bulk query
 <a name="testing"></a>
 ## Testing
 
-In your tests, seed records with [factories](factories.md), exercise your routes, and verify database state with the [database assertions](testing.md#testing-the-database). Enable [`refresh_database`](testing.md#refreshing-the-database) so every test runs against a clean migrated schema:
+In your tests, seed records with [factories](factories.md), exercise your routes, and verify database state with the [database assertions](testing.md#database-assertions). Enable [`refresh_database`](testing.md#refreshing-the-database) so every test runs against a clean migrated schema:
 
 ```rust
 // tests/posts.rs
@@ -1339,3 +1487,5 @@ async fn users_can_delete_their_posts(app: Application) -> laravel::Result<()> {
 ```
 
 Because auto-increment sequences continue incrementing across tests, assert against the keys returned by the models you created rather than hard-coded IDs like `1`.
+
+To learn more about database assertions, refreshing and seeding test databases, and testing model events, check out the [testing guide's database testing section](testing.md#testing-the-database).
