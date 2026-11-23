@@ -99,6 +99,26 @@ async fn aggregates_of_a_union_read_its_rows_when_its_first_query_is_grouped(app
     .await
 }
 
+async fn aggregates_of_a_union_read_columns_any_member_qualifies(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        orders().await?;
+        let union = db::union_all([
+            db::table("orders as paid")
+                .select(["paid.total"])
+                .filter(col("paid.status").eq("paid")),
+            db::table("orders as refunded")
+                .select(["refunded.total"])
+                .filter(col("refunded.status").eq("refunded")),
+        ]);
+
+        assert_eq!(union.sum::<i64>("refunded.total").await?, Some(490));
+        assert_eq!(union.max::<i64>(col("paid.total") * 2).await?, Some(500));
+
+        Ok(())
+    })
+    .await
+}
+
 async fn queries_order_by_a_subquerys_value(app: Application) -> laravel::Result<()> {
     app.scope(async || {
         orders().await?;
@@ -122,5 +142,6 @@ on_each_database! {
     count_reads_the_rows_a_query_with_having_but_no_grouping_returns => "omega_aggregates_having",
     aggregates_of_derived_queries_read_qualified_columns_inside_expressions => "omega_aggregates_derived",
     aggregates_of_a_union_read_its_rows_when_its_first_query_is_grouped => "omega_aggregates_union",
+    aggregates_of_a_union_read_columns_any_member_qualifies => "omega_aggregates_union_qualified",
     queries_order_by_a_subquerys_value => "omega_aggregates_subquery_order",
 }

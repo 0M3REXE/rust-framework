@@ -983,7 +983,9 @@ impl<M> Builder<M> {
             || !query.having.is_empty()
             || query.limit.is_some()
             || query.offset.is_some();
-        if derived {
+        // A union's rows are named after its first query's table, so another query's tables are gone...
+        let union = matches!(query.from.0, SourceKind::Union { .. }) && query.joins.is_empty();
+        if derived || union {
             unqualify(&mut expr);
         }
         let selection = Expr(ExprKind::Aggregate(aggregate, Box::new(expr))).alias("aggregate");
