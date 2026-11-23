@@ -311,7 +311,8 @@ impl<M> Builder<M> {
         aggregate: Aggregate,
         expr: Expr,
     ) -> BoxFuture<'static, Result<Option<T>>> {
-        let query = if self.select.group_by.is_empty() {
+        // A union's grouping belongs to its first query, and the aggregate reads the union's rows...
+        let query = if self.select.group_by.is_empty() || !self.select.unions.is_empty() {
             self.prepare(Statement::Select(&self.aggregate(aggregate, expr)))
         } else {
             self.failed(format!(

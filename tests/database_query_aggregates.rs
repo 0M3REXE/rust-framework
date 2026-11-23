@@ -71,7 +71,35 @@ async fn aggregates_of_derived_queries_read_qualified_columns_inside_expressions
     .await
 }
 
+async fn aggregates_of_a_union_read_its_rows_when_its_first_query_is_grouped(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        orders().await?;
+        let per_status = || {
+            db::table("orders")
+                .select(("status", col("total").sum().alias("revenue")))
+                .group_by(["status"])
+        };
+        let union = per_status().union_all(
+            db::table("orders")
+                .select(["status", "total"])
+                .filter(col("total").lt(50)),
+        );
+
+        assert_eq!(union.count().await?, 3);
+        assert_eq!(union.sum::<i64>("revenue").await?, Some(530));
+        assert_eq!(union.max::<i64>("revenue").await?, Some(450));
+        assert!(
+            per_status().sum::<i64>("revenue").await.is_err(),
+            "a grouped query still can't aggregate"
+        );
+
+        Ok(())
+    })
+    .await
+}
+
 on_each_database! {
     count_reads_the_rows_a_query_with_having_but_no_grouping_returns => "omega_aggregates_having",
     aggregates_of_derived_queries_read_qualified_columns_inside_expressions => "omega_aggregates_derived",
+    aggregates_of_a_union_read_its_rows_when_its_first_query_is_grouped => "omega_aggregates_union",
 }
