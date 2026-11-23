@@ -370,6 +370,12 @@ let posts = db::table("posts").select([col("*").count()]).filter(col("posts.user
 let users = db::table("users").select(("name", posts.alias("posts_count")));
 ```
 
+To keep every column of each user and add the count, pass the subquery to `add_select` on a query that selects nothing else:
+
+```rust
+let users = db::table("users").add_select([posts.alias("posts_count")]);
+```
+
 `db::exists` matches rows for which a subquery returns at least one row, and you may reference the outer query's columns with `col`. For example, this query retrieves every user who has placed at least one order:
 
 ```rust

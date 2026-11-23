@@ -1555,6 +1555,12 @@ async fn json_checks() -> laravel::Result<()> {
     Ok(())
 }
 
+#[derive(Debug, PartialEq, db::FromRow)]
+struct PostsCount {
+    name: String,
+    posts_count: i64,
+}
+
 async fn joins_and_unions() -> laravel::Result<()> {
     let posts = || db::table("qb_posts");
     posts()
@@ -1601,6 +1607,29 @@ async fn joins_and_unions() -> laravel::Result<()> {
         .pluck::<i64>("posts_count")
         .await?;
     assert_eq!(counts, [2, 1, 0, 0, 0]);
+    let counted: Vec<PostsCount> = db::table("qb_users")
+        .add_select([posts()
+            .select([col("*").count()])
+            .filter(col("qb_posts.user_id").eq(col("qb_users.id")))
+            .alias("posts_count")])
+        .order_by("id")
+        .limit(2)
+        .get()
+        .await?;
+    let names: Vec<String> = db::table("qb_users").order_by("id").limit(2).pluck("name").await?;
+    assert_eq!(
+        counted,
+        [
+            PostsCount {
+                name: names[0].clone(),
+                posts_count: 2
+            },
+            PostsCount {
+                name: names[1].clone(),
+                posts_count: 1
+            },
+        ]
+    );
     let authors = db::table("qb_users")
         .filter(col("id").is_in(db::table("qb_posts").select(["user_id"])))
         .pluck::<String>("name")

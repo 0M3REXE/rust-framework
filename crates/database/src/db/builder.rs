@@ -263,12 +263,31 @@ impl Builder {
 
     /// Add columns to the selection.
     ///
+    /// When the query selects no columns yet, an added subquery keeps every column of the table,
+    /// so `add_select([posts.alias("posts_count")])` reads each row along with its post count. Added
+    /// columns and expressions replace the `*` instead.
+    ///
     /// A model query has no `add_select`, because a model reads only its own columns. A model's
     /// relation fields hold the values that `with_count`, `with_sum`, and the other `with_*`
     /// aggregate methods compute. To read other values, map the rows into a
     /// [`FromRow`](super::FromRow) type instead.
     pub fn add_select(mut self, columns: impl IntoSelections) -> Self {
-        self.select.columns.extend(columns.into_selections());
+        let columns = columns.into_selections();
+        // A subquery is a column added to a row, so the row keeps the columns `*` selected.
+        if self.select.columns.is_empty() && columns.iter().any(|item| matches!(item.expr.0, ExprKind::Subquery(_))) {
+            let all = match &self.select.from.0 {
+                SourceKind::Table { alias: Some(alias), .. } | SourceKind::Subquery { alias, .. } => {
+                    format!("{alias}.*")
+                }
+                SourceKind::Table { name, alias: None } => match &name.schema {
+                    Some(schema) => format!("{schema}.{}.*", name.name),
+                    None => format!("{}.*", name.name),
+                },
+                SourceKind::Raw(_) => "*".into(),
+            };
+            self.select.columns.push(col(all).into());
+        }
+        self.select.columns.extend(columns);
         self
     }
 }
