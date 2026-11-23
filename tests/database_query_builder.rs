@@ -1496,6 +1496,19 @@ async fn json_checks() -> laravel::Result<()> {
         ["Bo", "Cy", "Di"]
     );
     assert_eq!(names(col("options->size").json_contains(2)).await?, ["Bo"]);
+    let dark = col("options").json_contains(json!({ "theme": "dark" }));
+    let nested = col("options").json_contains(json!({ "languages": ["fr"] }));
+    if db::default_connection()?.driver() == Driver::Sqlite {
+        for condition in [dark, nested] {
+            assert_eq!(
+                users().filter(condition).count().await.unwrap_err().to_string(),
+                "`json_contains` on SQLite checks only scalars and arrays of scalars"
+            );
+        }
+    } else {
+        assert_eq!(names(dark).await?, ["Cy"]);
+        assert_eq!(names(nested).await?, ["Bo"]);
+    }
     assert_eq!(names(col("options->theme").json_has_key()).await?, ["Ada", "Cy", "Di"]);
     assert_eq!(names(!col("options->theme").json_has_key()).await?, ["Bo"]);
     assert_eq!(names(col("options->languages[1]").json_has_key()).await?, ["Ada"]);

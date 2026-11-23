@@ -399,6 +399,8 @@ db::table("users").filter(!col("options->theme").json_has_key());
 db::table("users").filter(col("options->languages").json_length().gt(1));
 ```
 
+On PostgreSQL, MySQL, and MariaDB, `json_contains` also matches part of a JSON object, such as `col("options").json_contains(json!({ "theme": "dark" }))`. On SQLite, it checks only a single value or an array of values, and a query with an object fails when it runs.
+
 A selected JSON path decodes into a `String` when it holds text. PostgreSQL, MySQL, and MariaDB return extracted JSON numbers and booleans as text, whereas SQLite returns them as numbers (`1` or `0` for booleans), so compare non-text JSON values in a condition rather than selecting them directly.
 
 <a name="dates"></a>

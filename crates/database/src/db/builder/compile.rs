@@ -931,6 +931,13 @@ impl Compiler<'_> {
                     serde_json::Value::Array(elements) => elements,
                     element => vec![element],
                 };
+                let elements = elements
+                    .into_iter()
+                    .map(json_each_value)
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| {
+                        crate::error::fail("`json_contains` on SQLite checks only scalars and arrays of scalars")
+                    })?;
                 // Every array contains an empty list, and nothing else does.
                 if elements.is_empty() {
                     self.sql.push_str("json_type(");
@@ -951,7 +958,7 @@ impl Compiler<'_> {
                     self.sql.push('.');
                     self.identifier("value");
                     self.sql.push_str(" is ");
-                    self.bind(json_each_value(element));
+                    self.bind(element);
                     self.sql.push(')');
                 }
                 if parenthesized {
@@ -1505,9 +1512,10 @@ fn column_json_path(expr: &Expr) -> &[JsonKey] {
     }
 }
 
-/// An element as SQLite's `json_each` reports it: scalars as SQL values, and arrays and objects as JSON text.
-fn json_each_value(element: serde_json::Value) -> Value<'static> {
-    match element {
+/// A scalar as SQLite's `json_each` reports it. It reports an object or array as JSON text, which
+/// says nothing about containment, so those have none.
+fn json_each_value(element: serde_json::Value) -> Option<Value<'static>> {
+    Some(match element {
         serde_json::Value::Null => Value::Text(None),
         serde_json::Value::Bool(value) => Value::Boolean(Some(value)),
         serde_json::Value::Number(number) => match number.as_i64() {
@@ -1515,8 +1523,8 @@ fn json_each_value(element: serde_json::Value) -> Value<'static> {
             None => Value::Double(number.as_f64()),
         },
         serde_json::Value::String(text) => Value::Text(Some(text.into())),
-        json => Value::Text(Some(json.to_string().into())),
-    }
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => return None,
+    })
 }
 
 /// A `like` pattern as a `glob` pattern: `%` becomes `*`, `_` becomes `?`, and `*`, `?`, and `[`
