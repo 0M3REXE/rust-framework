@@ -541,6 +541,15 @@ async fn invalid_messages_fail_before_any_transport_runs() {
                 "the content ID `logo` is used by more than one inline image",
             ),
             (
+                send(Message::new().attach(Attachment::from_bytes("", "a\r\nb.pdf"))).await,
+                "an attachment's file name `a\\r\\nb.pdf` can't contain line breaks",
+            ),
+            (
+                send(Message::new().attach(Attachment::from_bytes("", "a.pdf").content_type("text/plain\r\nX: y")))
+                    .await,
+                "an attachment's content type `text/plain\\r\\nX: y` can't contain line breaks",
+            ),
+            (
                 send(Message::new().attach(Attachment::from_url("http://cdn.acme.test/a.pdf"))).await,
                 "must use HTTPS",
             ),
@@ -747,10 +756,21 @@ async fn queued_email_is_rendered_by_the_sender_and_delivered_by_the_worker() {
             .queue(OrderShipped { order_id: 7 })
             .await
             .unwrap();
+        mail::to("taylor@laravel.com")
+            .queue(
+                Message::new()
+                    .text("Attached")
+                    .attach(Attachment::from_bytes(vec![0, 159, 146, 150], "data.bin")),
+            )
+            .await
+            .unwrap();
 
         let body = resend_body(&http.sent()[0]);
         assert_eq!(body["subject"], "Order #7 has shipped");
         assert_eq!(body["html"], "<p>Order #7 is on its way.</p>");
+        let attachment = &resend_body(&http.sent()[1])["attachments"][0];
+        assert_eq!(attachment["filename"], "data.bin");
+        assert_eq!(attachment["content"], STANDARD.encode([0, 159, 146, 150]));
     })
     .await;
 }

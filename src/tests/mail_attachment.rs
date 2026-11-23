@@ -1,7 +1,4 @@
 //! Tests of `mail::attachment` that need an application.
-use crate::mail::attachment::Source;
-use crate::mail::attachment::list;
-
 use bytes::Bytes;
 use std::time::Duration;
 
@@ -29,42 +26,6 @@ fn names_and_content_types_default_from_the_path_or_url() {
         Attachment::from_bytes("", "blob").mime_type(),
         "application/octet-stream"
     );
-}
-
-#[test]
-fn urls_must_be_https_without_credentials() {
-    assert!(Attachment::from_url("https://cdn.example.com/a.pdf").check().is_ok());
-    assert!(Attachment::from_url("http://cdn.example.com/a.pdf").check().is_err());
-    assert!(
-        Attachment::from_url("https://user:pass@cdn.example.com/a.pdf")
-            .check()
-            .is_err()
-    );
-    assert!(Attachment::from_url("not a url").check().is_err());
-}
-
-#[test]
-fn names_and_content_types_reject_line_breaks() {
-    assert!(Attachment::from_bytes("", "a\r\nb.pdf").check().is_err());
-    assert!(
-        Attachment::from_bytes("", "a.pdf")
-            .content_type("text/plain\r\nX: y")
-            .check()
-            .is_err()
-    );
-}
-
-#[test]
-fn bytes_survive_serialization() {
-    let attachment = Attachment::from_bytes(vec![0, 159, 146, 150], "data.bin");
-    let encoded = list::serialize(&[attachment], serde_json::value::Serializer).unwrap();
-    let decoded = list::deserialize(encoded).unwrap().remove(0);
-
-    let Source::Bytes { data } = decoded.source else {
-        panic!("bytes stay bytes");
-    };
-    assert_eq!(&data[..], [0, 159, 146, 150]);
-    assert_eq!(decoded.name.as_deref(), Some("data.bin"));
 }
 
 #[tokio::test]
