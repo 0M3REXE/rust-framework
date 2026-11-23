@@ -375,6 +375,32 @@ In a [view](views.md), pass the paginator in your template data, such as `data! 
 </nav>
 ```
 
+When multiple views render pagination links, you can extract this markup into a [template macro](templates.md#components-with-macros):
+
+```html
+<!-- resources/views/components/pagination.html -->
+
+{% macro pagination(paginator) %}
+    <nav>
+        {% for link in paginator.links %}
+            {% if link.url %}
+                <a href="{{ link.url }}" {% if link.active %}aria-current="page"{% endif %}>{{ link.label | safe }}</a>
+            {% else %}
+                <span>{{ link.label | safe }}</span>
+            {% endif %}
+        {% endfor %}
+    </nav>
+{% endmacro %}
+```
+
+Then import and call the macro from any view:
+
+```html
+{% from "components.pagination" import pagination %}
+
+{{ pagination(users) }}
+```
+
 <a name="rendering-links-with-inertia"></a>
 ### Rendering links with Inertia
 
@@ -397,6 +423,8 @@ export default function Index({ users }) {
     );
 }
 ```
+
+If you render pagination links on multiple pages, extract this into a reusable component (such as `<Pagination links={users.links} />`) so your pagination markup and styling stay in one place.
 
 <a name="infinite-scroll"></a>
 ### Infinite scroll
