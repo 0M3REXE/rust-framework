@@ -151,6 +151,19 @@ Laravel determines how new primary keys are generated from the key field's type.
 | `Ulid` | `create` generates a ULID |
 | `String` | Must be provided explicitly when creating the model |
 
+For example, you might use a `String` key for a `settings` table, where each setting's name identifies its row. You may pass a string literal to `find` and `find_or_fail`:
+
+```rust
+#[model]
+pub struct Setting {
+    #[key]
+    pub name: String,
+    pub value: String,
+}
+
+let theme = Setting::find("theme").await?;
+```
+
 A primary key may also be a [`db::Newtype`](#column-types-of-your-own) wrapping one of these types, such as `CustomerId(i64)`, preventing you from accidentally passing a customer's ID where an order's ID is expected. New keys are generated using the same rule as the wrapped type. In addition to the standard column derives, key newtypes must implement `Eq`, `Hash`, and `Display`.
 
 <a name="timestamps"></a>

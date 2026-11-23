@@ -10,7 +10,7 @@ use futures_util::stream::BoxStream;
 
 use super::Loader;
 use super::relation::load_all;
-use super::{Column, Model, ModelNotFound, QueryTable, Timestamps};
+use super::{Column, ComparableTo, Model, ModelNotFound, QueryTable, Timestamps};
 use crate::Result;
 use crate::db::{Builder, ColumnName, Condition, Decode, ExprKind, IntoExpr, col};
 use crate::db::{On, Source, read};
@@ -159,6 +159,14 @@ fn select_joined_orders<M: Model>(query: &mut Builder<M>) {
 /// Returns the condition that matches the row with `key`.
 pub fn key_is<M: Model>(key: impl IntoExpr) -> Condition {
     M::META.key.expr().eq(key)
+}
+
+/// Returns the error for a lookup of `key` that matched no row.
+pub(crate) fn missing<M: Model>(key: &impl ComparableTo<M::Key>) -> ModelNotFound {
+    match key.__typed() {
+        Some(key) => ModelNotFound::new::<M>(&key),
+        None => ModelNotFound::first::<M>(),
+    }
 }
 
 /// Methods that run the query and read its rows into the query's model.
@@ -343,6 +351,9 @@ impl<M: Model> Builder<M> {
 
     /// Returns the model whose key is `key`, or `None` when no row has the key.
     ///
+    /// The key may be any value that the key column's [`eq`](Column::eq) accepts, such as a `&str`
+    /// for a `String` key.
+    ///
     /// ```no_run
     /// # use laravel::model::model;
     /// # #[model] pub struct User { pub id: i64 }
@@ -356,7 +367,7 @@ impl<M: Model> Builder<M> {
     /// Returns an error when the connection can't be resolved, the query fails, or a row
     /// can't be read into the model.
     #[track_caller]
-    pub fn find<K: Borrow<M::Key> + IntoExpr>(
+    pub fn find<K: ComparableTo<M::Key>>(
         &self,
         key: K,
     ) -> impl Future<Output = Result<Option<M>>> + Send + use<M, K> {
@@ -371,12 +382,12 @@ impl<M: Model> Builder<M> {
     /// returns an error when the connection can't be resolved, the query fails, or a row can't be
     /// read into the model.
     #[track_caller]
-    pub fn find_or_fail<K: Borrow<M::Key> + IntoExpr>(
+    pub fn find_or_fail<K: ComparableTo<M::Key>>(
         &self,
         key: K,
     ) -> impl Future<Output = Result<M>> + Send + use<M, K> {
         let location = Location::caller();
-        let missing = ModelNotFound::new::<M>(key.borrow());
+        let missing = missing::<M>(&key);
         let found = self.find(key);
         async move { found.await?.ok_or_else(|| crate::Error::from(missing).at(location)) }
     }

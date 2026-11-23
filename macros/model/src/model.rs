@@ -566,7 +566,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             /// Find the row whose key is `key`, or return `None` when there's no such row.
             #[track_caller]
             #vis fn find(
-                key: impl ::core::borrow::Borrow<#key_ty> + ::laravel::db::IntoExpr,
+                key: impl ::laravel::model::ComparableTo<#key_ty>,
             ) -> #future<Output = #result<::core::option::Option<Self>>> + #send {
                 Self::query().find(key)
             }
@@ -576,7 +576,7 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
             /// A `ModelNotFound` error renders as a `404` response.
             #[track_caller]
             #vis fn find_or_fail(
-                key: impl ::core::borrow::Borrow<#key_ty> + ::laravel::db::IntoExpr,
+                key: impl ::laravel::model::ComparableTo<#key_ty>,
             ) -> #future<Output = #result<Self>> + #send {
                 Self::query().find_or_fail(key)
             }

@@ -2,7 +2,6 @@
 //!
 //! A query that loads the related models also loads their join rows beside them.
 
-use std::borrow::Borrow;
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
@@ -14,9 +13,9 @@ use futures_util::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 
 use super::Loader;
-use super::query::key_is;
+use super::query::{key_is, missing};
 use super::relation::load_all;
-use super::{Column, Model, ModelNotFound};
+use super::{Column, ComparableTo, Model, ModelNotFound};
 use crate::Result;
 use crate::db::{AnyRow, Builder, Expr, FromRow, IntoExpr, Selection, Values, col};
 use crate::pagination::{Paginate, Paginator, SimplePaginator};
@@ -654,7 +653,7 @@ impl<N: Model, J: JoinRow> JoinedQuery<N, J> {
     /// Returns an error when the connection can't be resolved, the query fails, or a row
     /// can't be read into the model.
     #[track_caller]
-    pub fn find<K: Borrow<N::Key> + IntoExpr>(
+    pub fn find<K: ComparableTo<N::Key>>(
         &self,
         key: K,
     ) -> impl Future<Output = Result<Option<Joined<N, J>>>> + Send + use<N, J, K> {
@@ -670,12 +669,12 @@ impl<N: Model, J: JoinRow> JoinedQuery<N, J> {
     /// model. It also returns an error when the connection can't be resolved, the query fails, or
     /// a row can't be read into the model.
     #[track_caller]
-    pub fn find_or_fail<K: Borrow<N::Key> + IntoExpr>(
+    pub fn find_or_fail<K: ComparableTo<N::Key>>(
         &self,
         key: K,
     ) -> impl Future<Output = Result<Joined<N, J>>> + Send + use<N, J, K> {
         let location = Location::caller();
-        let missing = ModelNotFound::new::<N>(key.borrow());
+        let missing = missing::<N>(&key);
         let found = self.find(key);
         async move { found.await?.ok_or_else(|| crate::Error::from(missing).at(location)) }
     }

@@ -4,7 +4,9 @@
 use crate::support::on_each_database;
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, Json, col};
-use laravel::model::{BelongsTo, BelongsToMany, HasMany, HasOne, ModelList, Relation, create, model, row, update};
+use laravel::model::{
+    BelongsTo, BelongsToMany, HasMany, HasOne, ModelList, Relation, create, join_row, joined, model, row, update,
+};
 use laravel::numeric::Decimal;
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
@@ -22,7 +24,13 @@ pub struct Team {
     #[has_one(foreign_key = "team_uuid", local_key = "uuid")]
     pub captain: HasOne<Option<Member>>,
     #[belongs_to_many(parent_column = "team_uuid", related_column = "label_code")]
-    pub labels: BelongsToMany<Label>,
+    pub labels: BelongsToMany<Label, Pin>,
+}
+
+#[join_row(table = "label_team")]
+pub struct Pin {
+    #[default]
+    pub pinned: bool,
 }
 
 #[model]
@@ -375,7 +383,7 @@ async fn models_write_and_load_relations(app: Application) -> laravel::Result<()
         assert_eq!(linked.attached, ["rs", "php"]);
         blue.labels().attach(&rust).await?;
         red.labels()
-            .update_join_row(&rust, db::values! { pinned: true })
+            .update_join_row(&rust, joined!(Pin { pinned: true }))
             .await?;
 
         let teams = Team::query()
@@ -422,6 +430,20 @@ async fn models_write_and_load_relations(app: Application) -> laravel::Result<()
             .pluck(Team::name)
             .await?;
         assert_eq!(labelled, ["Red"]);
+
+        let found = Label::find("rs").await?.map(|label| label.name);
+        assert_eq!(found.as_deref(), Some("Rust"), "a String key finds by &str");
+        let missing = Label::query().find_or_fail("zig").await.unwrap_err();
+        assert_eq!(
+            missing.to_string(),
+            "No query results for model `Label` with the key `zig`."
+        );
+        let linked = red.labels().joined().find_or_fail("rs").await?;
+        assert_eq!((linked.name.as_str(), linked.join.pinned), ("Rust", true));
+        assert!(
+            blue.labels().joined().find("php").await?.is_none(),
+            "PHP exists, but Blue isn't linked to it"
+        );
 
         let root = create!(Node { name: "Root" }).await?;
         let child = create!(root.children() { name: "Child" }).await?;
@@ -538,7 +560,7 @@ async fn query_updates_and_doesnt_have_where(app: Application) -> laravel::Resul
         red.labels().attach([&rust, &php]).await?;
         blue.labels().attach(&php).await?;
         red.labels()
-            .update_join_row(&rust, db::values! { pinned: true })
+            .update_join_row(&rust, joined!(Pin { pinned: true }))
             .await?;
 
         assert_eq!(update!(red.members() { points += 2 }).await?, 2);
