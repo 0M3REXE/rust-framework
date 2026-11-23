@@ -1125,7 +1125,8 @@ impl From<Raw> for Expr {
 ///
 /// Combine conditions with `&` for and, `|` for or, and `!` for not. The operators group as SQL
 /// does, so `a & b | c` means `(a and b) or c`. The right side of `&` and `|` may also be a
-/// boolean expression or raw SQL, such as `col("active")` or `db::raw!(..)`.
+/// boolean expression or raw SQL, such as `col("active")` or `db::raw!(..)`, and raw SQL may also
+/// come first, as in `db::raw!("views > {views}") & col("votes").gt(5)`.
 ///
 /// `filter`, `having`, [`any`], and [`all`] also take an `Option<Condition>`. A `None` adds no
 /// condition, so optional filters need no branching.
@@ -1388,6 +1389,30 @@ impl From<Expr> for Condition {
 impl From<Raw> for Condition {
     fn from(raw: Raw) -> Self {
         Self(ConditionKind::Expr(raw.into()))
+    }
+}
+
+impl<T: Into<Condition>> std::ops::BitAnd<T> for Raw {
+    type Output = Condition;
+
+    fn bitand(self, rhs: T) -> Condition {
+        Condition::from(self) & rhs
+    }
+}
+
+impl<T: Into<Condition>> std::ops::BitOr<T> for Raw {
+    type Output = Condition;
+
+    fn bitor(self, rhs: T) -> Condition {
+        Condition::from(self) | rhs
+    }
+}
+
+impl std::ops::Not for Raw {
+    type Output = Condition;
+
+    fn not(self) -> Condition {
+        !Condition::from(self)
     }
 }
 

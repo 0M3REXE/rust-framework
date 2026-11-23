@@ -666,6 +666,14 @@ let ranked = db::table("players")
 
 Raw orderings sort in ascending order by default, so chain `.desc()` on `db::raw!` instead of writing `DESC` inside the SQL string.
 
+A raw condition combines with other conditions using `&`, `|`, and `!`, on either side of the operator. For example, this filter keeps the popular posts that aren't drafts:
+
+```rust
+let views = 1000;
+
+let popular = db::table("posts").filter(db::raw!("views > {views}") & col("draft").eq(false));
+```
+
 When you need to construct raw SQL dynamically at runtime, wrap the string in `AssertSqlSafe` after verifying that it contains no untrusted user input. Laravel embeds the string verbatim without parameter bindings:
 
 ```rust

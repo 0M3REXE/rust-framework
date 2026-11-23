@@ -194,6 +194,12 @@ fn conditions_group_with_sql_precedence() {
         r#"select * from `users` where `a` = ? or (`b` = ? and not (`c` = ?))"#,
         &[value(1), value(2), value(3)],
     );
+    let views = 5_i64;
+    assert_sql(
+        &users().filter((db::raw!("views > {views}") | !db::raw!("hidden")) & a()),
+        r#"select * from `users` where ((views > ?) or not (hidden)) and `a` = ?"#,
+        &[value(5_i64), value(1)],
+    );
     let mut combined = a() | db::raw!("b = 2");
     combined &= col("active");
     combined |= db::raw!("c = 3");
