@@ -656,9 +656,11 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::__update_or_create(condition, values)
             }
 
-            /// Insert `rows` in one statement and return how many rows were inserted.
+            /// Insert `rows` and return how many rows were inserted.
             ///
-            /// Each row is a `row!` or a `Fill` struct, and gets both timestamps. The insert runs no hooks,
+            /// The rows are written with one statement per run of consecutive rows that set the same
+            /// columns, all in one transaction. Each row is a `row!` or a `Fill` struct, and gets both
+            /// timestamps. The insert runs no hooks,
             /// dispatches no events, and doesn't read the rows back. Inserting no rows runs no query.
             #[track_caller]
             #vis fn insert<V: ::laravel::model::IntoRow<Self>>(
@@ -667,8 +669,9 @@ pub(crate) fn expand(options: Options, mut item: ItemStruct) -> syn::Result<Toke
                 ::laravel::model::__insert(rows)
             }
 
-            /// Insert `rows` in one statement, as `insert` does, and update the rows that conflict on the
-            /// `unique_by` columns instead.
+            /// Insert `rows` as `insert` does, with one statement per run of consecutive rows that set the
+            /// same columns, all in one transaction, and update the rows that conflict on the `unique_by`
+            /// columns instead.
             ///
             /// A conflicting row gets the `updates` columns and a new `updated_at`. Returns the number of
             /// affected rows. MySQL counts an updated row twice.
