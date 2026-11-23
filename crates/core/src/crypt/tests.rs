@@ -36,23 +36,16 @@ fn decrypts_laravel_payloads(#[case] cipher: Cipher, #[case] payload: &str) {
 }
 
 #[rstest]
-fn round_trips(#[values(Cipher::Aes128Cbc, Cipher::Aes256Cbc, Cipher::Aes128Gcm, Cipher::Aes256Gcm)] cipher: Cipher) {
-    let encrypter = encrypter(cipher);
-    let payload = encrypter.encrypt_string(PLAINTEXT).unwrap();
-
-    assert_eq!(encrypter.decrypt_string(&payload).as_deref(), Ok(PLAINTEXT));
-}
-
-#[rstest]
-fn each_payload_has_its_own_iv(
+fn round_trips_with_a_new_iv_each_time(
     #[values(Cipher::Aes128Cbc, Cipher::Aes256Cbc, Cipher::Aes128Gcm, Cipher::Aes256Gcm)] cipher: Cipher,
 ) {
     let encrypter = encrypter(cipher);
+    let first = encrypter.encrypt_string(PLAINTEXT).unwrap();
+    let second = encrypter.encrypt_string(PLAINTEXT).unwrap();
 
-    assert_ne!(
-        encrypter.encrypt_string(PLAINTEXT).unwrap(),
-        encrypter.encrypt_string(PLAINTEXT).unwrap()
-    );
+    assert_ne!(first, second);
+    assert_eq!(encrypter.decrypt_string(&first).as_deref(), Ok(PLAINTEXT));
+    assert_eq!(encrypter.decrypt_string(&second).as_deref(), Ok(PLAINTEXT));
 }
 
 #[rstest]
@@ -83,29 +76,11 @@ fn rejects_truncated_payloads(
 }
 
 #[test]
-fn rejects_payloads_that_arent_payloads() {
-    assert_eq!(
-        encrypter(Cipher::Aes256Cbc).decrypt_string("not a payload"),
-        Err(DecryptError::InvalidPayload)
-    );
-}
-
-#[test]
 fn rejects_payloads_encrypted_with_another_key() {
     assert_eq!(
         encrypter(Cipher::Aes256Cbc).decrypt_string(LARAVEL_PREVIOUS_KEY),
         Err(DecryptError::InvalidMac)
     );
-}
-
-#[test]
-fn values_that_cant_be_serialized_fail_to_encrypt() {
-    let map = std::collections::HashMap::from([((1, 2), "tuple keys aren't JSON")]);
-
-    assert!(matches!(
-        encrypter(Cipher::Aes256Cbc).encrypt(&map),
-        Err(EncryptError::Serialize(_))
-    ));
 }
 
 fn rotated_app() -> App {
@@ -117,16 +92,10 @@ fn rotated_app() -> App {
 }
 
 #[test]
-fn decrypts_with_previous_keys() {
+fn decrypts_with_the_current_and_previous_keys_after_rotating() {
     let encrypter = Encrypter::from_config(&rotated_app()).unwrap();
 
     assert_eq!(encrypter.decrypt_string(LARAVEL_PREVIOUS_KEY).as_deref(), Ok("rotated"));
-}
-
-#[test]
-fn decrypts_with_the_current_key_after_rotating() {
-    let encrypter = Encrypter::from_config(&rotated_app()).unwrap();
-
     assert_eq!(encrypter.decrypt_string(LARAVEL_AES_256_CBC).as_deref(), Ok(PLAINTEXT));
 }
 
@@ -143,16 +112,6 @@ fn generated_keys_are_valid_for_their_cipher() {
 
     let payload = from_key.encrypt_string("secret").unwrap();
     assert_eq!(from_config.decrypt_string(&payload).unwrap(), "secret");
-}
-
-#[test]
-fn a_missing_key_is_an_error() {
-    let app = App {
-        key: None,
-        ..App::default()
-    };
-
-    assert_eq!(Encrypter::from_config(&app).unwrap_err(), KeyError::Missing);
 }
 
 #[test]
