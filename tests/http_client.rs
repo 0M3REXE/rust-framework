@@ -1261,13 +1261,13 @@ async fn url_parameters_fill_placeholders_with_encoded_segments() {
     let app = application();
     app.scope(async || {
         let echoed: Value = client::get(format!("{url}/users/{{login}}/posts"))
-            .url_parameters([("login", "../admin?x=1")])
+            .url_parameters([("login", "../admin?x=1#top")])
             .await
             .unwrap()
             .json()
             .unwrap();
         assert_eq!(
-            echoed["path"], "/users/..%2Fadmin%3Fx%3D1/posts",
+            echoed["path"], "/users/..%2Fadmin%3Fx%3D1%23top/posts",
             "the value stays one segment"
         );
 
