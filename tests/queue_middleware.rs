@@ -2,7 +2,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::container::Inject;
 use laravel::queue::Queueable;
-use laravel::queue::{Attempt, IntoMiddleware, Job, Middleware, MiddlewareGroup, Next, job, middleware};
+use laravel::queue::{Attempt, IntoMiddleware, Middleware, MiddlewareGroup, Next, job, middleware};
 use laravel::testing::RunsJobs;
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
@@ -135,23 +135,29 @@ async fn take(app: &Application) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn jobs_list_their_middleware_by_type_in_order() {
-    let middleware = Job::middleware(&Guarded::new(Decision::Run));
+async fn optional_middleware_and_groups_wrap_handle_in_order() {
+    #[derive(Queueable)]
+    struct Grouped;
 
-    assert_eq!(
-        format!("{middleware:?}"),
-        r#"["integration::queue_middleware::record", "integration::queue_middleware::Decide", "integration::queue_middleware::record"]"#
-    );
-    let chosen = (
-        Some(record("a")),
-        None::<Decide>,
-        MiddlewareGroup::new().with(Decide(Decision::Run)),
-    )
-        .into_group();
-    assert_eq!(
-        format!("{chosen:?}"),
-        r#"["integration::queue_middleware::record", "integration::queue_middleware::Decide"]"#
-    );
+    #[job]
+    impl Grouped {
+        fn middleware(&self) -> impl IntoMiddleware {
+            (
+                Some(record("outer")),
+                None::<Decide>,
+                MiddlewareGroup::new().with(record("inner")),
+            )
+        }
+
+        async fn handle(self, records: Inject<Records>) {
+            records.push("handled");
+        }
+    }
+
+    let app = application("discard");
+    app.job(Grouped).await.assert_succeeded();
+
+    assert_eq!(take(&app).await, WRAPPED);
 }
 
 #[tokio::test]
