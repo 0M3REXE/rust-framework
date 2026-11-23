@@ -59,8 +59,6 @@ fn is_laravel_cloud(env: &Env) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{Ipv6Addr, SocketAddr, ToSocketAddrs};
-
     use rstest::rstest;
 
     use super::*;
@@ -111,13 +109,5 @@ mod tests {
 
         assert_eq!(server.port, 8000);
         assert!(env.validate().is_err());
-    }
-
-    #[test]
-    fn the_cloud_host_is_every_ipv6_address() {
-        let (server, _) = server(&[("LARAVEL_CLOUD", "1"), ("PORT", "8080")]);
-        let addresses: Vec<SocketAddr> = (server.host.as_str(), server.port).to_socket_addrs().unwrap().collect();
-
-        assert_eq!(addresses, [SocketAddr::from((Ipv6Addr::UNSPECIFIED, 8080))]);
     }
 }

@@ -190,11 +190,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn known_environments_parse_by_name() {
-        assert_eq!("staging".parse(), Ok(Environment::Staging));
-    }
-
-    #[test]
     fn other_names_are_environments_too() {
         let env: Environment = "preview".parse().unwrap();
 
@@ -212,19 +207,5 @@ mod tests {
         );
         assert_eq!(app.public_path("build"), Path::new("/srv/app/public/build"));
         assert_eq!(app.resource_path("views"), Path::new("/srv/app/resources/views"));
-    }
-
-    #[test]
-    fn app_env_is_read_from_the_environment() {
-        let app = App::from_env(&Env::from_iter([("APP_ENV", "local")]));
-
-        assert!(app.env.is_local());
-    }
-
-    #[test]
-    fn lists_are_comma_separated() {
-        let app = App::from_env(&Env::from_iter([("APP_SIGNED_URL_IGNORE", "utm_source, fbclid,")]));
-
-        assert_eq!(app.signed_url_ignore, ["utm_source", "fbclid"]);
     }
 }

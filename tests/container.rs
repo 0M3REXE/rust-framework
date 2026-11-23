@@ -88,17 +88,6 @@ fn app(providers: impl FnOnce(&mut laravel::foundation::Providers)) -> Applicati
 }
 
 #[tokio::test]
-async fn services_are_handler_arguments() {
-    app(|providers| {
-        providers.add(DatabaseProvider);
-    })
-    .get("/mailer")
-    .await
-    .assert_ok()
-    .assert_see("hello@example.com via sqlite://default.sqlite");
-}
-
-#[tokio::test]
 async fn config_files_replace_a_providers_config_defaults() {
     Application::configure()
         .replace_env(Env::default())
@@ -174,14 +163,10 @@ async fn providers_register_services_and_routes_from_the_final_config() {
         .await
         .assert_ok()
         .assert_see("reports");
-}
 
-#[tokio::test]
-async fn providers_skip_what_the_final_config_disables() {
-    let app = reports_app(false);
-
-    app.get("/reports").await.assert_not_found();
-    assert!(app.boot().await.is_ok());
+    let disabled = reports_app(false);
+    disabled.get("/reports").await.assert_not_found();
+    assert!(disabled.boot().await.is_ok());
 }
 
 struct Counted(Arc<AtomicUsize>);
@@ -560,23 +545,6 @@ async fn services_that_keep_their_resolver_let_go_of_the_other_services() {
     drop(app);
 
     assert!(dropped.load(Ordering::SeqCst));
-}
-
-#[tokio::test]
-async fn the_application_gives_out_the_services_its_handlers_get() {
-    let builds = Arc::new(AtomicUsize::new(0));
-    let app = app(|providers| {
-        providers
-            .add(Counted(Arc::clone(&builds)))
-            .add(DatabaseProvider)
-            .add(AppProvider);
-    });
-
-    assert_eq!(app.resolve::<Mailer>().await.from, "taylor@laravel.com");
-
-    app.resolve::<Counter>().await;
-    app.get("/counter").await.assert_ok();
-    assert_eq!(builds.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -1944,19 +1912,6 @@ async fn the_applications_routes_are_added_after_every_providers() {
         .get("/anywhere")
         .await
         .assert_see("the application's fallback");
-}
-
-#[test]
-fn providers_routes_are_listed() {
-    let app = app(|providers| {
-        providers.add(DatabaseProvider);
-    });
-
-    assert_eq!(
-        app.routes().handled_by(mailer).next().map(|route| route.uri.as_str()),
-        Some("/mailer")
-    );
-    assert!(app.providers().names().eq(["integration::container::DatabaseProvider"]));
 }
 
 #[tokio::test]

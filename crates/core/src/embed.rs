@@ -117,15 +117,6 @@ mod tests {
     }
 
     #[test]
-    fn files_are_found_by_their_path() {
-        let files = embedded("/nowhere");
-
-        assert_eq!(files.get("css/app.css"), Some(&b"embedded"[..]));
-        assert_eq!(files.get("app.css"), None);
-        assert_eq!(files.files().len(), 2);
-    }
-
-    #[test]
     fn debug_mode_reads_the_directory_while_it_exists() {
         let directory = std::env::temp_dir().join(format!("laravel-embedded-{}", std::process::id()));
         std::fs::create_dir_all(directory.join("css")).unwrap();

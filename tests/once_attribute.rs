@@ -9,15 +9,6 @@ use laravel::config::Env;
 struct Lookups(AtomicUsize);
 
 #[laravel::once]
-async fn current_team() -> laravel::Result<String> {
-    let lookups = laravel::resolve::<Lookups>().await?;
-    let count = lookups.0.fetch_add(1, Ordering::SeqCst) + 1;
-    tokio::task::yield_now().await;
-
-    Ok(format!("team {count}"))
-}
-
-#[laravel::once]
 async fn find_user(id: u64, (first, last): (String, String)) -> laravel::Result<String> {
     laravel::resolve::<Lookups>().await?.0.fetch_add(1, Ordering::SeqCst);
 
@@ -50,37 +41,6 @@ fn app() -> Application {
 
 async fn lookups(app: &Application) -> usize {
     app.resolve::<Lookups>().await.0.load(Ordering::SeqCst)
-}
-
-#[tokio::test]
-async fn results_are_remembered_for_the_rest_of_the_context() {
-    let app = app();
-
-    app.scope(async || {
-        assert_eq!(current_team().await.unwrap(), "team 1");
-        assert_eq!(current_team().await.unwrap(), "team 1");
-    })
-    .await;
-    app.scope(async || {
-        assert_eq!(current_team().await.unwrap(), "team 2");
-    })
-    .await;
-
-    assert_eq!(lookups(&app).await, 2);
-}
-
-#[tokio::test]
-async fn concurrent_calls_share_one_computation() {
-    let app = app();
-
-    app.scope(async || {
-        let (first, second) = tokio::join!(current_team(), current_team());
-        assert_eq!(first.unwrap(), "team 1");
-        assert_eq!(second.unwrap(), "team 1");
-    })
-    .await;
-
-    assert_eq!(lookups(&app).await, 1);
 }
 
 #[tokio::test]

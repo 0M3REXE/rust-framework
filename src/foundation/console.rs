@@ -499,33 +499,19 @@ mod tests {
         assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
     }
 
-    #[test]
-    fn output_nobody_reads_ends_the_command_quietly() {
-        let app = Application::configure()
-            .replace_env(crate::config::Env::default())
-            .create();
-        let mut console = Console::captured();
-        let closed = std::io::Error::new(std::io::ErrorKind::BrokenPipe, crate::console::OutputClosed);
-
-        assert_eq!(app.command_failed(&crate::Error::from(closed), &mut console), 141);
-        assert_eq!(console.into_output(), (String::new(), String::new()));
-    }
-
     #[tokio::test]
     async fn commands_end_quietly_once_nothing_reads_their_output() {
         let app = Application::configure()
             .replace_env(crate::config::Env::default())
             .create();
 
+        let mut console = Console::with_closed_stdout();
         let code = app
-            .run_command(
-                "app".into(),
-                vec!["route:list".into(), "--json".into()],
-                &mut Console::with_closed_stdout(),
-            )
+            .run_command("app".into(), vec!["route:list".into(), "--json".into()], &mut console)
             .await;
 
         assert_eq!(code, 141);
+        assert_eq!(console.into_output().1, "", "nothing is written to stderr");
     }
 
     #[test]

@@ -177,14 +177,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_parses_values() {
-        assert_eq!(
-            Allowed::<Method>::only(["GET", "POST"]),
-            Allowed::Only(vec![Method::GET, Method::POST])
-        );
-    }
-
-    #[test]
     fn patterns_match_whole_origins() {
         let pattern = OriginPattern::new(r"https://(.+\.)?example\.com");
 

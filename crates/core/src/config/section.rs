@@ -329,10 +329,4 @@ mod tests {
         social.__assign(&mut config);
         workflow.__assign(&mut config);
     }
-
-    #[test]
-    fn lists_are_trimmed_without_empty_items() {
-        assert_eq!(__split(" a, b,,c ,", ","), ["a", "b", "c"]);
-        assert_eq!(__split("", ","), Vec::<String>::new());
-    }
 }

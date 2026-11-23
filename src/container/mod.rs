@@ -72,10 +72,8 @@ pub use self::registrar::{__Registration, __Service};
 #[cfg(test)]
 mod tests {
     use std::any::type_name;
-    use std::sync::Arc;
 
     use super::*;
-    use crate::config::Config;
     use crate::foundation::{ServiceProvider, StartupError};
 
     struct Discovered(&'static str);
@@ -144,7 +142,9 @@ mod tests {
         struct Conflicting;
         impl ServiceProvider for Conflicting {
             fn register(&self, app: &mut Registrar) {
-                app.discover("conflicting_package").discover("conflicting_package");
+                app.discover("other_package")
+                    .discover("conflicting_package")
+                    .discover("conflicting_package");
             }
         }
         let error = crate::Application::configure()
@@ -161,23 +161,6 @@ mod tests {
                 "`{}` is registered by both `conflicting_package::first` and `conflicting_package::second`",
                 type_name::<Contested>()
             )])
-        );
-    }
-
-    #[test]
-    fn a_crate_may_replace_another_crates_discovered_service() {
-        let mut registrar = Registrar::new(Arc::new(Config::default()));
-        registrar.discover("other_package");
-        registrar.discover_services("conflicting_package");
-
-        assert_eq!(
-            registrar.services.conflicts.len(),
-            1,
-            "{:?}",
-            registrar.services.conflicts
-        );
-        assert!(
-            registrar.services.conflicts[0].contains("`conflicting_package::first` and `conflicting_package::second`")
         );
     }
 }

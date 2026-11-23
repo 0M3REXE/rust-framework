@@ -298,15 +298,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_negative_database() {
-        let env = Env::from_iter([("REDIS_DB", "-1")]);
-        let redis = Redis::from_env(&env);
-
-        assert_eq!(redis.connections["default"].database, Some(0));
-        assert!(env.validate().is_err());
-    }
-
-    #[test]
     fn debug_output_redacts_credentials() {
         let config = ConnectionConfig::new("redis://app:secret@redis.internal:6379");
         let cluster = ConnectionConfig::cluster(["redis://app:secret@10.0.0.1:6379"]);

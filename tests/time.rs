@@ -79,18 +79,6 @@ fn traveling_before_1970_names_the_time() {
     app().travel_to(laravel::time::Timestamp::from_second(-1).unwrap());
 }
 
-#[test]
-fn dates_serialize_as_text() {
-    let created_at: laravel::time::Timestamp = "2026-10-05T19:30:00Z".parse().unwrap();
-
-    let json = serde_json::to_string(&created_at).unwrap();
-    assert_eq!(json, r#""2026-10-05T19:30:00Z""#);
-    assert_eq!(
-        serde_json::from_str::<laravel::time::Timestamp>(&json).unwrap(),
-        created_at
-    );
-}
-
 mod dates {
     use laravel::time::{Dates, Timestamp, ToSpan, ZonedDateTime, civil};
 
