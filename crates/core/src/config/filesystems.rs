@@ -1,22 +1,28 @@
-//! The `filesystems` configuration section, which holds the named local, S3, and read-through
-//! disks.
+//! The `filesystems` configuration section, which holds the named local, S3, Laravel Cloud, and
+//! read-through disks.
 
 use super::Env;
-use std::{collections::BTreeMap, path::PathBuf};
+use serde::Deserialize;
+use std::{collections::BTreeMap, path::PathBuf, str::FromStr};
 
 /// File storage: the default disk and the named disks.
 ///
 /// | Field | Variable | Default |
 /// | --- | --- | --- |
 /// | `default` | `FILESYSTEM_DISK` | `local` |
-/// | `disks` | | `local`, `public`, and `s3`, described below |
+/// | `disks` | | `local`, `public`, and `s3`, described below, plus each bucket on Laravel Cloud |
 ///
 /// The `local` disk stores files in `storage/app/private` and serves them from
 /// `/storage/private/local` to signed URLs only. The `public` disk stores files in
 /// `storage/app/public` and serves them to anyone from `/storage`. [`S3Disk::from_env`] reads the
 /// `s3` disk.
 ///
-/// Neither reading the configuration nor looking up a disk contacts S3.
+/// Laravel Cloud sets `LARAVEL_CLOUD_DISK_CONFIG` for an environment with attached Object Storage
+/// buckets. When that variable is set, each bucket becomes a [`LaravelCloudDisk`] under the disk
+/// name chosen in Laravel Cloud, replacing any disk with that name, and the bucket marked as the
+/// default disk becomes `default`.
+///
+/// Neither reading the configuration nor looking up a disk contacts S3 or Laravel Cloud.
 ///
 /// ```
 /// use laravel::config::filesystems::{Filesystems, LocalDisk};
@@ -59,14 +65,27 @@ impl Default for Filesystems {
 }
 
 impl Filesystems {
-    /// Reads the section from the environment. The default disk comes from `FILESYSTEM_DISK`, and
-    /// [`S3Disk::from_env`] reads the `s3` disk.
+    /// Reads the section from the environment. The default disk comes from `FILESYSTEM_DISK`,
+    /// [`S3Disk::from_env`] reads the `s3` disk, and `LARAVEL_CLOUD_DISK_CONFIG` adds Laravel
+    /// Cloud's buckets.
     pub fn from_env(env: &Env) -> Self {
         let mut filesystems = Self {
             default: env.get("FILESYSTEM_DISK").unwrap_or_else(|| "local".into()),
             ..Self::default()
         };
         filesystems.add_disk("s3", S3Disk::from_env(env));
+        if let Some(CloudDisks(disks)) = env.get("LARAVEL_CLOUD_DISK_CONFIG") {
+            for disk in disks {
+                if disk.is_default {
+                    filesystems.default.clone_from(&disk.disk);
+                }
+                let mut config =
+                    LaravelCloudDisk::new(disk.bucket, disk.endpoint, disk.access_key_id, disk.access_key_secret);
+                config.region = disk.region.unwrap_or(config.region);
+                config.public_url = disk.url.filter(|url| !url.is_empty());
+                filesystems.add_disk(disk.disk, config);
+            }
+        }
         filesystems
     }
 
@@ -83,8 +102,10 @@ impl Filesystems {
 pub enum DiskConfig {
     /// Stores files in a directory on the server. Paths can't reach outside the disk's root.
     Local(LocalDisk),
-    /// Stores files in an S3-compatible bucket.
+    /// Stores files in an S3-compatible bucket. Needs the `s3` feature.
     S3(S3Disk),
+    /// Stores files in a Laravel Cloud Object Storage bucket.
+    LaravelCloud(LaravelCloudDisk),
     /// Stores files on a primary disk, and reads from a fallback disk for files that the primary
     /// doesn't have.
     ReadThrough(ReadThroughDisk),
@@ -141,10 +162,10 @@ impl LocalDisk {
     }
 }
 
-/// The credentials that an S3 disk signs its requests with. The `Debug` output never includes
-/// them.
+/// The credentials that an S3 or Laravel Cloud disk signs its requests with. The `Debug` output
+/// never includes them.
 ///
-/// A disk without credentials uses the AWS SDK's default credential chain, such as an
+/// An S3 disk without credentials uses the AWS SDK's default credential chain, such as an
 /// instance role.
 #[derive(Clone)]
 pub struct S3Credentials {
@@ -261,6 +282,99 @@ impl S3Disk {
     }
 }
 
+/// A disk that stores files in a Laravel Cloud Object Storage bucket.
+///
+/// On Laravel Cloud, [`Filesystems::from_env`] adds a disk for each bucket attached to the
+/// environment, so applications rarely build one. To reach a bucket from elsewhere, such as your
+/// own machine, copy the bucket's name, endpoint, and access key from the Laravel Cloud dashboard.
+/// A public bucket's files are served from the public URL that Laravel Cloud shows for it, and a
+/// private bucket's files only through temporary URLs.
+///
+/// The disk talks to the bucket's S3-compatible API directly, without the AWS SDK, so it needs no
+/// Cargo feature. Its requests use path-style URLs and send no ACL, because buckets set the
+/// visibility of all of their files.
+///
+/// ```
+/// use laravel::config::filesystems::LaravelCloudDisk;
+///
+/// let avatars = LaravelCloudDisk::new(
+///     "avatars",
+///     "https://0123456789abcdef.r2.cloudflarestorage.com",
+///     "access-key-id",
+///     "access-key-secret",
+/// )
+/// .public_url("https://avatars.laravel.cloud");
+/// ```
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct LaravelCloudDisk {
+    /// The bucket's name.
+    pub bucket: String,
+    /// The bucket's S3-compatible endpoint, without the bucket's name.
+    pub endpoint: String,
+    /// The region that requests are signed for, which is `auto` unless Laravel Cloud says
+    /// otherwise.
+    pub region: String,
+    /// The access key that signs the disk's requests.
+    pub credentials: S3Credentials,
+    /// The base of the disk's public URLs, or `None` for a private bucket.
+    pub public_url: Option<String>,
+}
+
+impl LaravelCloudDisk {
+    /// Returns a disk for a private bucket, signed with the given access key.
+    pub fn new(
+        bucket: impl Into<String>,
+        endpoint: impl Into<String>,
+        access_key: impl Into<String>,
+        secret_key: impl Into<String>,
+    ) -> Self {
+        Self {
+            bucket: bucket.into(),
+            endpoint: endpoint.into(),
+            region: "auto".into(),
+            credentials: S3Credentials {
+                access_key: access_key.into(),
+                secret_key: secret_key.into(),
+                session_token: None,
+            },
+            public_url: None,
+        }
+    }
+
+    /// Sets the base URL of a public bucket's files.
+    pub fn public_url(mut self, url: impl Into<String>) -> Self {
+        self.public_url = Some(url.into());
+        self
+    }
+}
+
+/// The buckets in `LARAVEL_CLOUD_DISK_CONFIG`.
+struct CloudDisks(Vec<CloudDisk>);
+
+#[derive(Deserialize)]
+struct CloudDisk {
+    disk: String,
+    bucket: String,
+    endpoint: String,
+    access_key_id: String,
+    access_key_secret: String,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    region: Option<String>,
+    #[serde(default)]
+    is_default: bool,
+}
+
+impl FromStr for CloudDisks {
+    type Err = serde_json::Error;
+
+    fn from_str(json: &str) -> Result<Self, Self::Err> {
+        serde_json::from_str(json).map(Self)
+    }
+}
+
 /// A disk that reads from a fallback disk while you move files to a primary disk.
 ///
 /// Reads try the primary first. Writes go to the primary, and deletes remove the file from both
@@ -327,8 +441,71 @@ impl From<S3Disk> for DiskConfig {
         Self::S3(value)
     }
 }
+impl From<LaravelCloudDisk> for DiskConfig {
+    fn from(value: LaravelCloudDisk) -> Self {
+        Self::LaravelCloud(value)
+    }
+}
 impl From<ReadThroughDisk> for DiskConfig {
     fn from(value: ReadThroughDisk) -> Self {
         Self::ReadThrough(value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn laravel_clouds_buckets_become_disks_and_choose_the_default() {
+        let env = Env::from_iter([
+            ("FILESYSTEM_DISK", "local"),
+            (
+                "LARAVEL_CLOUD_DISK_CONFIG",
+                r#"[{"disk":"s3","access_key_id":"key-1","access_key_secret":"secret-1","bucket":"fls-private",
+                    "url":null,"endpoint":"https://account.r2.cloudflarestorage.com","is_default":true},
+                    {"disk":"avatars","access_key_id":"key-2","access_key_secret":"secret-2","bucket":"fls-public",
+                    "url":"https://fls-public.laravel.cloud","endpoint":"https://account.r2.cloudflarestorage.com",
+                    "region":"eu","is_default":false,"credentials":null}]"#,
+            ),
+        ]);
+        let filesystems = Filesystems::from_env(&env);
+
+        assert_eq!(filesystems.default, "s3");
+        let DiskConfig::LaravelCloud(private) = &filesystems.disks["s3"] else {
+            panic!("Laravel Cloud's `s3` bucket replaces the S3 disk");
+        };
+        assert_eq!(
+            (
+                private.bucket.as_str(),
+                private.endpoint.as_str(),
+                private.region.as_str()
+            ),
+            ("fls-private", "https://account.r2.cloudflarestorage.com", "auto")
+        );
+        assert_eq!(
+            (
+                private.credentials.access_key.as_str(),
+                private.credentials.secret_key.as_str()
+            ),
+            ("key-1", "secret-1")
+        );
+        assert_eq!(private.public_url, None);
+        let DiskConfig::LaravelCloud(public) = &filesystems.disks["avatars"] else {
+            panic!("each bucket becomes a Laravel Cloud disk");
+        };
+        assert_eq!(public.region, "eu");
+        assert_eq!(public.public_url.as_deref(), Some("https://fls-public.laravel.cloud"));
+        assert!(matches!(filesystems.disks["public"], DiskConfig::Local(_)));
+    }
+
+    #[test]
+    fn invalid_laravel_cloud_disk_config_is_reported_and_adds_no_disks() {
+        let env = Env::from_iter([("LARAVEL_CLOUD_DISK_CONFIG", r#"[{"disk":"s3"}]"#)]);
+        let filesystems = Filesystems::from_env(&env);
+
+        assert!(matches!(filesystems.disks["s3"], DiskConfig::S3(_)));
+        assert_eq!(filesystems.default, "local");
+        assert!(env.validate().is_err());
     }
 }

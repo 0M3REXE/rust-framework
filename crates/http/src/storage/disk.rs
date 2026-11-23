@@ -43,7 +43,8 @@ impl fmt::Debug for ReadFile {
     }
 }
 
-/// A named place to keep files: a local directory, an S3 bucket, or a read-through pair of disks.
+/// A named place to keep files: a local directory, an S3 or Laravel Cloud bucket, or a read-through
+/// pair of disks.
 ///
 /// Get a disk with [`storage::disk`](super::disk) or
 /// [`storage::default_disk`](super::default_disk). Clones are cheap and share the same disk. A
@@ -79,6 +80,7 @@ pub(crate) enum Store {
     Local(Arc<Local>),
     #[cfg(feature = "s3")]
     S3(super::s3::S3),
+    LaravelCloud(super::laravel_cloud::LaravelCloud),
 }
 
 impl fmt::Debug for Backend {
@@ -109,6 +111,10 @@ impl fmt::Debug for Store {
                 .finish_non_exhaustive(),
             #[cfg(feature = "s3")]
             Self::S3(s3) => f.debug_struct("S3").field("config", &s3.config).finish_non_exhaustive(),
+            Self::LaravelCloud(cloud) => f
+                .debug_struct("LaravelCloud")
+                .field("config", &cloud.config)
+                .finish_non_exhaustive(),
         }
     }
 }
@@ -595,6 +601,15 @@ impl Disk {
             }
             return Ok(());
         }
+        if let (Backend::Store(Store::LaravelCloud(source)), Store::LaravelCloud(target)) =
+            (&*self.0, destination_store)
+            && target.copy_from(source, &path, &destination_path).await?
+        {
+            if delete {
+                self.delete(&path).await?;
+            }
+            return Ok(());
+        }
         if delete
             && let (Backend::Store(Store::Local(source)), Store::Local(target)) = (&*self.0, destination_store)
             && source.same_root(target).await?
@@ -643,6 +658,7 @@ impl Disk {
             Store::Local(local) => local.clone().list(path, recursive, directories),
             #[cfg(feature = "s3")]
             Store::S3(s3) => s3.clone().list(path, recursive, directories),
+            Store::LaravelCloud(cloud) => cloud.clone().list(path, recursive, directories),
         }
     }
     /// Creates a directory and any missing parent directories. Succeeds when the directory
@@ -670,6 +686,10 @@ impl Disk {
                 .make_directory(&path)
                 .await
                 .map_err(|error| s3.failed("create", &path, error)),
+            Store::LaravelCloud(cloud) => cloud
+                .make_directory(&path)
+                .await
+                .map_err(|error| cloud.failed("create", &path, error)),
         }
     }
     /// Whether a directory exists. A read-through disk checks its primary, then its fallback.
@@ -688,6 +708,7 @@ impl Disk {
             Backend::Store(Store::Local(local)) => local.directory_exists(&path).await,
             #[cfg(feature = "s3")]
             Backend::Store(Store::S3(s3)) => s3.directory_exists(&path).await,
+            Backend::Store(Store::LaravelCloud(cloud)) => cloud.directory_exists(&path).await,
             Backend::ReadThrough { primary, fallback, .. } => {
                 Ok(Box::pin(primary.directory_exists(&path)).await?
                     || Box::pin(fallback.directory_exists(&path)).await?)
@@ -718,6 +739,10 @@ impl Disk {
                 .delete_directory(&path)
                 .await
                 .map_err(|error| s3.failed("delete", &path, error)),
+            Backend::Store(Store::LaravelCloud(cloud)) => cloud
+                .delete_directory(&path)
+                .await
+                .map_err(|error| cloud.failed("delete", &path, error)),
             Backend::ReadThrough { primary, fallback, .. } => {
                 if fallback.directory_exists(&path).await? {
                     Box::pin(fallback.delete_directory(&path)).await?;
@@ -789,6 +814,10 @@ impl Store {
                 .read_range(path, range)
                 .await
                 .map_err(|error| s3.failed("read", path, error)),
+            Self::LaravelCloud(cloud) => cloud
+                .read_range(path, range)
+                .await
+                .map_err(|error| cloud.failed("read", path, error)),
         }
     }
 
@@ -803,6 +832,10 @@ impl Store {
                 .write(path, stream)
                 .await
                 .map_err(|error| s3.failed("write", path, error)),
+            Self::LaravelCloud(cloud) => cloud
+                .write(path, stream)
+                .await
+                .map_err(|error| cloud.failed("write", path, error)),
         }
     }
 
@@ -814,6 +847,10 @@ impl Store {
                 .map_err(|error| local.failed("read", path, error)),
             #[cfg(feature = "s3")]
             Self::S3(s3) => s3.metadata(path).await.map_err(|error| s3.failed("read", path, error)),
+            Self::LaravelCloud(cloud) => cloud
+                .metadata(path)
+                .await
+                .map_err(|error| cloud.failed("read", path, error)),
         }
     }
 
@@ -825,6 +862,10 @@ impl Store {
                 .map_err(|error| local.failed("delete", path, error)),
             #[cfg(feature = "s3")]
             Self::S3(s3) => s3.delete(path).await.map_err(|error| s3.failed("delete", path, error)),
+            Self::LaravelCloud(cloud) => cloud
+                .delete(path)
+                .await
+                .map_err(|error| cloud.failed("delete", path, error)),
         }
     }
 
@@ -833,6 +874,7 @@ impl Store {
             Self::Local(local) => local.mount.as_deref(),
             #[cfg(feature = "s3")]
             Self::S3(_) => None,
+            Self::LaravelCloud(_) => None,
         }
     }
 
@@ -848,6 +890,7 @@ impl Store {
             Self::Local(local) => Ok(if local.public { local.mount.clone() } else { None }),
             #[cfg(feature = "s3")]
             Self::S3(s3) => s3.public_url().map(Some),
+            Self::LaravelCloud(cloud) => Ok(cloud.public_url()),
         }
     }
 
@@ -857,7 +900,9 @@ impl Store {
             #[cfg(feature = "s3")]
             // Different endpoints and signing regions may still address the same bucket...
             (Self::S3(a), Self::S3(b)) => Ok(a.config.bucket == b.config.bucket),
-            #[cfg(feature = "s3")]
+            (Self::LaravelCloud(a), Self::LaravelCloud(b)) => {
+                Ok(a.config.bucket == b.config.bucket && a.config.endpoint == b.config.endpoint)
+            }
             _ => Ok(false),
         }
     }
@@ -868,7 +913,6 @@ impl Store {
         }
         match (self, other) {
             (Self::Local(a), Self::Local(b)) => a.same_file(path, b, destination).await,
-            #[cfg(feature = "s3")]
             _ => Ok(false),
         }
     }

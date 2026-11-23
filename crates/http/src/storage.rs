@@ -2,6 +2,7 @@
 
 mod disk;
 mod error;
+mod laravel_cloud;
 mod local;
 #[cfg(feature = "s3")]
 mod s3;
@@ -59,7 +60,7 @@ impl StorageManager {
     }
 
     /// Returns the disk with this name. The first lookup creates the disk, and later lookups
-    /// share it. A lookup never connects to S3 or touches the disk's root directory.
+    /// share it. A lookup never connects to a bucket or touches the disk's root directory.
     ///
     /// # Errors
     ///
@@ -154,6 +155,22 @@ impl StorageManager {
                 {
                     return Err(error::unsupported("enable the `s3` feature to use S3 disks"));
                 }
+            }
+            DiskConfig::LaravelCloud(config) => {
+                if config.bucket.is_empty() {
+                    return Err(error::config("Laravel Cloud disks need a bucket"));
+                }
+                for url in std::iter::once(&config.endpoint).chain(&config.public_url) {
+                    let parsed = url::Url::parse(url).map_err(|parse| {
+                        error::config(format!("the Laravel Cloud URL `{url}` isn't valid: {parse}"))
+                    })?;
+                    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+                        return Err(error::config(format!(
+                            "the Laravel Cloud URL `{url}` isn't an HTTP or HTTPS URL"
+                        )));
+                    }
+                }
+                Backend::Store(Store::LaravelCloud(laravel_cloud::LaravelCloud::new(config.clone())))
             }
             DiskConfig::ReadThrough(config) => Backend::ReadThrough {
                 primary: named(&config.primary)?,
