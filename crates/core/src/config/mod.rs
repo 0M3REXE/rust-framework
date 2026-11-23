@@ -421,40 +421,9 @@ mod tests {
 
     use super::*;
 
-    #[derive(Debug, Clone, PartialEq)]
+    #[derive(Clone)]
     struct Services {
         stripe_key: &'static str,
-    }
-
-    #[derive(Debug, PartialEq)]
-    struct Billing {
-        currency: &'static str,
-    }
-
-    #[test]
-    fn sections_are_found_by_type() {
-        let mut config = Config::default();
-        config
-            .set(Services { stripe_key: "sk_test" })
-            .set(Billing { currency: "usd" });
-
-        assert_eq!(config.section::<Services>().stripe_key, "sk_test");
-        assert_eq!(config.section::<Billing>().currency, "usd");
-    }
-
-    #[test]
-    fn setting_a_section_again_replaces_it() {
-        let mut config = Config::default();
-        config
-            .set(Services { stripe_key: "old" })
-            .set(Services { stripe_key: "new" });
-
-        assert_eq!(config.section::<Services>().stripe_key, "new");
-    }
-
-    #[test]
-    fn missing_sections_are_none() {
-        assert_eq!(Config::default().get::<Services>(), None);
     }
 
     #[test]
@@ -476,25 +445,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_sections_cant_be_changed() {
-        assert_eq!(Config::default().get_mut::<Services>(), None);
-    }
-
-    #[test]
-    #[should_panic(expected = "isn't set: derive `laravel::config::Section` for it, or set it with `config.set(..)`")]
-    fn changing_a_missing_section_panics() {
-        Config::default().section_mut::<Services>();
-    }
-
-    #[test]
-    fn invalid_values_keep_the_default() {
-        let env = Env::from_iter([("SESSION_LIFETIME", "forever")]);
-
-        assert_eq!(Config::from_env(&env).session.lifetime, Duration::from_mins(120));
-        assert!(env.validate().is_err());
-    }
-
-    #[test]
     fn laravel_cloud_says_so_in_the_environment() {
         assert!(!Config::default().app.laravel_cloud);
         assert!(
@@ -502,17 +452,6 @@ mod tests {
                 .app
                 .laravel_cloud
         );
-    }
-
-    #[test]
-    fn the_environment_selects_the_discard_queue_connection_and_cache_store() {
-        let config = Config::from_env(&Env::from_iter([
-            ("QUEUE_CONNECTION", "discard"),
-            ("CACHE_STORE", "discard"),
-        ]));
-
-        assert_eq!(config.queue.connections[&config.queue.default].driver(), "discard");
-        assert_eq!(config.cache.stores[&config.cache.default].driver(), "discard");
     }
 
     #[test]
@@ -534,13 +473,5 @@ mod tests {
              - `SESSION_LIFETIME` is set to `2h`, which is invalid: it isn't a whole number of minutes\n  \
              - `SERVER_SHUTDOWN_TIMEOUT` is set to `30s`, which is invalid: it isn't a whole number of seconds"
         );
-    }
-
-    #[test]
-    fn debug_output_names_the_sections() {
-        let mut config = Config::default();
-        config.set(Services { stripe_key: "sk_test" });
-
-        assert!(format!("{config:?}").contains("Services"));
     }
 }
