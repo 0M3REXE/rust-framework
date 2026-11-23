@@ -652,16 +652,27 @@ You may also pass `db::sub` to `db::table` to query directly from a derived tabl
 <a name="unions"></a>
 ## Unions
 
-You may combine the results of two or more queries using `union` (which removes duplicate rows) or `union_all` (which keeps all rows). Any `order_by`, `limit`, or `offset` clauses placed on the outer query apply to the combined result set:
+Sometimes the rows you need come from two or more queries. For example, a user directory might list every user who hasn't finished their profile, whether they're missing a first name or a last name. Pass the queries to `db::union`, which combines their rows and removes duplicates, or to `db::union_all`, which keeps every row. The clauses you add to the union, such as `order_by`, `limit`, and `filter`, apply to the combined rows:
 
 ```rust
-let first = db::table("users").filter(col("first_name").is_null());
+use laravel::db::{self, col};
 
-let users = db::table("users")
-    .filter(col("last_name").is_null())
-    .union(first)
-    .order_by("id");
+let no_first_name = db::table("users").filter(col("first_name").is_null());
+let no_last_name = db::table("users").filter(col("last_name").is_null());
+
+let users = db::union([no_first_name, no_last_name]).order_by("id");
 ```
+
+Each query keeps its own ordering and limit. For example, this query returns the three largest orders and the three smallest:
+
+```rust
+let largest = db::table("orders").order_by(col("total").desc()).limit(3);
+let smallest = db::table("orders").order_by("total").limit(3);
+
+let extremes = db::union_all([largest, smallest]);
+```
+
+The queries must select the same number of columns. When you combine model queries, such as `db::union([Post::query().filter(..), Post::query().filter(..)])`, the union returns models.
 
 <a name="raw-expressions"></a>
 ## Raw expressions

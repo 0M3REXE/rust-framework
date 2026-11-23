@@ -79,11 +79,12 @@ async fn aggregates_of_a_union_read_its_rows_when_its_first_query_is_grouped(app
                 .select(("status", col("total").sum().alias("revenue")))
                 .group_by(["status"])
         };
-        let union = per_status().union_all(
+        let union = db::union_all([
+            per_status(),
             db::table("orders")
                 .select(["status", "total"])
                 .filter(col("total").lt(50)),
-        );
+        ]);
 
         assert_eq!(union.count().await?, 3);
         assert_eq!(union.sum::<i64>("revenue").await?, Some(530));

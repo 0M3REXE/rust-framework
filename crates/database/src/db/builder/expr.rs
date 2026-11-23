@@ -456,8 +456,10 @@ impl Requalify<'_> {
         for selection in &mut query.columns {
             self.expr(&mut selection.expr);
         }
-        if let SourceKind::Subquery { query, .. } = &mut query.from.0 {
-            self.select(Arc::make_mut(query));
+        match &mut query.from.0 {
+            SourceKind::Subquery { query, .. } => self.select(Arc::make_mut(query)),
+            SourceKind::Union { queries, .. } => queries.iter_mut().for_each(|query| self.select(Arc::make_mut(query))),
+            SourceKind::Table { .. } | SourceKind::Raw(_) => {}
         }
         for join in &mut query.joins {
             if let SourceKind::Subquery { query, .. } = &mut join.source.0 {
@@ -471,9 +473,6 @@ impl Requalify<'_> {
         query.group_by.iter_mut().for_each(|expr| self.expr(expr));
         query.having.iter_mut().for_each(|condition| self.condition(condition));
         query.order_by.iter_mut().for_each(|order| self.expr(&mut order.expr));
-        for union in &mut query.unions {
-            self.select(Arc::make_mut(&mut union.query));
-        }
     }
 
     fn column(&self, column: &mut ColumnRef) {
@@ -1899,15 +1898,39 @@ impl From<Raw> for Order {
 }
 
 /// A table that a query reads from or joins. It may be a table name with an optional alias, such
-/// as `"users as u"`, a subquery from [`sub`](crate::db::sub), or raw SQL.
+/// as `"users as u"`, a subquery from [`sub`](crate::db::sub), or raw SQL. A query from
+/// [`union`](crate::db::union) reads from the rows of its queries.
 #[derive(Clone, Debug)]
 pub struct Source(pub(crate) SourceKind);
 
 #[derive(Clone, Debug)]
 pub(crate) enum SourceKind {
-    Table { name: TableName, alias: Option<String> },
-    Subquery { query: Arc<Select>, alias: String },
+    Table {
+        name: TableName,
+        alias: Option<String>,
+    },
+    Subquery {
+        query: Arc<Select>,
+        alias: String,
+    },
+    /// The rows of `queries`, which [`union`](crate::db::union) and
+    /// [`union_all`](crate::db::union_all) build. Each query keeps its own clauses.
+    Union {
+        all: bool,
+        queries: Vec<Arc<Select>>,
+    },
     Raw(Raw),
+}
+
+/// The name a union reads under as a derived table: its first query's table, so that the first
+/// query's qualified columns, such as a model's `"songs"."plays"`, still name its columns.
+pub(crate) fn union_alias(queries: &[Arc<Select>]) -> &str {
+    match queries.first().map(|query| &query.from.0) {
+        Some(SourceKind::Table { alias: Some(alias), .. } | SourceKind::Subquery { alias, .. }) => alias,
+        Some(SourceKind::Table { name, alias: None }) => &name.name,
+        Some(SourceKind::Union { queries, .. }) => union_alias(queries),
+        Some(SourceKind::Raw(_)) | None => "union",
+    }
 }
 
 impl From<&str> for Source {

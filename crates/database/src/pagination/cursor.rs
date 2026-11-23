@@ -413,7 +413,7 @@ mod query {
     /// The query's ordering. Each item must be a column or a select alias, so each row's value can
     /// be read back for its cursor.
     pub(super) fn orders<M>(query: &Builder<M>) -> Result<Vec<Ordered>, String> {
-        if !query.select.unions.is_empty() {
+        if matches!(query.select.from.0, crate::db::SourceKind::Union { .. }) {
             return Err("`cursor_paginate` can't page through a `union`".to_owned());
         }
         if query.select.order_by.is_empty() {

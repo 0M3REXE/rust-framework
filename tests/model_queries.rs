@@ -44,9 +44,10 @@ async fn create_songs() -> laravel::Result<Vec<i64>> {
 async fn unions_of_model_queries_order_by_typed_columns(app: Application) -> laravel::Result<()> {
     app.scope(async || {
         let ids = create_songs().await?;
-        let union = Song::query()
-            .filter(Song::plays.ge(50))
-            .union(Song::query().filter(Song::title.eq("Three")));
+        let union = db::union([
+            Song::query().filter(Song::plays.ge(50)),
+            Song::query().filter(Song::title.eq("Three")),
+        ]);
 
         let songs = union.order_by(Song::id.desc()).get().await?;
         assert_eq!(
@@ -54,12 +55,13 @@ async fn unions_of_model_queries_order_by_typed_columns(app: Application) -> lar
             [ids[3], ids[2], ids[1]]
         );
 
-        let songs = Song::query()
-            .filter(Song::plays.eq(5))
-            .union_all(Song::query().filter(Song::plays.eq(70)))
-            .latest(Song::plays)
-            .get()
-            .await?;
+        let songs = db::union_all([
+            Song::query().filter(Song::plays.eq(5)),
+            Song::query().filter(Song::plays.eq(70)),
+        ])
+        .latest(Song::plays)
+        .get()
+        .await?;
         assert_eq!(
             songs.iter().map(|song| song.title.as_str()).collect::<Vec<_>>(),
             ["Four", "One"]

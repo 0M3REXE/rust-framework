@@ -16,6 +16,7 @@ use super::AnyConnection;
 pub use self::compile::Sql;
 pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sql_name};
 pub use self::execute::{IntoRows, IntoUpdates, MultipleRecordsFound, RecordNotFound};
+pub(crate) use self::expr::union_alias;
 pub use self::expr::{
     Condition, Direction, Expr, InOrderOfColumn, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order,
     OrderColumn, Raw, Search, Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search,
@@ -70,6 +71,57 @@ pub fn sub<M>(query: Builder<M>, alias: impl Into<String>) -> Source {
         query: Arc::new(query.select),
         alias: alias.into(),
     })
+}
+
+/// Combine the rows of `queries` and remove duplicate rows.
+///
+/// Each query keeps its own ordering, limit, and offset. The clauses you add to the union apply
+/// to the combined rows. A union with no queries fails when it runs.
+///
+/// The queries must select the same number of columns. When they are model queries, the union
+/// returns models and loads the relations of the first query.
+///
+/// ```
+/// use laravel::db::{self, col};
+///
+/// let no_first_name = db::table("users").filter(col("first_name").is_null());
+/// let no_last_name = db::table("users").filter(col("last_name").is_null());
+///
+/// let users = db::union([no_first_name, no_last_name]).order_by("id");
+/// ```
+pub fn union<M>(queries: impl IntoIterator<Item = Builder<M>>) -> Builder<M> {
+    combine(queries, false)
+}
+
+/// Combine the rows of `queries`, keeping duplicate rows. Otherwise it works as [`union`] does.
+///
+/// ```
+/// use laravel::db::{self, col};
+///
+/// let largest = db::table("orders").order_by(col("total").desc()).limit(3);
+/// let smallest = db::table("orders").order_by("total").limit(3);
+///
+/// let extremes = db::union_all([largest, smallest]);
+/// ```
+pub fn union_all<M>(queries: impl IntoIterator<Item = Builder<M>>) -> Builder<M> {
+    combine(queries, true)
+}
+
+fn combine<M>(queries: impl IntoIterator<Item = Builder<M>>, all: bool) -> Builder<M> {
+    let mut queries = queries.into_iter();
+    let Some(first) = queries.next() else {
+        return Builder::new(
+            On::Default,
+            Source(SourceKind::Union {
+                all,
+                queries: Vec::new(),
+            }),
+        );
+    };
+    let mut selects = vec![Arc::new(first.select.clone())];
+    selects.extend(queries.map(|query| Arc::new(query.select)));
+
+    first.reading(Source(SourceKind::Union { all, queries: selects }))
 }
 
 impl AnyConnection {
@@ -181,7 +233,6 @@ pub(crate) struct Select {
     pub(crate) order_by: Vec<Order>,
     pub(crate) limit: Option<u64>,
     pub(crate) offset: Option<u64>,
-    pub(crate) unions: Vec<Union>,
     pub(crate) lock: Option<Lock>,
 }
 
@@ -197,12 +248,6 @@ pub(crate) enum JoinKind {
     Left(Condition),
     Right(Condition),
     Cross,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Union {
-    pub(crate) all: bool,
-    pub(crate) query: Arc<Select>,
 }
 
 /// A row lock: how strongly it locks, and what it does with rows another transaction has locked.
@@ -229,6 +274,16 @@ pub(crate) enum Wait {
 }
 
 impl Select {
+    /// Whether the query only reads its source's rows, so a union compiles without a derived table.
+    pub(crate) fn only_reads_from(&self) -> bool {
+        !self.distinct
+            && self.columns.is_empty()
+            && self.joins.is_empty()
+            && self.filter.is_empty()
+            && self.group_by.is_empty()
+            && self.having.is_empty()
+    }
+
     fn new(from: Source) -> Self {
         Self {
             distinct: false,
@@ -241,7 +296,6 @@ impl Select {
             order_by: Vec::new(),
             limit: None,
             offset: None,
-            unions: Vec::new(),
             lock: None,
         }
     }
@@ -283,6 +337,7 @@ impl Builder {
                     Some(schema) => format!("{schema}.{}.*", name.name),
                     None => format!("{}.*", name.name),
                 },
+                SourceKind::Union { queries, .. } => format!("{}.*", union_alias(queries)),
                 SourceKind::Raw(_) => "*".into(),
             };
             self.select.columns.push(col(all).into());
@@ -548,25 +603,6 @@ impl<M> Builder<M> {
     pub const fn for_page(self, page: u64, per_page: u64) -> Self {
         self.offset(page.saturating_sub(1).saturating_mul(per_page))
             .limit(per_page)
-    }
-
-    /// Add the rows of another query and remove duplicate rows. This query's ordering, limit, and
-    /// offset apply to the combined rows.
-    pub fn union(mut self, query: Self) -> Self {
-        self.select.unions.push(Union {
-            all: false,
-            query: Arc::new(query.select),
-        });
-        self
-    }
-
-    /// Add the rows of another query, keeping duplicates.
-    pub fn union_all(mut self, query: Self) -> Self {
-        self.select.unions.push(Union {
-            all: true,
-            query: Arc::new(query.select),
-        });
-        self
     }
 
     /// Lock the selected rows for update until the transaction ends. A locking query reads from

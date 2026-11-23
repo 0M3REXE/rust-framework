@@ -978,9 +978,7 @@ async fn a_union_of_model_queries_orders_by_a_typed_column(app: Application) -> 
         .await?;
 
         let low = Member::query().filter(Member::points.lt(1));
-        let members = Member::query()
-            .filter(Member::points.ge(4))
-            .union(low)
+        let members = db::union([Member::query().filter(Member::points.ge(4)), low])
             .order_by(Member::points.desc())
             .get()
             .await?;
