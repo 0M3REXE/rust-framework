@@ -234,8 +234,8 @@ impl<M> Builder<M> {
         async move { Ok(query.scalar::<bool>().await?.unwrap_or(false)) }
     }
 
-    /// Return the number of matching rows. When the query has `distinct`, grouping, unions, a
-    /// limit, or an offset, `count` counts the rows that the query returns.
+    /// Return the number of matching rows. When the query has `distinct`, grouping, `having`,
+    /// unions, a limit, or an offset, `count` counts the rows that the query returns.
     ///
     /// # Errors
     /// Fails when the query's connection can't be resolved or when the query fails.
@@ -983,12 +983,13 @@ impl<M> Builder<M> {
         query
     }
 
-    /// Select one aggregate. Distinct rows, groups, unions, limits, and offsets change which rows
-    /// the aggregate sees, so those queries become a derived table.
+    /// Select one aggregate. Distinct rows, groups, `having`, unions, limits, and offsets change
+    /// which rows the aggregate sees, so those queries become a derived table.
     fn aggregate(&self, aggregate: Aggregate, mut expr: Expr) -> Select {
         let query = &self.select;
         let derived = query.distinct
             || !query.group_by.is_empty()
+            || !query.having.is_empty()
             || !query.unions.is_empty()
             || query.limit.is_some()
             || query.offset.is_some();
