@@ -811,20 +811,13 @@ async fn session_validation_failures_show_the_errors() {
     let valid = failure(|| {
         response.assert_valid(&[]);
     });
-
-    for message in [invalid, valid] {
-        assert!(message.contains("The title field is required."), "{message}");
-    }
-}
-
-#[tokio::test]
-async fn failures_after_a_failed_validation_show_its_errors() {
-    let response = app().post("/invalid").await;
-    let message = failure(|| {
+    let redirect = failure(|| {
         response.assert_redirect_to("/dashboard");
     });
 
-    assert!(message.contains("The title field is required."), "{message}");
+    for message in [invalid, valid, redirect] {
+        assert!(message.contains("The title field is required."), "{message}");
+    }
 }
 
 #[tokio::test]
