@@ -367,10 +367,7 @@ impl<M: Model> Builder<M> {
     /// Returns an error when the connection can't be resolved, the query fails, or a row
     /// can't be read into the model.
     #[track_caller]
-    pub fn find<K: ComparableTo<M::Key>>(
-        &self,
-        key: K,
-    ) -> impl Future<Output = Result<Option<M>>> + Send + use<M, K> {
+    pub fn find<K: ComparableTo<M::Key>>(&self, key: K) -> impl Future<Output = Result<Option<M>>> + Send + use<M, K> {
         self.clone().filter(key_is::<M>(key)).first()
     }
 
@@ -382,10 +379,7 @@ impl<M: Model> Builder<M> {
     /// returns an error when the connection can't be resolved, the query fails, or a row can't be
     /// read into the model.
     #[track_caller]
-    pub fn find_or_fail<K: ComparableTo<M::Key>>(
-        &self,
-        key: K,
-    ) -> impl Future<Output = Result<M>> + Send + use<M, K> {
+    pub fn find_or_fail<K: ComparableTo<M::Key>>(&self, key: K) -> impl Future<Output = Result<M>> + Send + use<M, K> {
         let location = Location::caller();
         let missing = missing::<M>(&key);
         let found = self.find(key);

@@ -79,8 +79,8 @@ async fn unions_of_model_queries_pluck_typed_columns(app: Application) -> larave
             Song::query().filter(Song::plays.lt(10)),
         ])
         .order_by(Song::id)
-            .pluck(Song::title)
-            .await?;
+        .pluck(Song::title)
+        .await?;
         assert_eq!(repeated, ["One", "One", "Three"], "union_all keeps duplicate rows");
 
         Ok(())

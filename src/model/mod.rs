@@ -53,14 +53,15 @@ pub use laravel_database::model::{
 };
 #[doc(inline)]
 pub use laravel_database::model::{
-    BelongsTo, BelongsToMany, Change, Changes, ChildrenQuery, Column, Columns, ComparableList, ComparableTo, CreateMany, Created,
-    Deleted, Draft, Eager, Factory, FakeInteger, Faker, Field, Fill, FillValue, FindOrCreate, ForMorph, ForParent,
-    ForeignKey, FoundOrCreated, HasMany, HasManyThrough, HasOne, HasOneThrough, Hooks, IntoAggregate, IntoChildren,
-    IntoCount, IntoCreate, IntoEager, IntoHas, IntoJoinValue, IntoKeys, IntoModels, IntoMorph, IntoMorphParent,
-    IntoParent, IntoRow, JoinMorphColumns, JoinRow, JoinValues, Joined, JoinedQuery, KeySource, Many, ManyToMany, Meta,
-    Model, ModelKey, ModelList, ModelNotFound, Morph, MorphEager, MorphKey, MorphMany, MorphOf, MorphOne, MorphQuery,
-    MorphRelation, MorphTo, MorphToMany, MorphType, MorphedByMany, Numeric, Ordered, Relation, RelationCount,
-    RelationQuery, Replica, Stamp, SyncChanges, Unique, UpdateValue, Updated, without_events,
+    BelongsTo, BelongsToMany, Change, Changes, ChildrenQuery, Column, Columns, ComparableList, ComparableTo,
+    CreateMany, Created, Deleted, Draft, Eager, Factory, FakeInteger, Faker, Field, Fill, FillValue, FindOrCreate,
+    ForMorph, ForParent, ForeignKey, FoundOrCreated, HasMany, HasManyThrough, HasOne, HasOneThrough, Hooks,
+    IntoAggregate, IntoChildren, IntoCount, IntoCreate, IntoEager, IntoHas, IntoJoinValue, IntoKeys, IntoModels,
+    IntoMorph, IntoMorphParent, IntoParent, IntoRow, JoinMorphColumns, JoinRow, JoinValues, Joined, JoinedQuery,
+    KeySource, Many, ManyToMany, Meta, Model, ModelKey, ModelList, ModelNotFound, Morph, MorphEager, MorphKey,
+    MorphMany, MorphOf, MorphOne, MorphQuery, MorphRelation, MorphTo, MorphToMany, MorphType, MorphedByMany, Numeric,
+    Ordered, Relation, RelationCount, RelationQuery, Replica, Stamp, SyncChanges, Unique, UpdateValue, Updated,
+    without_events,
 };
 
 /// Derives [`Fill`], which fills a model's columns from a struct's fields of the same names.

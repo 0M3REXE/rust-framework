@@ -266,7 +266,9 @@ async fn columns_structs_write_each_column(app: Application) -> laravel::Result<
         assert_eq!(priced.pluck(Invoice::number).await?, ["A-2"]);
         let repriced = Invoice::query().filter(Invoice::total.ne(&euros));
         assert_eq!(repriced.pluck(Invoice::number).await?, ["A-1"]);
-        let differs = Invoice::query().filter(Invoice::total.ne(&usd(200))).order_by(Invoice::number);
+        let differs = Invoice::query()
+            .filter(Invoice::total.ne(&usd(200)))
+            .order_by(Invoice::number);
         assert_eq!(
             differs.pluck(Invoice::number).await?,
             ["A-1", "A-2"],
