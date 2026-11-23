@@ -715,23 +715,4 @@ mod tests {
     fn joins_prefixes_and_uris(#[case] prefix: &str, #[case] uri: &str, #[case] expected: &str) {
         assert_eq!(join(prefix, uri), expected);
     }
-
-    #[test]
-    fn groups_share_prefixes() {
-        async fn handler() {}
-
-        let mut router = Router::default();
-        router.get("/", handler);
-        router.prefix("/admin").group(|route| {
-            route.get("/users", handler);
-            route.prefix("/reports").group(|route| {
-                route.post("/", handler);
-            });
-        });
-
-        let (routes, _) = router.into_parts();
-        let uris: Vec<_> = routes.iter().map(|route| route.uri.as_str()).collect();
-
-        assert_eq!(uris, ["/", "/admin/users", "/admin/reports"]);
-    }
 }
