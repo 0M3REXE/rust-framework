@@ -409,8 +409,8 @@ tuple_middleware!(A, B, C, D, E, F);
 /// Before any middleware runs, the kernel applies the [trusted proxies](Self::trust_proxies). The
 /// default middleware are:
 ///
-/// - The global middleware, in order: [`TrustHosts`], [`HandleCors`], [`SpoofMethods`],
-///   [`TrimStrings`], and [`ConvertEmptyStringsToNull`].
+/// - The global middleware, in order: [`SecurityHeaders`], [`TrustHosts`], [`HandleCors`],
+///   [`SpoofMethods`], [`TrimStrings`], and [`ConvertEmptyStringsToNull`].
 /// - The `web` group, in order: [`EncryptCookies`], [`StartSession`], and
 ///   [`PreventRequestForgery`].
 /// - The `api` group, which is empty.

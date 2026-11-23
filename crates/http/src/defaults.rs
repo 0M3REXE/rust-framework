@@ -4,7 +4,7 @@
 use crate::cookie::EncryptCookies;
 use crate::exceptions::Exceptions;
 use crate::http::middleware::{
-    ConvertEmptyStringsToNull, HandleCors, SpoofMethods, TrimStrings, TrustHosts, TrustProxies,
+    ConvertEmptyStringsToNull, HandleCors, SecurityHeaders, SpoofMethods, TrimStrings, TrustHosts, TrustProxies,
 };
 use crate::http::{MiddlewareConfig, MiddlewareGroup};
 use crate::session::{PreventRequestForgery, StartSession};
@@ -13,6 +13,7 @@ impl Default for MiddlewareConfig {
     fn default() -> Self {
         Self {
             global: MiddlewareGroup::new()
+                .with(SecurityHeaders)
                 .with(TrustHosts::default())
                 .with(HandleCors::default())
                 .with(SpoofMethods)

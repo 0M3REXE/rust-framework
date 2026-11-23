@@ -8,6 +8,7 @@ mod input;
 pub(crate) mod limits;
 pub(super) mod pipeline;
 mod proxies;
+mod security;
 mod spoofing;
 mod throttle;
 
@@ -20,5 +21,6 @@ pub use self::proxies::InvalidProxy;
 #[doc(hidden)]
 pub use self::proxies::TrustProxies;
 pub(crate) use self::proxies::TrustedClient;
+pub use self::security::SecurityHeaders;
 pub use self::spoofing::SpoofMethods;
 pub use self::throttle::Throttle;

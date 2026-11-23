@@ -641,6 +641,36 @@ pub async fn tasks() -> EventStream {
 }
 ```
 
+The events in these examples are known up front, but a real job's progress changes while the job runs. To send each update as it happens, write the stream as a loop with `stream!`. Inside the loop, `yield` sends an event, and you may `.await` between events, such as to check on the job again a second later. For example, this handler sends an export's progress until the export reaches 100 percent:
+
+```rust
+use laravel::http::sse::EventStream;
+use laravel::prelude::*;
+use laravel::stream::stream;
+use laravel::task;
+use serde_json::json;
+
+use crate::models::Export;
+
+pub async fn progress(export: Export) -> EventStream {
+    let id = export.id;
+
+    EventStream::new(stream! {
+        while let Ok(Some(export)) = Export::find(id).await {
+            yield Json(json!({ "percent": export.percent }));
+
+            if export.percent == 100 {
+                break;
+            }
+
+            task::sleep(1.seconds()).await;
+        }
+    })
+}
+```
+
+The loop also stops if the export is deleted or the query fails. When the user closes the page, Laravel drops the stream, so the loop stops at its next `.await`.
+
 On the frontend, the `useEventStream` hook from `@laravel/stream-react` or `@laravel/stream-vue` listens for `update` events and updates `message` as each one arrives:
 
 ```tsx

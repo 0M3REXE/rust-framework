@@ -12,8 +12,8 @@
 pub(crate) use laravel_http::http::middleware::TrustProxies;
 #[doc(inline)]
 pub use laravel_http::http::middleware::{
-    CacheHeaders, ConvertEmptyStringsToNull, HandleCors, InvalidProxy, LimitBody, LimitUploads, SpoofMethods, Throttle,
-    TimedOut, Timeout, TrimStrings, TrustHosts,
+    CacheHeaders, ConvertEmptyStringsToNull, HandleCors, InvalidProxy, LimitBody, LimitUploads, SecurityHeaders,
+    SpoofMethods, Throttle, TimedOut, Timeout, TrimStrings, TrustHosts,
 };
 #[doc(inline)]
 pub use laravel_http::routing::ValidateSignature;
