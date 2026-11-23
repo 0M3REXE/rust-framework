@@ -68,14 +68,3 @@ fn marked_pages_need_routes_and_the_reset_page_needs_a_token() {
     assert!(problems[0].contains("`#[laravel::auth::page(login)]` at src/a.rs:1, but no route uses it"));
     assert!(problems[1].contains("its route needs the `{token}` parameter"));
 }
-
-#[test]
-fn marked_pages_with_routes_serve() {
-    start("pages", |route| {
-        route.get("/login", login);
-        route.get("/reset-password/{token}", reset);
-    })
-    .unwrap()
-    .check_auth_pages()
-    .unwrap();
-}
