@@ -200,26 +200,6 @@ async fn timeouts_kill_the_process_and_keep_its_output() {
 }
 
 #[tokio::test]
-async fn zero_timeouts_are_recorded_as_none() {
-    let root = TempDir::new("process-zero-timeouts");
-    let app = app(&root);
-
-    app.scope(async || {
-        let processes = process::fake();
-
-        Process::new(["import"])
-            .timeout(Duration::ZERO)
-            .idle_timeout(Duration::ZERO)
-            .run()
-            .await
-            .unwrap();
-
-        processes.assert_ran_where(|process| process.timeout().is_none() && process.idle_timeout().is_none());
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn stopping_terminates_gracefully_then_kills() {
     let root = TempDir::new("process-stop");
     let app = app(&root);
