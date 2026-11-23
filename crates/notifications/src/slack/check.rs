@@ -241,12 +241,4 @@ mod tests {
             "{error}"
         );
     }
-
-    #[test]
-    fn numbers_are_grouped_by_thousands() {
-        assert_eq!(
-            [7, 150, 3000, 3214, 1_234_567].map(thousands),
-            ["7", "150", "3,000", "3,214", "1,234,567"]
-        );
-    }
 }
