@@ -931,8 +931,11 @@ impl Compiler<'_> {
                     serde_json::Value::Array(elements) => elements,
                     element => vec![element],
                 };
+                // Every array contains an empty list, and nothing else does.
                 if elements.is_empty() {
-                    self.sql.push_str("1 = 1");
+                    self.sql.push_str("json_type(");
+                    self.json_document_and_path(expr)?;
+                    self.sql.push_str(") is 'array'");
                     return Ok(());
                 }
                 let parenthesized = elements.len() > 1 && group == Group::Or;

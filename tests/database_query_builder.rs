@@ -1484,9 +1484,12 @@ async fn json_checks() -> laravel::Result<()> {
             .is_empty()
     );
     assert_eq!(
-        names(col("options->languages").json_contains(Vec::<&str>::new()) & col("options->languages").json_has_key())
-            .await?,
+        names(col("options->languages").json_contains(Vec::<&str>::new())).await?,
         ["Ada", "Bo", "Cy"]
+    );
+    assert_eq!(
+        names(!col("options->languages").json_contains(Vec::<&str>::new())).await?,
+        ["Di"]
     );
     assert_eq!(
         names(!col("options->languages").json_contains("en")).await?,
