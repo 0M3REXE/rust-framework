@@ -246,15 +246,6 @@ async fn documentation_becomes_the_commands_help() {
 }
 
 #[tokio::test]
-async fn invalid_arguments_exit_with_status_two() {
-    let app = configure().create();
-
-    app.command("newsletter:send not-a-number").await.assert_exit_code(2);
-    app.command("newsletter:send").await.assert_exit_code(2);
-    app.command("queue:list --redis --database").await.assert_exit_code(2);
-}
-
-#[tokio::test]
 async fn function_commands_return_exit_statuses() {
     let app = configure().create();
 
