@@ -1515,6 +1515,11 @@ async fn json_checks() -> laravel::Result<()> {
     assert_eq!(names(col("options->theme").is_null()).await?, ["Ada", "Bo"]);
     assert_eq!(names(col("options->theme").eq(None::<&str>)).await?, ["Ada", "Bo"]);
     assert_eq!(names(!col("options->theme").is_null()).await?, ["Cy", "Di"]);
+    assert_eq!(names(col("options->theme").like("DARK")).await?, ["Cy"]);
+    assert_eq!(
+        names(col("options->theme").like_case_sensitive("DARK")).await?,
+        Vec::<String>::new()
+    );
     assert_eq!(
         names(col("options->theme").is_distinct_from(None::<&str>)).await?,
         ["Cy", "Di"]

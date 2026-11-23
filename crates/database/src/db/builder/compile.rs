@@ -529,6 +529,10 @@ impl Compiler<'_> {
             }
             Driver::MySql | Driver::MariaDb => {
                 self.expr(expr)?;
+                // A JSON path reads as binary text, which would compare case.
+                if case == Case::Insensitive && matches!(expr.0, ExprKind::Json(_)) {
+                    self.sql.push_str(" collate utf8mb4_unicode_ci");
+                }
                 let _ = write!(self.sql, "{not} like ");
                 self.expr(pattern)?;
                 if case == Case::Sensitive {
