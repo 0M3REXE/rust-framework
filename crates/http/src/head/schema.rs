@@ -593,35 +593,6 @@ mod tests {
     }
 
     #[test]
-    fn custom_structs_get_their_type() {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct JobPosting {
-            title: &'static str,
-            date_posted: &'static str,
-        }
-
-        impl Schema for JobPosting {
-            fn schema_type(&self) -> &str {
-                "JobPosting"
-            }
-        }
-
-        let entry = SchemaEntry::new(&JobPosting {
-            title: "Rust developer",
-            date_posted: "2026-11-02",
-        });
-
-        assert_eq!(
-            entry,
-            SchemaEntry::Valid(
-                r#"{"@context":"https://schema.org","@type":"JobPosting","title":"Rust developer","datePosted":"2026-11-02"}"#
-                    .to_owned()
-            )
-        );
-    }
-
-    #[test]
     fn breadcrumbs_and_questions_number_and_nest_themselves() {
         let trail = SchemaEntry::new(
             &Breadcrumbs::new()

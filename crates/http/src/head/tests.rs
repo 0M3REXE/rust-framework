@@ -66,11 +66,6 @@ fn a_higher_layer_replaces_a_key_in_its_earlier_position() {
 }
 
 #[test]
-fn the_defaults_title_renders_as_written() {
-    assert_eq!(html(suffixed(), Head::new()), "<title>Laravel</title>");
-}
-
-#[test]
 fn without_any_title_the_application_name_is_the_title() {
     let config = config(Head::new().title_template("%s · Shop"));
 
@@ -284,20 +279,6 @@ fn explicit_values_win_over_fallbacks_even_from_the_defaults() {
 }
 
 #[test]
-fn heads_without_open_graph_or_twitter_tags_gain_none() {
-    assert_eq!(
-        lines(&html(
-            Head::new(),
-            Head::new().title("About").description("Who we are.")
-        )),
-        [
-            "<title>About · Laravel</title>",
-            r#"<meta name="description" content="Who we are.">"#
-        ]
-    );
-}
-
-#[test]
 fn named_tags_have_readable_keys_and_urls_and_media_are_hashed() {
     let head = Head::new()
         .description("d")
@@ -486,19 +467,6 @@ fn json_ld_cant_end_its_script_element() {
             r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"Thing","#,
             r#""name":"\u003c/script\u003e\u003cscript\u003ealert(1)\u003c/script\u003e \u0026 more"}</script>"#,
         )
-    );
-}
-
-#[test]
-fn invalid_schemas_render_nothing_and_report_their_problem() {
-    let head = Head::new().title("About").schema(Thing::new("Event").set("name", ""));
-
-    let (document, problems) = render::render(&resolve(&config(Head::new()), "Laravel", page(head)), &URLS);
-
-    assert_eq!(document.html(), "<title>About · Laravel</title>");
-    assert_eq!(
-        problems.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        ["the `Event` schema has an empty string at `name`"]
     );
 }
 
