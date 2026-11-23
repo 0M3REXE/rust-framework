@@ -127,23 +127,7 @@ async fn values_contract(app: &Application, prefix: &str) -> laravel::Result<()>
     assert!(lock.is_owned().await?, "flushing keeps locks on the lock connection");
     lock.release().await?;
 
-    // Concurrent attempts swap the same bucket, and exactly the limit succeed...
-    let limit = laravel::rate_limit::Limit::per_minute(3);
-    let tasks =
-        (0..10).map(|_| laravel::task::spawn(async move { laravel::rate_limit::attempt("imports", limit).await }));
-    let mut allowed = 0;
-    for task in tasks {
-        allowed += usize::from(task.await.expect("the task doesn't panic")?.is_ok());
-    }
-    assert_eq!(allowed, 3);
-    let too_many = laravel::rate_limit::check("imports", limit).await?.unwrap_err();
-    let wait = *too_many.retry_after();
-    assert!(
-        wait > Duration::from_secs(19) && wait <= Duration::from_secs(20),
-        "one attempt back every 20 seconds: {wait:?}"
-    );
-
-    Ok(())
+    crate::cache::concurrency_contract().await
 }
 
 #[tokio::test]

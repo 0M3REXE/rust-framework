@@ -518,45 +518,62 @@ async fn cache_clear_fails_for_an_unknown_or_unreachable_store() {
         .assert_error_output_contains("the cache server is down");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn concurrent_counters_claims_and_locks_are_atomic() -> laravel::Result<()> {
-    app()
-        .scope(async || {
-            cache::put("counter", 0, MINUTE).await?;
+/// Concurrent writes to the default store, each of which must be atomic. Run it inside an application's scope.
+pub(crate) async fn concurrency_contract() -> laravel::Result<()> {
+    cache::put("counter", 0, MINUTE).await?;
 
-            let tasks: Vec<_> = (0..50)
-                .map(|_| {
-                    laravel::task::spawn(async {
-                        let (incremented, hit, claimed, locked) = tokio::join!(
-                            cache::increment("counter", 1),
-                            cache::increment_or_add("hits", 1, MINUTE),
-                            cache::add("claim", "mine", MINUTE),
-                            async { cache::lock("reports", MINUTE)?.acquire().await },
-                        );
-                        incremented?;
-                        hit?;
-                        Ok::<_, laravel::Error>((claimed?, locked?))
-                    })
-                })
-                .collect();
-            let (mut claimed, mut acquired) = (0, 0);
-            for task in tasks {
-                let (claim, lock) = task.await.expect("the task doesn't panic")?;
-                claimed += usize::from(claim);
-                acquired += usize::from(lock);
-            }
-
-            assert_eq!(cache::get::<i64>("counter").await?, Some(50));
-            assert_eq!(
-                cache::get::<i64>("hits").await?,
-                Some(50),
-                "concurrent first hits are all counted"
-            );
-            assert_eq!(claimed, 1);
-            assert_eq!(acquired, 1);
-            Ok(())
+    let tasks: Vec<_> = (0..50)
+        .map(|_| {
+            laravel::task::spawn(async {
+                let (incremented, hit, claimed, locked) = tokio::join!(
+                    cache::increment("counter", 1),
+                    cache::increment_or_add("hits", 1, MINUTE),
+                    cache::add("claim", "mine", MINUTE),
+                    async { cache::lock("reports", MINUTE)?.acquire().await },
+                );
+                incremented?;
+                hit?;
+                Ok::<_, laravel::Error>((claimed?, locked?))
+            })
         })
-        .await
+        .collect();
+    let (mut claimed, mut acquired) = (0, 0);
+    for task in tasks {
+        let (claim, lock) = task.await.expect("the task doesn't panic")?;
+        claimed += usize::from(claim);
+        acquired += usize::from(lock);
+    }
+
+    assert_eq!(cache::get::<i64>("counter").await?, Some(50));
+    assert_eq!(
+        cache::get::<i64>("hits").await?,
+        Some(50),
+        "concurrent first hits are all counted"
+    );
+    assert_eq!(claimed, 1);
+    assert_eq!(acquired, 1);
+
+    // Concurrent attempts swap the same bucket, and exactly the limit succeed...
+    let limit = laravel::rate_limit::Limit::per_minute(3);
+    let tasks =
+        (0..10).map(|_| laravel::task::spawn(async move { laravel::rate_limit::attempt("imports", limit).await }));
+    let mut allowed = 0;
+    for task in tasks {
+        allowed += usize::from(task.await.expect("the task doesn't panic")?.is_ok());
+    }
+    assert_eq!(allowed, 3);
+    let too_many = laravel::rate_limit::check("imports", limit).await?.unwrap_err();
+    let wait = *too_many.retry_after();
+    assert!(
+        wait > Duration::from_secs(19) && wait <= Duration::from_secs(20),
+        "one attempt back every 20 seconds: {wait:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_counters_claims_locks_and_rate_limits_are_atomic() -> laravel::Result<()> {
+    app().scope(concurrency_contract).await
 }
 
 #[tokio::test]

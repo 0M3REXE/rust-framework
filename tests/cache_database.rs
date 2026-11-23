@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use laravel::Application;
@@ -169,67 +168,6 @@ async fn prune_contract(app: &Application, cache: &Repository) -> laravel::Resul
     Ok(())
 }
 
-async fn concurrency_contract(app: &Application) -> laravel::Result<()> {
-    let cache = Arc::new(store(app, "database").await?);
-    cache.put("counter", 0, MINUTE).await?;
-
-    let tasks = (0..20).map(|_| {
-        let cache = Arc::clone(&cache);
-        laravel::task::spawn(async move {
-            cache.increment("counter", 1).await?;
-            cache.add("claim", "mine", MINUTE).await
-        })
-    });
-    let mut claimed = 0;
-    for task in tasks {
-        claimed += usize::from(task.await.expect("the task doesn't panic")?);
-    }
-
-    assert_eq!(cache.get::<i64>("counter").await?, Some(20));
-
-    let tasks = (0..20).map(|_| {
-        let cache = Arc::clone(&cache);
-        laravel::task::spawn(async move { cache.increment_or_add("first-hits", 1, MINUTE).await })
-    });
-    for task in tasks {
-        task.await.expect("the task doesn't panic")?;
-    }
-    assert_eq!(
-        cache.get::<i64>("first-hits").await?,
-        Some(20),
-        "concurrent first hits are all counted"
-    );
-    assert_eq!(claimed, 1);
-
-    let tasks = (0..20).map(|_| {
-        let lock = cache.lock("concurrent", MINUTE);
-        laravel::task::spawn(async move { lock.acquire().await })
-    });
-    let mut acquired = 0;
-    for task in tasks {
-        acquired += usize::from(task.await.expect("the task doesn't panic")?);
-    }
-    assert_eq!(acquired, 1);
-
-    // Concurrent attempts swap the same bucket, and exactly the limit succeed...
-    let limit = laravel::rate_limit::Limit::per_minute(3);
-    let tasks =
-        (0..10).map(|_| laravel::task::spawn(async move { laravel::rate_limit::attempt("imports", limit).await }));
-    let mut allowed = 0;
-    for task in tasks {
-        allowed += usize::from(task.await.expect("the task doesn't panic")?.is_ok());
-    }
-    assert_eq!(allowed, 3);
-    let too_many = laravel::rate_limit::check("imports", limit).await?.unwrap_err();
-    let wait = *too_many.retry_after();
-    assert!(
-        wait > Duration::from_secs(19) && wait <= Duration::from_secs(20),
-        "one attempt back every 20 seconds: {wait:?}"
-    );
-
-    Ok(())
-}
-
 #[tokio::test]
 async fn sqlite_stores_values_in_their_tables() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite");
@@ -378,7 +316,7 @@ async fn sqlite_counters_and_claims_are_atomic() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-concurrency");
     let app = application(sqlite(&directory), DatabaseStore::new().without_pruning()).await?;
 
-    app.scope(async || concurrency_contract(&app).await).await
+    app.scope(crate::cache::concurrency_contract).await
 }
 
 #[tokio::test]
@@ -495,7 +433,7 @@ async fn postgres_stores_values_in_their_tables() -> laravel::Result<()> {
     let app = application(ConnectionConfig::new(url), DatabaseStore::new().without_pruning()).await?;
 
     app.scope(async || store_contract(&app).await).await?;
-    app.scope(async || concurrency_contract(&app).await).await?;
+    app.scope(crate::cache::concurrency_contract).await?;
     recreate_tables(&db_connection(&app).await?, &["omega_cache_locks"]).await?;
     app.scope(async || transaction_lock_contract(&app).await).await?;
     app.scope(transaction_increment_contract).await
@@ -509,7 +447,7 @@ async fn mysql_stores_values_in_their_tables() -> laravel::Result<()> {
     let app = application(ConnectionConfig::new(url), DatabaseStore::new().without_pruning()).await?;
 
     app.scope(async || store_contract(&app).await).await?;
-    app.scope(async || concurrency_contract(&app).await).await?;
+    app.scope(crate::cache::concurrency_contract).await?;
     recreate_tables(&db_connection(&app).await?, &["omega_cache_locks"]).await?;
     app.scope(async || transaction_lock_contract(&app).await).await?;
     app.scope(transaction_increment_contract).await
