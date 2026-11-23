@@ -98,8 +98,28 @@ async fn aggregates_of_a_union_read_its_rows_when_its_first_query_is_grouped(app
     .await
 }
 
+async fn queries_order_by_a_subquerys_value(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        orders().await?;
+        let peers = || {
+            db::table("orders as peers")
+                .select([col("*").count()])
+                .filter(col("peers.status").eq(col("orders.status")))
+        };
+
+        let rarest_first = db::table("orders").order_by(peers().asc()).order_by(col("id").desc());
+        assert_eq!(rarest_first.pluck::<i64>("id").await?, [3, 4, 2, 1]);
+        let commonest_first = db::table("orders").order_by(peers().desc()).order_by("id");
+        assert_eq!(commonest_first.pluck::<i64>("id").await?, [1, 2, 4, 3]);
+
+        Ok(())
+    })
+    .await
+}
+
 on_each_database! {
     count_reads_the_rows_a_query_with_having_but_no_grouping_returns => "omega_aggregates_having",
     aggregates_of_derived_queries_read_qualified_columns_inside_expressions => "omega_aggregates_derived",
     aggregates_of_a_union_read_its_rows_when_its_first_query_is_grouped => "omega_aggregates_union",
+    queries_order_by_a_subquerys_value => "omega_aggregates_subquery_order",
 }

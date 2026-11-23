@@ -376,6 +376,16 @@ If you want to keep all of the table's columns and append the subquery as an ext
 let users = db::table("users").add_select([posts.alias("posts_count")]);
 ```
 
+To sort rows by a subquery's value, call `asc` or `desc` on the subquery and pass the result to `order_by`. For example, this query lists users by their most recent login, starting with the user who logged in last:
+
+```rust
+let last_login = db::table("logins")
+    .select([col("created_at").max()])
+    .filter(col("logins.user_id").eq(col("users.id")));
+
+let users = db::table("users").order_by(last_login.desc());
+```
+
 `db::exists` matches rows for which a subquery returns at least one row, and you may reference the outer query's columns with `col`. For example, this query retrieves every user who has placed at least one order:
 
 ```rust

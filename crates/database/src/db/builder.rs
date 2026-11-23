@@ -366,6 +366,26 @@ impl<M> Builder<M> {
         self.into_expr().alias(alias)
     }
 
+    /// Order an outer query by this query's single value, smallest first.
+    pub fn asc(self) -> Order {
+        self.into_expr().asc()
+    }
+
+    /// Order an outer query by this query's single value, largest first.
+    ///
+    /// ```
+    /// use laravel::db::{self, col};
+    ///
+    /// let last_login = db::table("logins")
+    ///     .select([col("created_at").max()])
+    ///     .filter(col("logins.user_id").eq(col("users.id")));
+    ///
+    /// let users = db::table("users").order_by(last_login.desc());
+    /// ```
+    pub fn desc(self) -> Order {
+        self.into_expr().desc()
+    }
+
     /// Return only distinct rows.
     pub fn distinct(mut self) -> Self {
         self.select.distinct = true;
