@@ -15,6 +15,7 @@
     - [Customizing the defaults](#customizing-the-defaults)
     - [Trusting proxies](#trusting-proxies)
     - [Trusting hosts](#trusting-hosts)
+    - [Security headers](#security-headers)
 - [Limits](#limits)
     - [Body size](#body-size)
     - [Timeouts](#timeouts)
@@ -259,6 +260,7 @@ A new Laravel application comes with several middleware already registered. Some
 | Middleware | Where | What it does |
 | --- | --- | --- |
 | Trusted proxies | Before all others | Removes `X-Forwarded-*` headers unless the request came through a [trusted proxy](#trusting-proxies). |
+| `SecurityHeaders` | Global | Adds [security headers](#security-headers) to every response. |
 | `TrustHosts` | Global | Rejects requests for [hosts your application doesn't serve](#trusting-hosts). |
 | `HandleCors` | Global | Answers [cross-origin requests](routing.md#cors) to your API. |
 | `SpoofMethods` | Global | Lets [HTML forms](routing.md#form-method-spoofing) send `PUT`, `PATCH`, and `DELETE` requests. |
@@ -317,6 +319,37 @@ If your application also serves other hosts, list them. The list replaces the de
     middleware.trust_hosts(["example.com", "*.example.com", "example.org"]);
 })
 ```
+
+<a name="security-headers"></a>
+### Security headers
+
+Browsers have a few behaviors that other sites can turn against your users. Another site could show one of your pages inside a hidden frame on its own page, and trick your users into clicking buttons they can't see. A browser could also guess that a file a user uploaded is a script, and run it, even though you sent it as plain text. So Laravel adds two headers to every response, including error pages and files from `public/`:
+
+| Header | What it does |
+| --- | --- |
+| `X-Frame-Options: SAMEORIGIN` | Lets only your own pages show your pages in a frame. |
+| `X-Content-Type-Options: nosniff` | Makes browsers use the `Content-Type` you send instead of guessing one. |
+
+If a response already has one of these headers, Laravel keeps the response's value.
+
+Sometimes a page needs to appear inside other sites, such as an embeddable widget. `SecurityHeaders` is global middleware, so a route can't exclude it. Instead, move it into the `web` group in `src/app.rs`, then exclude it from the widget's route with `without_middleware`:
+
+```rust
+use laravel::http::middleware::SecurityHeaders;
+
+.with_middleware(|middleware, _| {
+    middleware.remove::<SecurityHeaders>().web(|web| {
+        web.prepend(SecurityHeaders);
+    });
+})
+```
+
+```rust
+// src/routes/web.rs
+route.get("/widget", widget::show).without_middleware::<SecurityHeaders>();
+```
+
+Once you've moved `SecurityHeaders` this way, only routes in the `web` group get the headers. Your API routes, files from `public/`, and `404` pages for URIs that match no route go without them. If you'd like your API routes to keep the headers, add `SecurityHeaders` to the `api` group too.
 
 <a name="limits"></a>
 ## Limits

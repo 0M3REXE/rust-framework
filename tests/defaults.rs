@@ -25,6 +25,9 @@ fn app_with(env: &[(&str, &str)], configure: impl FnOnce(&mut laravel::config::C
         .with_routing(|routing, _| {
             routing.routes(|route: &mut Router| {
                 route.get("/", || async { "home" });
+                route.get("/unframeable", || async {
+                    Response::new("never framed").with_header("x-frame-options", "DENY")
+                });
                 route.delete("/posts/1", || async { "deleted" });
                 route.post("/posts/1", || async { "posted" });
                 route.post("/echo", |Json(body): Json<Value>| async move { Json(body) });
@@ -81,6 +84,30 @@ async fn requests_for_other_hosts_are_rejected() {
         .header("accept", "application/json")
         .await
         .assert_json(json!({ "message": "Bad request." }));
+}
+
+#[tokio::test]
+async fn every_response_carries_the_security_headers() {
+    let app = app(PRODUCTION);
+
+    for response in [
+        app.get("/").await,
+        app.get("/missing").await,
+        app.get("/").header("host", "evil.com").await,
+    ] {
+        response
+            .assert_header("x-frame-options", "SAMEORIGIN")
+            .assert_header("x-content-type-options", "nosniff");
+    }
+}
+
+#[tokio::test]
+async fn a_responses_own_frame_header_wins() {
+    app(&[])
+        .get("/unframeable")
+        .await
+        .assert_header("x-frame-options", "DENY")
+        .assert_header("x-content-type-options", "nosniff");
 }
 
 #[tokio::test]
