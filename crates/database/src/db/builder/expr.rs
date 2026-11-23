@@ -834,7 +834,13 @@ impl Expr {
     /// A scalar `value` matches an equal value, or an array that has an element equal to it. An
     /// array `value` matches when the JSON value contains every one of its elements. Negate the
     /// condition with `!`. When the path is missing or NULL, the condition doesn't match, so its
-    /// negation does.
+    /// negation does. On PostgreSQL, MySQL, and MariaDB, `value` may also be a JSON object,
+    /// matching any JSON object that contains all of its key-value pairs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error on SQLite when the query runs if `value` is a JSON object or an array
+    /// containing objects or arrays.
     ///
     /// ```
     /// use laravel::db::{self, col};

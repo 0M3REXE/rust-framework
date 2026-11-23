@@ -1484,18 +1484,50 @@ async fn json_checks() -> laravel::Result<()> {
             .is_empty()
     );
     assert_eq!(
-        names(col("options->languages").json_contains(Vec::<&str>::new()) & col("options->languages").json_has_key())
-            .await?,
+        names(col("options->languages").json_contains(Vec::<&str>::new())).await?,
         ["Ada", "Bo", "Cy"]
+    );
+    assert_eq!(
+        names(!col("options->languages").json_contains(Vec::<&str>::new())).await?,
+        ["Di"]
     );
     assert_eq!(
         names(!col("options->languages").json_contains("en")).await?,
         ["Bo", "Cy", "Di"]
     );
     assert_eq!(names(col("options->size").json_contains(2)).await?, ["Bo"]);
+    let dark = col("options").json_contains(json!({ "theme": "dark" }));
+    let nested = col("options").json_contains(json!({ "languages": ["fr"] }));
+    if db::default_connection()?.driver() == Driver::Sqlite {
+        for condition in [dark, nested] {
+            assert_eq!(
+                users().filter(condition).count().await.unwrap_err().to_string(),
+                "`json_contains` on SQLite checks only scalars and arrays of scalars"
+            );
+        }
+    } else {
+        assert_eq!(names(dark).await?, ["Cy"]);
+        assert_eq!(names(nested).await?, ["Bo"]);
+    }
     assert_eq!(names(col("options->theme").json_has_key()).await?, ["Ada", "Cy", "Di"]);
     assert_eq!(names(!col("options->theme").json_has_key()).await?, ["Bo"]);
     assert_eq!(names(col("options->languages[1]").json_has_key()).await?, ["Ada"]);
+    assert_eq!(names(col("options->theme").is_null()).await?, ["Ada", "Bo"]);
+    assert_eq!(names(col("options->theme").eq(None::<&str>)).await?, ["Ada", "Bo"]);
+    assert_eq!(names(!col("options->theme").is_null()).await?, ["Cy", "Di"]);
+    assert_eq!(names(col("options->theme").like("DARK")).await?, ["Cy"]);
+    assert_eq!(
+        names(col("options->theme").like_case_sensitive("DARK")).await?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        names(col("options->theme").is_distinct_from(None::<&str>)).await?,
+        ["Cy", "Di"]
+    );
+    assert_eq!(
+        names(!col("options->theme").is_distinct_from(None::<&str>)).await?,
+        ["Ada", "Bo"]
+    );
     assert_eq!(
         names(col("options->languages").json_length().ge(1)).await?,
         ["Ada", "Bo"]
@@ -1521,6 +1553,12 @@ async fn json_checks() -> laravel::Result<()> {
     );
 
     Ok(())
+}
+
+#[derive(Debug, PartialEq, db::FromRow)]
+struct PostsCount {
+    name: String,
+    posts_count: i64,
 }
 
 async fn joins_and_unions() -> laravel::Result<()> {
@@ -1569,6 +1607,29 @@ async fn joins_and_unions() -> laravel::Result<()> {
         .pluck::<i64>("posts_count")
         .await?;
     assert_eq!(counts, [2, 1, 0, 0, 0]);
+    let counted: Vec<PostsCount> = db::table("qb_users")
+        .add_select([posts()
+            .select([col("*").count()])
+            .filter(col("qb_posts.user_id").eq(col("qb_users.id")))
+            .alias("posts_count")])
+        .order_by("id")
+        .limit(2)
+        .get()
+        .await?;
+    let names: Vec<String> = db::table("qb_users").order_by("id").limit(2).pluck("name").await?;
+    assert_eq!(
+        counted,
+        [
+            PostsCount {
+                name: names[0].clone(),
+                posts_count: 2
+            },
+            PostsCount {
+                name: names[1].clone(),
+                posts_count: 1
+            },
+        ]
+    );
     let authors = db::table("qb_users")
         .filter(col("id").is_in(db::table("qb_posts").select(["user_id"])))
         .pluck::<String>("name")

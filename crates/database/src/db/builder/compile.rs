@@ -194,7 +194,7 @@ impl Compiler<'_> {
                 self.union_member(|compiler| compiler.select(&union.query))?;
             }
         }
-        self.order_by(&query.order_by)?;
+        self.order_by(&query.order_by, !query.unions.is_empty())?;
         self.limit_offset(query.limit, query.offset);
         if let Some(lock) = query.lock {
             self.lock(lock);
@@ -259,7 +259,10 @@ impl Compiler<'_> {
 
     /// A row without a vector has no distance, so it sorts after every row that has one, in both
     /// directions. MariaDB sorts NULL first in ascending order, so it orders by `is null` first.
-    fn order_by(&mut self, orders: &[Order]) -> Result<()> {
+    ///
+    /// A union's ordering sorts the combined rows, which have no table, so a column such as a model's
+    /// `"posts"."id"` loses its table there.
+    fn order_by(&mut self, orders: &[Order], union: bool) -> Result<()> {
         for (index, order) in orders.iter().enumerate() {
             self.sql.push_str(if index == 0 { " order by " } else { ", " });
             let distance = matches!(order.expr.0, ExprKind::CosineDistance(..));
@@ -267,7 +270,13 @@ impl Compiler<'_> {
                 self.expr(&order.expr)?;
                 self.sql.push_str(" is null, ");
             }
-            self.expr(&order.expr)?;
+            match &order.expr.0 {
+                ExprKind::Column(column) if union => self.column_name(&ColumnRef {
+                    qualifiers: Vec::new(),
+                    name: column.name.clone(),
+                }),
+                _ => self.expr(&order.expr)?,
+            }
             self.sql.push_str(match order.direction {
                 Direction::Asc => " asc",
                 Direction::Desc => " desc",
@@ -437,6 +446,20 @@ impl Compiler<'_> {
     }
 
     fn is_null(&mut self, expr: &Expr, negated: bool) -> Result<()> {
+        // MySQL's `json_unquote` reads JSON null as the text `null`, so the path's type tells.
+        if let (Driver::MySql | Driver::MariaDb, ExprKind::Json(_)) = (self.driver, &expr.0) {
+            let (missing, connective, json_null) = if negated {
+                ("is not null", "and", "<>")
+            } else {
+                ("is null", "or", "=")
+            };
+            self.sql.push_str("(json_extract(");
+            self.json_document_and_path(expr)?;
+            let _ = write!(self.sql, ") {missing} {connective} json_type(json_extract(");
+            self.json_document_and_path(expr)?;
+            let _ = write!(self.sql, ")) {json_null} 'NULL')");
+            return Ok(());
+        }
         self.expr(expr)?;
         self.sql.push_str(if negated { " is not null" } else { " is null" });
 
@@ -445,6 +468,9 @@ impl Compiler<'_> {
 
     /// A null-safe comparison. MySQL has only the null-safe equality `<=>`, so it negates that...
     fn distinct(&mut self, left: &Expr, right: &Expr, negated: bool) -> Result<()> {
+        if matches!(&right.0, ExprKind::Value(value) if value.is_null()) || matches!(right.0, ExprKind::Null) {
+            return self.is_null(left, !negated);
+        }
         let mysql = matches!(self.driver, Driver::MySql | Driver::MariaDb);
         if mysql && !negated {
             self.sql.push_str("not (");
@@ -512,6 +538,10 @@ impl Compiler<'_> {
             }
             Driver::MySql | Driver::MariaDb => {
                 self.expr(expr)?;
+                // A JSON path reads as binary text, which would compare case.
+                if case == Case::Insensitive && matches!(expr.0, ExprKind::Json(_)) {
+                    self.sql.push_str(" collate utf8mb4_unicode_ci");
+                }
                 let _ = write!(self.sql, "{not} like ");
                 self.expr(pattern)?;
                 if case == Case::Sensitive {
@@ -684,7 +714,7 @@ impl Compiler<'_> {
                     self.separator(index, ", ");
                     self.expr(expr)?;
                 }
-                self.order_by(order)?;
+                self.order_by(order, false)?;
                 self.sql.push(')');
             }
             ExprKind::Raw(raw) => self.raw(raw)?,
@@ -914,8 +944,18 @@ impl Compiler<'_> {
                     serde_json::Value::Array(elements) => elements,
                     element => vec![element],
                 };
+                let elements = elements
+                    .into_iter()
+                    .map(json_each_value)
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| {
+                        crate::error::fail("`json_contains` on SQLite checks only scalars and arrays of scalars")
+                    })?;
+                // Every array contains an empty list, and nothing else does.
                 if elements.is_empty() {
-                    self.sql.push_str("1 = 1");
+                    self.sql.push_str("json_type(");
+                    self.json_document_and_path(expr)?;
+                    self.sql.push_str(") is 'array'");
                     return Ok(());
                 }
                 let parenthesized = elements.len() > 1 && group == Group::Or;
@@ -931,7 +971,7 @@ impl Compiler<'_> {
                     self.sql.push('.');
                     self.identifier("value");
                     self.sql.push_str(" is ");
-                    self.bind(json_each_value(element));
+                    self.bind(element);
                     self.sql.push(')');
                 }
                 if parenthesized {
@@ -1485,9 +1525,10 @@ fn column_json_path(expr: &Expr) -> &[JsonKey] {
     }
 }
 
-/// An element as SQLite's `json_each` reports it: scalars as SQL values, and arrays and objects as JSON text.
-fn json_each_value(element: serde_json::Value) -> Value<'static> {
-    match element {
+/// A scalar as SQLite's `json_each` reports it. It reports an object or array as JSON text, which
+/// says nothing about containment, so those have none.
+fn json_each_value(element: serde_json::Value) -> Option<Value<'static>> {
+    Some(match element {
         serde_json::Value::Null => Value::Text(None),
         serde_json::Value::Bool(value) => Value::Boolean(Some(value)),
         serde_json::Value::Number(number) => match number.as_i64() {
@@ -1495,8 +1536,8 @@ fn json_each_value(element: serde_json::Value) -> Value<'static> {
             None => Value::Double(number.as_f64()),
         },
         serde_json::Value::String(text) => Value::Text(Some(text.into())),
-        json => Value::Text(Some(json.to_string().into())),
-    }
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => return None,
+    })
 }
 
 /// A `like` pattern as a `glob` pattern: `%` becomes `*`, `_` becomes `?`, and `*`, `?`, and `[`

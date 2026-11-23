@@ -46,9 +46,13 @@ mod database_options;
 #[cfg(feature = "database-sqlite")]
 mod database_queries;
 #[cfg(feature = "database-sqlite")]
+mod database_query_aggregates;
+#[cfg(feature = "database-sqlite")]
 mod database_query_builder;
 #[cfg(feature = "database-sqlite")]
 mod database_schema;
+#[cfg(feature = "database-sqlite")]
+mod database_writes;
 mod defaults;
 mod errors;
 mod event_fakes;
@@ -87,6 +91,8 @@ mod model_filters;
 mod model_lifecycle;
 #[cfg(feature = "database-sqlite")]
 mod model_morphs;
+#[cfg(feature = "database-sqlite")]
+mod model_queries;
 #[cfg(feature = "database-sqlite")]
 mod model_relations;
 #[cfg(feature = "database-sqlite")]

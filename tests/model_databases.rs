@@ -878,9 +878,40 @@ async fn sometimes_fields_fill_only_what_the_request_sends(app: Application) -> 
     Ok(())
 }
 
+/// A union's result has only its own column names, so a typed column orders it by name alone, as
+/// Laravel Classic's `orderBy('points')` does.
+async fn a_union_of_model_queries_orders_by_a_typed_column(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        create_tables().await?;
+        create!(Team {
+            name: "Red",
+            members: [
+                Member { name: "Cy", points: 5 },
+                Member { name: "Ann", points: 3 },
+                Member { name: "Bob", points: 4 },
+                Member { name: "Dee", points: 0 },
+            ],
+        })
+        .await?;
+
+        let low = Member::query().filter(Member::points.lt(1));
+        let members = Member::query()
+            .filter(Member::points.ge(4))
+            .union(low)
+            .order_by(Member::points.desc())
+            .get()
+            .await?;
+
+        assert_eq!(names(&members), ["Cy", "Bob", "Dee"]);
+        Ok(())
+    })
+    .await
+}
+
 on_each_database! {
     models_write_and_load_relations => "omega_models",
     sometimes_fields_fill_only_what_the_request_sends => "omega_model_sometimes",
     query_updates_and_doesnt_have_where => "omega_model_queries",
     aggregates_and_count_filters => "omega_model_aggregates",
+    a_union_of_model_queries_orders_by_a_typed_column => "omega_model_union_order",
 }

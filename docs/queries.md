@@ -370,6 +370,12 @@ let posts = db::table("posts").select([col("*").count()]).filter(col("posts.user
 let users = db::table("users").select(("name", posts.alias("posts_count")));
 ```
 
+If you want to keep all of the table's columns and append the subquery as an extra column, pass the subquery to `add_select`:
+
+```rust
+let users = db::table("users").add_select([posts.alias("posts_count")]);
+```
+
 `db::exists` matches rows for which a subquery returns at least one row, and you may reference the outer query's columns with `col`. For example, this query retrieves every user who has placed at least one order:
 
 ```rust
@@ -398,6 +404,8 @@ db::table("users").filter(col("options->languages").json_contains(["en", "de"]))
 db::table("users").filter(!col("options->theme").json_has_key());
 db::table("users").filter(col("options->languages").json_length().gt(1));
 ```
+
+On PostgreSQL, MySQL, and MariaDB, `json_contains` can also match partial JSON objects, such as `col("options").json_contains(json!({ "theme": "dark" }))`. SQLite supports only single values and arrays of values, so passing a JSON object returns an error.
 
 A selected JSON path decodes into a `String` when it holds text. PostgreSQL, MySQL, and MariaDB return extracted JSON numbers and booleans as text, whereas SQLite returns them as numbers (`1` or `0` for booleans), so compare non-text JSON values in a condition rather than selecting them directly.
 
