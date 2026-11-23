@@ -10,6 +10,7 @@ use std::panic::Location;
 use super::Entries;
 use super::create::{CreateBuilder, IntoCreate, IntoRow, PASS_PARENTS};
 use super::lifecycle::{Deleted, Draft, fire};
+use super::many_to_many::runs;
 use super::query::{__query, key_is, query_of, table_of};
 use super::update::Updates;
 use super::{Column, ColumnsOf, Model};
@@ -737,7 +738,10 @@ pub fn __insert<M: Model, V: IntoRow<M>>(
     let rows = rows_of(rows, location);
     async move {
         let rows = values_of(rows, "insert").await?;
-        table_of::<M>().called_at(location).insert(rows).await
+        in_runs(table_of::<M>().called_at(location), rows, |table, rows| {
+            table.insert(rows)
+        })
+        .await
     }
 }
 
@@ -754,11 +758,35 @@ pub fn __upsert<M: Model, V: IntoRow<M>>(
     let updates = updates.names();
     async move {
         let rows = values_of(rows, "upsert").await?;
-        table_of::<M>()
-            .called_at(location)
-            .upsert(rows, unique_by, updates)
-            .await
+        in_runs(table_of::<M>().called_at(location), rows, |table, rows| {
+            table.upsert(rows, unique_by.clone(), updates.clone())
+        })
+        .await
     }
+}
+
+/// Writes each run of consecutive rows that set the same columns with one statement, so a column
+/// that a row leaves out gets its database default, which SQLite's multi-row `VALUES` can't ask
+/// for with `DEFAULT`. Several runs share a transaction, so the rows still insert all or none.
+async fn in_runs<W, F>(table: Builder, rows: Vec<Values>, write: W) -> Result<u64>
+where
+    W: Fn(&Builder, Vec<Values>) -> F + Send,
+    F: Future<Output = Result<u64>> + Send,
+{
+    let mut runs = runs(rows);
+    if runs.len() <= 1 {
+        return write(&table, runs.pop().unwrap_or_default()).await;
+    }
+    let connection = table.on.connection()?;
+    connection
+        .transaction(async move |_| {
+            let mut written = 0;
+            for run in runs {
+                written += write(&table, run).await?;
+            }
+            Ok(written)
+        })
+        .await
 }
 
 fn rows_of<M: Model, V: IntoRow<M>>(

@@ -878,6 +878,89 @@ async fn sometimes_fields_fill_only_what_the_request_sends(app: Application) -> 
     Ok(())
 }
 
+/// Rows that leave out different defaulted columns still insert in one call, and each left-out
+/// column gets its database default.
+async fn rows_that_set_different_columns_insert_and_upsert(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        create_tables().await?;
+        let red = create!(Team { name: "Red" }).await?;
+        let team_uuid = red.uuid;
+
+        let inserted = Member::insert(row!([
+            Member {
+                team_uuid,
+                name: "Ann",
+                points: 3
+            },
+            Member { team_uuid, name: "Bob" },
+            Member {
+                team_uuid,
+                name: "Cy",
+                points: 5
+            },
+        ]))
+        .await?;
+        assert_eq!(inserted, 3);
+        let members = Member::query().order_by(Member::id).get().await?;
+        let stored: Vec<(&str, i64)> = members
+            .iter()
+            .map(|member| (member.name.as_str(), member.points))
+            .collect();
+        assert_eq!(stored, [("Ann", 3), ("Bob", 0), ("Cy", 5)]);
+
+        let bob = members[1].id;
+        Member::upsert(
+            row!([
+                Member {
+                    id: bob,
+                    team_uuid,
+                    name: "Robert",
+                    points: 9
+                },
+                Member { team_uuid, name: "Dee" },
+            ]),
+            [Member::id],
+            [Member::name],
+        )
+        .await?;
+        let stored: Vec<(String, i64)> = Member::query()
+            .order_by(Member::id)
+            .get()
+            .await?
+            .into_iter()
+            .map(|member| (member.name, member.points))
+            .collect();
+        assert_eq!(
+            stored,
+            [
+                ("Ann".to_owned(), 3),
+                ("Robert".to_owned(), 0),
+                ("Cy".to_owned(), 5),
+                ("Dee".to_owned(), 0),
+            ]
+        );
+
+        let duplicate = Member::insert(row!([
+            Member {
+                team_uuid,
+                name: "Eve",
+                points: 1
+            },
+            Member {
+                id: bob,
+                team_uuid,
+                name: "Bob again"
+            },
+        ]))
+        .await;
+        assert!(duplicate.is_err(), "the second statement violates the primary key");
+        assert_eq!(Member::query().count().await?, 4, "the first statement rolled back");
+
+        Ok(())
+    })
+    .await
+}
+
 /// A union's result has only its own column names, so a typed column orders it by name alone, as
 /// Laravel Classic's `orderBy('points')` does.
 async fn a_union_of_model_queries_orders_by_a_typed_column(app: Application) -> laravel::Result<()> {
@@ -914,4 +997,5 @@ on_each_database! {
     query_updates_and_doesnt_have_where => "omega_model_queries",
     aggregates_and_count_filters => "omega_model_aggregates",
     a_union_of_model_queries_orders_by_a_typed_column => "omega_model_union_order",
+    rows_that_set_different_columns_insert_and_upsert => "omega_model_insert_columns",
 }

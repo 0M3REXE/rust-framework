@@ -772,6 +772,22 @@ let inserted = User::insert(row!([
 
 `insert` still sets timestamps and hashes `PasswordHash` columns automatically. `row!` verifies required columns at compile time, while fill structs are validated before the statement executes.
 
+Each row may leave out a different set of optional columns. For example, when importing posts, some rows might set `votes` and others might leave it out:
+
+```rust
+use laravel::model::row;
+
+use crate::models::Post;
+
+let inserted = Post::insert(row!([
+    Post { user_id: 1, title: "Hello", votes: 3 },
+    Post { user_id: 1, title: "World" },
+]))
+.await?;
+```
+
+The second post gets the database default for `votes`, just as it would from `create!`. Laravel writes each run of rows that set the same columns with its own statement, inside one transaction, so the rows are still inserted all together or not at all.
+
 <a name="upserts"></a>
 When some incoming rows may already exist, use `upsert` to insert new rows and update existing ones in a single statement. Pass the rows, the unique columns that identify existing records, and the columns to update on conflict (using an array for columns of the same type, or a tuple such as `(User::name, User::email_verified_at)` for mixed types):
 
@@ -792,8 +808,8 @@ Because `insert` and `upsert` write rows without hydrating models, they do not r
 | --- | --- | --- | --- |
 | `create!(Post { .. })` | `creating` and `Created` | One insert, plus any nested related models | The `Post` |
 | `create!([..])` and a query's `create_many` | `creating` and `Created` for each row | One per row inside a transaction | `Vec<Post>` |
-| `Post::insert(rows)` | None | One | Number of rows inserted |
-| `Post::upsert(rows, unique_by, updates)` | None | One | Number of rows inserted or updated (MySQL counts each updated row as two) |
+| `Post::insert(rows)` | None | One per run of rows that set the same columns | Number of rows inserted |
+| `Post::upsert(rows, unique_by, updates)` | None | One per run of rows that set the same columns | Number of rows inserted or updated (MySQL counts each updated row as two) |
 
 All four forms manage `created_at` and `updated_at` automatically, and `upsert` refreshes `updated_at` on any updated rows.
 
