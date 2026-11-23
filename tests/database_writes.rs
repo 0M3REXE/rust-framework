@@ -1,6 +1,6 @@
 use crate::support::on_each_database;
 use laravel::config::database::ConnectionConfig;
-use laravel::db;
+use laravel::db::{self, col, values};
 use laravel::testing::prelude::*;
 
 fn app(connection: ConnectionConfig) -> Application {
@@ -66,6 +66,49 @@ async fn a_locked_aggregate_counts_grouped_and_distinct_rows(app: Application) -
     .await
 }
 
+/// PostgreSQL and SQLite let an upsert's update read the table through its alias, as Laravel
+/// Classic does. MySQL has no alias on an insert's table.
+async fn upserts_read_the_tables_alias(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        let connection = db::default_connection()?;
+        connection.schema().drop_if_exists("page_views").await?;
+        connection
+            .schema()
+            .create("page_views", |table| {
+                table.string("path").primary();
+                table.integer("views");
+            })
+            .await?;
+        let record = |views: i64| {
+            db::table("page_views as pv").upsert(
+                [
+                    values! { path: "/", views: views },
+                    values! { path: "/about", views: views },
+                ],
+                ["path"],
+                values! { views: col("pv.views") + db::excluded("views") },
+            )
+        };
+        let inserted = record(2).await;
+        if matches!(connection.driver(), db::Driver::MySql | db::Driver::MariaDb) {
+            assert!(inserted.is_err(), "MySQL has no alias on an insert's table");
+            return Ok(());
+        }
+        inserted?;
+        record(3).await?;
+        let views: Vec<(String, i64)> = db::table("page_views")
+            .select(["path", "views"])
+            .order_by("path")
+            .get()
+            .await?;
+        assert_eq!(views, [("/".to_owned(), 5), ("/about".to_owned(), 5)]);
+
+        Ok(())
+    })
+    .await
+}
+
 on_each_database! {
     a_locked_aggregate_counts_grouped_and_distinct_rows => "omega_writes_locked_aggregate",
+    upserts_read_the_tables_alias => "omega_writes_upsert_alias",
 }
