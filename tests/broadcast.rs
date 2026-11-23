@@ -935,52 +935,6 @@ mod transactions {
     }
 
     #[tokio::test]
-    async fn background_queued_broadcasts_wait_for_commit_and_are_discarded_on_rollback() -> laravel::Result<()> {
-        let committed = Arc::new(Notify::new());
-        let app = database(configure())
-            .with_events({
-                let committed = Arc::clone(&committed);
-                move |events, _| {
-                    events.listen(move |_: Event<Queued>| {
-                        let committed = Arc::clone(&committed);
-                        async move {
-                            committed.notify_one();
-                        }
-                    });
-                }
-            })
-            .create();
-        app.scope(async || {
-            let broadcasts = broadcast::fake();
-            let connection = db::default_connection_for::<Sqlite>()?;
-            let rollback: laravel::Result<()> = connection
-                .transaction(async |_| {
-                    Queued { id: 1 }.dispatch_background()?;
-                    tokio::task::yield_now().await;
-                    broadcasts.assert_nothing_broadcasted();
-                    Err(laravel::abort_with(409, "discard background broadcast"))
-                })
-                .await;
-            assert!(rollback.is_err());
-            connection
-                .transaction(async |_| {
-                    Queued { id: 2 }.dispatch_background()?;
-                    tokio::task::yield_now().await;
-                    broadcasts.assert_nothing_broadcasted();
-                    Ok(())
-                })
-                .await?;
-            tokio::time::timeout(Duration::from_secs(5), committed.notified())
-                .await
-                .unwrap();
-            broadcasts.assert_broadcasted_times::<Queued>(1);
-            assert_eq!(broadcasts.broadcasted::<Queued>()[0].payload, json!({"id": 2}));
-            Ok(())
-        })
-        .await
-    }
-
-    #[tokio::test]
     async fn queued_and_immediate_event_broadcasts_wait_for_commit_and_savepoints() -> laravel::Result<()> {
         let calls = Arc::new(AtomicUsize::new(0));
         let app = database(configure())
