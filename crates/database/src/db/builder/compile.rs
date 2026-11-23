@@ -1322,7 +1322,12 @@ impl Compiler<'_> {
             (Conflict::Ignore, Driver::Sqlite) => "insert or ignore into ",
             _ => "insert into ",
         });
-        self.table("insert", table, false)?;
+        // An upsert's update may read the table through its alias, which MySQL can't name...
+        self.table(
+            "insert",
+            table,
+            matches!(self.driver, Driver::Postgres | Driver::Sqlite),
+        )?;
         if columns.is_empty() {
             match self.driver {
                 Driver::Postgres | Driver::Sqlite if rows.len() == 1 => self.sql.push_str(" default values"),
