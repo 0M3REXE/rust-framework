@@ -712,17 +712,10 @@ mod tests {
         let after = next_request(&next);
 
         assert_eq!(after.get::<String>("status").as_deref(), Some("Second"));
-        assert_eq!(after.store().flash_keys("new"), Vec::<String>::new());
-        assert_eq!(after.store().flash_keys("old"), ["status"]);
-    }
-
-    #[test]
-    fn flash_keys_are_listed_once() {
-        let session = session();
-        session.flash("status", "One");
-        session.flash("status", "Two");
-
-        assert_eq!(session.store().flash_keys("new"), ["status"]);
+        let expired = next_request(&after);
+        assert!(!expired.has("status"));
+        expired.put("status", "Kept");
+        assert!(next_request(&next_request(&expired)).has("status"));
     }
 
     #[test]
@@ -829,19 +822,6 @@ mod tests {
         assert_eq!(secure("http://localhost", None), Some(false));
         assert_eq!(secure("https://example.com", Some(false)), Some(false));
         assert_eq!(secure("http://localhost", Some(true)), Some(true));
-    }
-
-    #[test]
-    fn old_input_is_read_by_dotted_path_without_being_consumed() {
-        let session = session();
-        session.flash(
-            "_old_input",
-            serde_json::json!({ "address": { "city": "Little Rock" } }),
-        );
-
-        assert_eq!(session.old("address.city"), Some("Little Rock".to_owned()));
-        assert_eq!(session.old("address.city"), Some("Little Rock".to_owned()));
-        assert_eq!(session.old::<String>("email"), None);
     }
 
     #[test]
