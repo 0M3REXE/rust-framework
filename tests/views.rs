@@ -234,9 +234,10 @@ async fn misspelled_variables_are_errors_but_may_be_checked() {
         "undefined",
         &[
             ("resources/views/typo.html", "{{ nmae }}"),
+            ("resources/views/reach.html", "{% if user.name %}x{% endif %}"),
             (
                 "resources/views/check.html",
-                "{% if user %}{{ user }}{% else %}Guest{% endif %}",
+                "{% if user is defined %}{{ user.name }}{% else %}Guest{% endif %}|{% if user %}Hi{% endif %}",
             ),
         ],
     );
@@ -245,23 +246,15 @@ async fn misspelled_variables_are_errors_but_may_be_checked() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("undefined"), "{error}");
+    assert!(render(&root, view("reach", ())).await.is_err());
 
-    assert_eq!(render(&root, view("check", ())).await.unwrap(), "Guest");
-}
-
-#[tokio::test]
-async fn data_for_scripts_is_json() {
-    let root = root(
-        "json",
-        &[(
-            "resources/views/chart.html",
-            "<div data-points='{{ points|tojson }}'></div>",
-        )],
+    assert_eq!(render(&root, view("check", ())).await.unwrap(), "Guest|");
+    assert_eq!(
+        render(&root, view("check", data! { user => data! { name => "Taylor" } }))
+            .await
+            .unwrap(),
+        "Taylor|Hi"
     );
-
-    let html = render(&root, view("chart", data! { points => [1, 2] })).await.unwrap();
-
-    assert_eq!(html, "<div data-points='[1,2]'></div>");
 }
 
 #[tokio::test]
@@ -943,30 +936,6 @@ async fn tests_see_which_view_rendered_with_what() {
 }
 
 #[tokio::test]
-async fn missing_data_and_includes_work_as_the_docs_say() {
-    let root = root(
-        "docs-claims",
-        &[
-            ("resources/views/partials/header.html", "<h1>{{ heading }}</h1>"),
-            (
-                "resources/views/page.html",
-                r#"{% with heading = "Users" %}{% include "partials.header" %}{% endwith %}{% if user is defined %}{{ user.name }}{% else %}Guest{% endif %}"#,
-            ),
-            ("resources/views/reach.html", "{% if user.name %}x{% endif %}"),
-        ],
-    );
-
-    assert_eq!(render(&root, view("page", ())).await.unwrap(), "<h1>Users</h1>Guest");
-    assert_eq!(
-        render(&root, view("page", data! { user => data! { name => "Taylor" } }))
-            .await
-            .unwrap(),
-        "<h1>Users</h1>Taylor"
-    );
-    assert!(render(&root, view("reach", ())).await.is_err());
-}
-
-#[tokio::test]
 async fn markup_is_displayed_as_it_is() {
     let root = root(
         "markup",
@@ -1104,6 +1073,11 @@ async fn the_template_guide_is_accurate() {
             "<ul>\n    <li>1</li>\n</ul>",
         ),
         ("raw", "{% raw %}{{ kept }}{% endraw %}", "{{ kept }}"),
+        (
+            "tojson",
+            "<div data-points='{{ orders|tojson }}'></div>",
+            "<div data-points='[1,2,3]'></div>",
+        ),
         (
             "ignore_missing",
             r#"a{% include "partials.promo" ignore missing %}b"#,
