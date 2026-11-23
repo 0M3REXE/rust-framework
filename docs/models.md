@@ -5,14 +5,17 @@
     - [Table and column names](#table-and-column-names)
     - [Primary keys](#primary-keys)
     - [Timestamps](#timestamps)
-    - [Column types of your own](#column-types-of-your-own)
+    - [Enum columns](#enum-columns)
     - [Values over several columns](#values-over-several-columns)
 - [Retrieving models](#retrieving-models)
-    - [Comparing models](#comparing-models)
     - [Filtering with typed columns](#filtering-with-typed-columns)
-    - [Ordering results](#ordering-results)
+    - [Aggregates](#aggregates)
+    - [Comparing with subqueries](#comparing-with-subqueries)
+    - [Paginating results](#paginating-results)
     - [Scopes](#scopes)
     - [Chunking and streaming](#chunking-and-streaming)
+    - [Ordering results](#ordering-results)
+    - [Comparing models](#comparing-models)
 - [Creating models](#creating-models)
     - [Fill structs](#fill-structs)
     - [Required columns](#required-columns)
@@ -40,7 +43,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-A model is a Rust struct annotated with `#[model]` representing a database table, where each field maps to a column and each instance represents a row. You query models with the same [query builder](queries.md) used for raw tables, and write them with `create!` and `update!`, which validate column names and types at compile time.
+Laravel includes a built-in object-relational mapper (ORM) for working with your database using typed Rust structs. Each database table has a corresponding model that lets you query, insert, update, and delete records while checking column names, relationships, and types at compile time.
+
+A model is a Rust struct annotated with `#[model]`, where each field maps to a column and each instance represents a row. Models build on the same [query builder](queries.md) used for raw tables, and use the `create!` and `update!` macros to write changes safely.
 
 Before getting started, [configure a database connection](database.md#configuration) and create the model's table with a [migration](migrations.md). Models live in `src/models/`, one file per model, alongside the included `User` model:
 
@@ -95,7 +100,7 @@ pub async fn index() -> laravel::Result<inertia::Response> {
 <a name="declaring-models"></a>
 ## Declaring models
 
-Apply `#[model]` to a struct with named fields. Each field's Rust type determines how its column is read and written. In addition to standard primitives (`i64`, `f64`, `bool`, `String`), fields may use `Json<T>`, `PasswordHash`, `RememberToken`, [`Encrypted<T>`](encryption.md#encrypting-model-columns), `Decimal`, `Uuid`, `Ulid`, `laravel::time` types, or [custom column types](#column-types-of-your-own) such as an `Email` newtype or a `Plan` enum. Wrap nullable columns in `Option<T>`.
+Apply `#[model]` to a struct with named fields. Each field's Rust type determines how its column is read and written. In addition to standard primitives (`i64`, `f64`, `bool`, `String`), fields may use `Json<T>`, `PasswordHash`, `RememberToken`, [`Encrypted<T>`](encryption.md#encrypting-model-columns), `Decimal`, `Uuid`, `Ulid`, `laravel::time` types, or [Rust enums](#enum-columns). Wrap nullable columns in `Option<T>`.
 
 The `#[model]` macro derives `Clone`, `Debug`, and `Serialize` automatically, so you do not need to derive them yourself. Because every column is included when a model is serialized to JSON or an Inertia page, mark sensitive columns with `#[serde(skip)]` (as the default `User` model does for `password` and `remember_token`). Sensitive wrappers like `PasswordHash`, `RememberToken`, and `Encrypted<T>` do not implement `Serialize`, so forgetting `#[serde(skip)]` produces a compile error. Derive `Deserialize` only if you need to deserialize the model back from JSON, such as when storing it in the [cache](cache.md).
 
@@ -106,10 +111,10 @@ Laravel infers table, primary key, and column names by convention, so most model
 
 | Convention | Rule | Override |
 | --- | --- | --- |
+| Connection | The default connection | `#[model(connection = "directory")]` |
 | Table | The struct's name in snake case, made plural: `BlogPost` is `blog_posts`, and `Category` is `categories` | `#[model(table = "people")]` |
 | Key | The `id` field | `#[key]` on another field |
 | Column | The field's name | `#[column("is_admin")]` on the field |
-| Connection | The default connection | `#[model(connection = "directory")]` |
 | Route key | The key | `#[model(route_key = "slug")]` |
 
 ```rust
@@ -126,17 +131,6 @@ pub struct Person {
 }
 ```
 
-To read models from another connection for one query, call `connection` on the query. Each loaded model tracks the connection it came from, so subsequent updates, deletes, `fresh`, and `refresh` run on that connection, along with queries, creates, and eager loads of its relationships unless the related model specifies its own connection:
-
-```rust
-let mut user = User::query().connection("archive").find_or_fail(id).await?;
-
-update!(user { name: "Taylor" }).await?;
-let posts = user.posts().get().await?;
-```
-
-Because `#[model]` stores the connection metadata in a hidden field, constructing a modified copy via struct update syntax requires spreading an existing model (such as `User { name: "Taylor".into(), ..user.clone() }`), which also preserves that model's connection.
-
 `#[model]` generates associated functions and methods such as `query`, `find`, `create`, `update`, and `delete`, so a struct field cannot reuse those names. If a table has a column named `query`, name the Rust field something else and annotate it with `#[column("query")]`.
 
 <a name="primary-keys"></a>
@@ -151,8 +145,6 @@ Laravel determines how new primary keys are generated from the key field's type.
 | `Ulid` | `create` generates a ULID |
 | `String` | Must be provided explicitly when creating the model |
 
-A primary key may also be a [`db::Newtype`](#column-types-of-your-own) wrapping one of these types, such as `CustomerId(i64)`, preventing you from accidentally passing a customer's ID where an order's ID is expected. New keys are generated using the same rule as the wrapped type. In addition to the standard column derives, key newtypes must implement `Eq`, `Hash`, and `Display`.
-
 <a name="timestamps"></a>
 ### Timestamps
 
@@ -160,32 +152,16 @@ If your model defines `created_at` and `updated_at` fields (as `Timestamp` or `O
 
 Model query methods (`update`, `increment`, and `decrement`) also maintain `updated_at`. Bulk `insert` calls and raw [`db::table`](queries.md) queries do not set timestamps automatically, so supply them explicitly when needed.
 
-<a name="column-types-of-your-own"></a>
-### Column types of your own
+<a name="enum-columns"></a>
+### Enum columns
 
-Many columns carry stronger domain meaning than their underlying primitive type. An email address is stored as a string, yet a mailer shouldn't accept a customer's name where an email is expected, and a balance in cents shouldn't be mixed with a vote count. Wrapping those values in dedicated Rust types lets the compiler catch mix-ups while Laravel handles reading and writing the column automatically.
-
-Derive one of three traits depending on how the type maps to your schema:
-
-| Derive | For | The column holds |
-| --- | --- | --- |
-| `db::Newtype` | A struct with one field, such as `Email(String)` or `Cents(i64)` | The field's value, in a column of the field's type |
-| `db::Enum` | An enum without fields, such as `Plan` | The variant's Serde name as text, such as `pro` |
-| `db::Json` | A struct, or an enum with fields, such as `Address` | JSON |
-
-In addition to the database derive, each custom type should derive `Clone`, `Debug`, `Serialize`, and `Deserialize` so the model can be serialized and deserialized cleanly. For example, this `Customer` model uses all three derives:
+To store a Rust enum in a text column, derive `db::Enum` alongside `Clone`, `Debug`, `Serialize`, and `Deserialize`. Laravel stores each variant using its Serde name (such as `"pro"` with `#[serde(rename_all = "snake_case")]`):
 
 ```rust
 // src/models/customer.rs
 use laravel::db;
 use laravel::model::model;
 use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Newtype)]
-pub struct Email(pub String);
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, db::Newtype)]
-pub struct Cents(pub i64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, db::Enum)]
 #[serde(rename_all = "snake_case")]
@@ -194,95 +170,15 @@ pub enum Plan {
     Pro,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Json)]
-pub struct Address {
-    pub city: String,
-    pub country: String,
-}
-
 #[model]
 pub struct Customer {
     pub id: i64,
-    pub email: Email,
-    pub balance: Cents,
-    pub credit: Option<Cents>,
+    pub email: String,
     pub plan: Plan,
-    pub address: Address,
 }
 ```
 
-Define each underlying column in your migration with its matching [schema type](schema.md#column-types): `string` for `email` and `plan`, `big_integer` for `balance` and `credit`, and `json` for `address`. When serialized to JSON or passed to an Inertia page, each field uses its Serde representation: `Email` as `"taylor@laravel.com"`, `Cents` as `1500`, `Plan` as `"pro"`, and `Address` as an object.
-
-[Typed columns](#filtering-with-typed-columns) enforce the custom type in comparisons, so `Customer::balance.ge(Cents(1000))` compiles while `Customer::balance.ge(1000)` does not. Newtypes wrapping `String` also support text comparisons such as `like`, `starts_with`, `ends_with`, and `contains`:
-
-```rust
-use crate::models::{Cents, Customer, Plan};
-
-let customers = Customer::query()
-    .filter(Customer::email.ends_with("@laravel.com") & Customer::plan.eq(Plan::Pro))
-    .filter(Customer::balance.ge(Cents(1000)))
-    .order_by(Customer::balance.desc())
-    .get()
-    .await?;
-```
-
-Custom column types also work seamlessly with `create!`, `update!`, [fill structs](#fill-structs), and [factories](factories.md). Because a bare struct literal inside `create!` creates a [related model](#creating-related-models-together), wrap embedded struct values such as `Address` in parentheses:
-
-```rust
-use laravel::model::{create, update};
-
-use crate::models::{Address, Cents, Customer, Email, Plan};
-
-let mut customer = create!(Customer {
-    email: Email("taylor@laravel.com".into()),
-    balance: Cents(0),
-    plan: Plan::Free,
-    address: (Address { city: "Little Rock".into(), country: "US".into() }),
-})
-.await?;
-
-update!(customer { balance: Cents(1500), plan: Plan::Pro }).await?;
-```
-
-If a numeric newtype implements `Add` and `Sub`, you may also use `+=` and `-=` inside `update!` to increment or decrement the column atomically in the database:
-
-```rust
-use std::ops::Add;
-
-impl Add for Cents {
-    type Output = Self;
-
-    fn add(self, other: Self) -> Self {
-        Self(self.0 + other.0)
-    }
-}
-
-update!(customer { balance += Cents(500) }).await?;
-```
-
-Numeric newtypes also work with relationship aggregates such as [`with_sum`, `with_max`, and `with_min`](model-relationships.md#other-aggregate-functions): `sum` returns the underlying integer sum (for example, `i64`), while `max` and `min` return `Option<Cents>`.
-
-When a custom type should validate its invariant on construction, such as requiring an `@` in `Email`, keep the inner field private and implement `TryFrom<String>`. Adding `#[serde(try_from = "String")]` runs the same validation automatically when deserializing requests:
-
-```rust
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Newtype)]
-#[serde(try_from = "String")]
-pub struct Email(String);
-
-impl TryFrom<String> for Email {
-    type Error = &'static str;
-
-    fn try_from(address: String) -> Result<Self, Self::Error> {
-        if address.contains('@') {
-            Ok(Self(address))
-        } else {
-            Err("expected an email address")
-        }
-    }
-}
-```
-
-A fill struct field of type `Email` will now reject `"taylor"` with `"The email field is invalid."`, and `#[validate(unique(Customer::email))]` works as it does on `String`. Loading existing rows from the database bypasses `TryFrom` since the stored values have already been accepted.
+Enum columns work with typed queries and writes, such as `Customer::plan.eq(Plan::Pro)` and `update!(customer { plan: Plan::Pro })`. To store a struct or an enum with fields in a JSON column instead, derive [`db::Json`](database.md#json-collections-and-identifiers).
 
 <a name="values-over-several-columns"></a>
 ### Values over several columns
@@ -313,7 +209,7 @@ pub struct Order {
 
 By default, Laravel prefixes each embedded column with the model's field name, so `total` maps to `total_amount` and `total_currency`, and `refunded` maps to `refunded_amount` and `refunded_currency`. Pass `#[embed(prefix = "")]` to use the embedded struct's field names without a prefix. The embedded struct should derive `Clone`, `Debug`, `Serialize`, and `Deserialize` alongside `db::Embed`, and each of its fields must be a valid column type.
 
-Passing a single `Money` value populates all of its underlying columns across `create!`, `update!`, [fill structs](#fill-structs), and query updates. As with custom JSON structs, wrap a literal in parentheses inside `create!` so it is not parsed as a nested related model:
+Passing a single `Money` value populates all of its underlying columns across `create!`, `update!`, [fill structs](#fill-structs), and query updates. Wrap a struct literal in parentheses inside `create!` so it is not parsed as a nested related model:
 
 ```rust
 use laravel::model::{create, update};
@@ -325,82 +221,158 @@ let mut order = create!(Order { total: usd(1500), refunded: (Money { amount: 0, 
 update!(order { refunded: usd(500) }).await?;
 ```
 
-`Order::total` exposes a typed column for each embedded field, so you can filter with `Order::total.amount.gt(1000)`, pluck a single column with `pluck(Order::total.currency)`, or compare the whole value with `Order::total.eq(&price)` and `Order::total.ne(&price)`. Updates only write the sub-columns that actually changed, and JSON serialization represents the field as a nested object (such as `"total": { "amount": 1500, "currency": "USD" }`).
+`Order::total` exposes a typed column for each embedded field, allowing you to filter or pluck individual sub-columns, or compare the entire embedded value at once with `eq` and `ne`:
+
+```rust
+let large_orders = Order::query()
+    .filter(Order::total.amount.gt(1000))
+    .get()
+    .await?;
+
+let currencies = Order::query()
+    .pluck(Order::total.currency)
+    .await?;
+
+let price = Money { amount: 1500, currency: "USD".into() };
+
+let matching = Order::query().filter(Order::total.eq(&price)).get().await?;
+let others = Order::query().filter(Order::total.ne(&price)).get().await?;
+```
+
+Updates only write the sub-columns that actually changed, and JSON serialization represents the field as a nested object (such as `"total": { "amount": 1500, "currency": "USD" }`).
 
 <a name="retrieving-models"></a>
 ## Retrieving models
 
-Once you have declared a model and migrated its table, you can fetch records using the model's associated lookup methods:
+Once you have declared a model and migrated its table, you can retrieve all records from the table using `all`:
 
 ```rust
 use crate::models::Post;
 
 let posts = Post::all().await?;
-let post: Option<Post> = Post::find(1).await?;
-let post: Post = Post::find_or_fail(1).await?;
-let posts: Vec<Post> = Post::find_many([1, 2, 3]).await?;
-let post: Option<Post> = Post::first_where(Post::title.eq("Hello")).await?;
 ```
 
-`find`, `find_or_fail`, and `find_many` query by the model's primary key regardless of the column's name. If no matching row exists, `find_or_fail` returns a `ModelNotFound` error, which Laravel automatically converts into a `404` response (rendering ``No query results for model `Post` with the key `1`.`` for JSON clients or a 404 error page for browsers).
-
-For custom filters, ordering, or pagination, begin a query with `Post::query()`. It wraps the [query builder](queries.md) for the model's table, so all query clauses work alongside these model-returning terminal methods:
-
-| Method | Returns |
-| --- | --- |
-| `get()` | `Vec<Post>` |
-| `first()` | `Option<Post>` |
-| `first_or_fail()` | `Post`, or a `ModelNotFound` error |
-| `find(key)` | `Option<Post>` |
-| `find_or_fail(key)` | `Post`, or a `ModelNotFound` error |
-| `find_many(keys)` | `Vec<Post>` |
-| `sole()` | `Post`, or an error unless exactly one row matches |
-| `paginate(per_page)`, `simple_paginate(per_page)`, `cursor_paginate(per_page)` | A [paginated](pagination.md) page of posts |
-
-`first_or_fail` behaves like `find_or_fail` for arbitrary queries: for example, `Post::query().filter(Post::slug.eq(slug)).first_or_fail()` responds with a `404` when no matching post exists (with the JSON message ``No query results for model `Post`.``).
-
-Aggregate methods such as `count` and `exists` work as they do on `db::table`. On a model query, `pluck` and `value` accept a typed column and return its exact Rust type, so `pluck(Post::title)` returns `Vec<String>`:
+For filtering, ordering, limits, or [pagination](pagination.md), begin a query with `Post::query()`, which wraps the [query builder](queries.md) for the model's table, and finish it with `get`:
 
 ```rust
-let published = Post::query().filter(!Post::published_at.is_null()).count().await?;
+let posts = Post::query()
+    .filter(!Post::published_at.is_null())
+    .order_by(Post::published_at.desc())
+    .limit(10)
+    .get()
+    .await?;
+```
 
-let titles = Post::query().order_by(Post::title).pluck(Post::title).await?;
-let title = Post::query().filter(Post::id.eq(1)).value(Post::title).await?;
+To retrieve a single model by its primary key, call `find`, which returns `Option<Post>`:
+
+```rust
+let post: Option<Post> = Post::find(1).await?;
+```
+
+If you'd rather fail with a `404` response when no matching row exists, use `find_or_fail`. It returns a `ModelNotFound` error that Laravel automatically converts into a `404` response (rendering ``No query results for model `Post` with the key `1`.`` for JSON clients or a 404 error page for browsers):
+
+```rust
+use laravel::prelude::*;
+
+use crate::models::Post;
+
+pub async fn show(Params(id): Params<i64>) -> laravel::Result<Json<Post>> {
+    // Returns a 404 response automatically if no post has this ID...
+    let post = Post::find_or_fail(id).await?;
+
+    Ok(Json(post))
+}
+```
+
+When a model's ID comes directly from a route parameter like this, you'll usually let [route model binding](#route-model-binding) load the model and return the `404` for you automatically.
+
+To retrieve multiple models by their primary keys in a single query, pass a list of keys to `find_many`:
+
+```rust
+let posts = Post::find_many([1, 2, 3]).await?;
+```
+
+To retrieve the first model matching a condition, use `first_where`, or chain `first` or `first_or_fail` onto a query. Like `find_or_fail`, `first_or_fail` responds with a `404` when no row matches:
+
+```rust
+let post = Post::first_where(Post::title.eq("Hello")).await?;
+
+let post = Post::query()
+    .filter(Post::votes.gt(100))
+    .order_by(Post::published_at.desc())
+    .first()
+    .await?;
+
+let post = Post::query()
+    .filter(Post::slug.eq(slug))
+    .first_or_fail()
+    .await?;
 ```
 
 When you already have a collection of models and need their primary keys, call `keys()` on the slice or `Vec` to extract them in order:
 
 ```rust
-let users = User::query().order_by(User::name).limit(10).get().await?;
-
-let posts = Post::query().filter(Post::user_id.is_in(users.keys())).get().await?;
-```
-
-Because hydrating a model requires every column, model queries always select all columns and do not expose `select` or `add_select`. To include computed values from related records, such as each post's comment count, use [`with_count` and other relationship aggregates](model-relationships.md#counting-related-rows). To select only a subset of columns into a custom struct, use [`db::table`](queries.md#retrieving-rows) instead.
-
-<a name="comparing-models"></a>
-### Comparing models
-
-To check whether two model instances represent the same database record, such as checking whether a comment's author also wrote the post, call `is` or `is_not`. Loaded `#[belongs_to]` and `#[has_one]` relationships support both methods directly:
-
-```rust
-let post = Post::query()
-    .with(Post::user)
-    .with(Post::comments.with(Comment::user))
-    .find_or_fail(id)
+let users = User::query()
+    .order_by(User::name)
+    .limit(10)
+    .get()
     .await?;
 
-for comment in &post.comments {
-    let from_author = comment.user.is(&post.user);
-}
+let posts = Post::query()
+    .filter(Post::user_id.is_in(users.keys()))
+    .get()
+    .await?;
 ```
 
-`is` compares only the models' primary keys and database connections, so a user loaded from an `archive` connection is not considered equal to a user with the same key on the default connection, while a model whose other columns were updated still matches its original record. If you want value-level comparison across every field (for example in tests), derive `PartialEq` and use `==`. When a `#[belongs_to]` relationship is not loaded, compare the foreign key directly (`post.user_id == user.id`).
+To retrieve a single column's values without hydrating full models, pass a typed column to `pluck` (returning `Vec<T>`) or `value` (returning `Option<T>`). Both infer the column's exact Rust type automatically:
+
+```rust
+let titles = Post::query()
+    .order_by(Post::title)
+    .pluck(Post::title)
+    .await?;
+
+let title = Post::query()
+    .filter(Post::id.eq(1))
+    .value(Post::title)
+    .await?;
+```
+
+> [!NOTE]
+> Because hydrating a model requires every column, model queries always select all columns and do not expose `select` or `add_select`. To include computed values from related records, such as each post's comment count, use [`with_count` and other relationship aggregates](model-relationships.md#counting-related-rows). To select only a subset of columns into a custom struct, use [`db::table`](queries.md#retrieving-rows) instead.
 
 <a name="filtering-with-typed-columns"></a>
 ### Filtering with typed columns
 
-`#[model]` generates a typed column constant for every field on your struct, such as `Post::title`. You may pass typed columns anywhere the query builder expects a column, including `order_by`, `pluck`, and `group_by([Post::user_id])`. Each column provides type-checked comparison methods:
+`#[model]` generates a typed column constant for every field on your struct, such as `Post::title` and `Post::votes`. Each column provides type-checked comparison methods like `eq`, `ne`, `lt`, `gt`, `is_in`, and `is_null`, so comparing a column against the wrong type fails at compile time:
+
+```rust
+let posts = Post::query()
+    .filter(Post::user_id.eq(user.id))
+    .filter(Post::votes.ge(10))
+    .filter(!Post::published_at.is_null())
+    .get()
+    .await?;
+
+let selected = Post::query()
+    .filter(Post::id.is_in([1, 2, 3]))
+    .filter(Post::title.ne("Draft"))
+    .get()
+    .await?;
+```
+
+Each comparison accepts an owned value, a reference, or another column of the same type; `String` columns also accept `&str`, and `Option<T>` columns accept `T`. Combine conditions with `&`, `|`, and `!`:
+
+```rust
+let posts = Post::query()
+    .filter(Post::title.starts_with("Laravel") & Post::votes.ge(10))
+    .filter(Post::updated_at.gt(Post::created_at))
+    .order_by(Post::votes.desc())
+    .get()
+    .await?;
+```
+
+Here are all of the comparison and ordering methods available on typed columns:
 
 | Method | Columns | SQL |
 | --- | --- | --- |
@@ -415,39 +387,7 @@ for comment in &post.comments {
 | `is_today()`, `is_before_today()`, `is_after_today()` | `Timestamp` and `Option<Timestamp>` columns | The column's date `=`, `<`, or `>` today's date in UTC |
 | `asc()`, `desc()` | Every column | An ordering |
 
-Each comparison accepts an owned value, a reference, or another column of the same type; `String` columns also accept `&str`, and `Option<T>` columns accept `T`. Combine conditions with `&`, `|`, and `!`:
-
-```rust
-let posts = Post::query()
-    .filter(Post::title.starts_with("Laravel") & Post::votes.ge(10))
-    .filter(!Post::published_at.is_null())
-    .filter(Post::updated_at.gt(Post::created_at))
-    .order_by(Post::votes.desc())
-    .get()
-    .await?;
-```
-
-<a name="comparing-with-subqueries"></a>
-#### Comparing with subqueries
-
-Sometimes the value you want to compare against lives in another table. For example, you might list the posts written by anyone who has commented on a featured post, or the posts with more votes than the site's average. Rather than loading those values first, pass a `db::table` query that selects one column to `is_in` or to any comparison, and the database runs it as a subquery:
-
-```rust
-use laravel::db::{self, col};
-
-let commented = db::table("comments")
-    .join("posts", col("posts.id").eq(col("comments.post_id")))
-    .filter(col("posts.featured").eq(true))
-    .select(["comments.user_id"]);
-
-let posts = Post::query().filter(Post::user_id.is_in(commented)).get().await?;
-
-let average = db::table("posts").select([col("votes").avg()]);
-
-let popular = Post::query().filter(Post::votes.gt(average)).get().await?;
-```
-
-Because a model query always selects every column, pass a `db::table` query that selects a single column matching the model column's type.
+You may also pass typed columns anywhere the query builder expects a column, including `order_by`, `pluck`, and `group_by([Post::user_id])`.
 
 When you need a SQL condition that typed columns do not model, combine them with `db::raw!`:
 
@@ -460,64 +400,67 @@ let posts = Post::query()
     .await?;
 ```
 
-<a name="ordering-results"></a>
-### Ordering results
+<a name="aggregates"></a>
+### Aggregates
 
-To sort model queries, pass a typed column to `order_by` (ascending by default, or call `.desc()` for descending order). Chaining multiple `order_by` calls adds tie-breakers in order:
+Model queries support the same aggregate methods as [`db::table`](queries.md#aggregates), including `count`, `exists`, `sum`, `avg`, `min`, and `max`:
+
+```rust
+let published = Post::query()
+    .filter(!Post::published_at.is_null())
+    .count()
+    .await?;
+
+let has_drafts = Post::query()
+    .filter(Post::published_at.is_null())
+    .exists()
+    .await?;
+
+let total_votes: Option<i64> = Post::query().sum(Post::votes).await?;
+let average_votes: Option<f64> = Post::query().avg(Post::votes).await?;
+let top_votes: Option<i64> = Post::query().max(Post::votes).await?;
+```
+
+<a name="comparing-with-subqueries"></a>
+### Comparing with subqueries
+
+Sometimes the value you want to compare against lives in another table or requires an aggregate across rows. For example, you might list the posts written by anyone who has commented on a featured post, or the posts with more votes than the site's average. Rather than loading those values first, call `select_column` on a model query to narrow it to a single column or aggregate expression, and pass it to `is_in` or any comparison so the database runs it as a subquery:
+
+```rust
+let commented = Comment::query()
+    .join("posts", Post::id.eq(Comment::post_id))
+    .filter(Post::featured.eq(true))
+    .select_column(Comment::user_id);
+
+let posts = Post::query()
+    .filter(Post::user_id.is_in(commented))
+    .get()
+    .await?;
+
+let average = Post::query().select_column(Post::votes.avg());
+
+let popular = Post::query()
+    .filter(Post::votes.gt(average))
+    .get()
+    .await?;
+```
+
+You may pass any typed column, column aggregate (`count`, `count_distinct`, `sum`, `avg`, `min`, `max`), or `db::table` query selecting a single column.
+
+<a name="paginating-results"></a>
+### Paginating results
+
+When displaying a long list of models, call `paginate` on a model query to return a single page of records along with page links and totals:
 
 ```rust
 let posts = Post::query()
-    .order_by(Post::votes.desc())
-    .order_by(Post::title)
-    .get()
+    .filter(!Post::published_at.is_null())
+    .order_by(Post::published_at.desc())
+    .paginate(15)
     .await?;
 ```
 
-For sorting by a timestamp column, `latest` orders newest first and `oldest` orders oldest first:
-
-```rust
-let posts = Post::query().latest(Post::created_at).limit(10).get().await?;
-```
-
-Sometimes you need to sort rows in a custom domain order rather than alphabetically or numerically. For example, a support queue should display urgent tickets before high-priority tickets, even though `"urgent"` sorts after `"high"` alphabetically:
-
-```rust
-// src/models/ticket.rs
-use laravel::db;
-use laravel::model::model;
-use laravel::time::Timestamp;
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, db::Enum)]
-#[serde(rename_all = "snake_case")]
-pub enum Priority {
-    Low,
-    Medium,
-    High,
-    Urgent,
-}
-
-#[model]
-pub struct Ticket {
-    pub id: i64,
-    pub priority: Priority,
-    pub created_at: Timestamp,
-}
-```
-
-Use `in_order_of` to sort rows according to the position of their column value in a list. Any rows whose value is not in the list appear last:
-
-```rust
-use crate::models::{Priority, Ticket};
-
-let tickets = Ticket::query()
-    .in_order_of(Ticket::priority, [Priority::Urgent, Priority::High])
-    .order_by(Ticket::created_at)
-    .get()
-    .await?;
-```
-
-This query returns urgent tickets first, followed by high-priority tickets, and then low and medium tickets together (ordered oldest first within each group). Because `in_order_of` is type-checked against the column, `[Priority::Urgent]` compiles while `["urgent"]` does not.
+You may also call `simple_paginate` for previous/next pagination without a total count query, or `cursor_paginate` for cursor-based pagination on large datasets. To learn more about rendering pagination links, infinite scroll, and customizing page URLs, check out the [pagination guide](pagination.md).
 
 <a name="scopes"></a>
 ### Scopes
@@ -584,6 +527,84 @@ while let Some(posts) = pages.try_next().await? {
 ```
 
 `lazy_by_id` yields the same paged results one model at a time, and `chunk` paginates using the query's own `order_by` clause. Use `chunk_by_id_desc` or `lazy_by_id_desc` to walk primary keys from highest to lowest. All of these chunked methods eager-load any [relationships](model-relationships.md#eager-loading) requested with `with` for each page. By contrast, `cursor` streams individual rows over a single query and therefore cannot eager-load relationships.
+
+<a name="ordering-results"></a>
+### Ordering results
+
+To sort model queries, pass a typed column to `order_by` (ascending by default, or call `.desc()` for descending order). Chaining multiple `order_by` calls adds tie-breakers in order:
+
+```rust
+let posts = Post::query()
+    .order_by(Post::votes.desc())
+    .order_by(Post::title)
+    .get()
+    .await?;
+```
+
+For sorting by a timestamp column, `latest` orders newest first and `oldest` orders oldest first:
+
+```rust
+let posts = Post::query().latest(Post::created_at).limit(10).get().await?;
+```
+
+Sometimes you need to sort rows in a custom domain order rather than alphabetically or numerically. For example, a support queue should display urgent tickets before high-priority tickets, even though `"urgent"` sorts after `"high"` alphabetically:
+
+```rust
+// src/models/ticket.rs
+use laravel::db;
+use laravel::model::model;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, db::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    Low,
+    Medium,
+    High,
+    Urgent,
+}
+
+#[model]
+pub struct Ticket {
+    pub id: i64,
+    pub priority: Priority,
+    pub created_at: Timestamp,
+}
+```
+
+Use `in_order_of` to sort rows according to the position of their column value in a list. Any rows whose value is not in the list appear last:
+
+```rust
+use crate::models::{Priority, Ticket};
+
+let tickets = Ticket::query()
+    .in_order_of(Ticket::priority, [Priority::Urgent, Priority::High])
+    .order_by(Ticket::created_at)
+    .get()
+    .await?;
+```
+
+This query returns urgent tickets first, followed by high-priority tickets, and then low and medium tickets together (ordered oldest first within each group). Because `in_order_of` is type-checked against the column, `[Priority::Urgent]` compiles while `["urgent"]` does not.
+
+<a name="comparing-models"></a>
+### Comparing models
+
+To check whether two model instances represent the same database record, such as checking whether a comment's author also wrote the post, call `is` or `is_not`. Loaded `#[belongs_to]` and `#[has_one]` relationships support both methods directly:
+
+```rust
+let post = Post::query()
+    .with(Post::user)
+    .with(Post::comments.with(Comment::user))
+    .find_or_fail(id)
+    .await?;
+
+for comment in &post.comments {
+    let from_author = comment.user.is(&post.user);
+}
+```
+
+`is` compares only the models' primary keys and database connections, so a user loaded from an `archive` connection is not considered equal to a user with the same key on the default connection, while a model whose other columns were updated still matches its original record. If you want value-level comparison across every field (for example in tests), derive `PartialEq` and use `==`. When a `#[belongs_to]` relationship is not loaded, compare the foreign key directly (`post.user_id == user.id`).
 
 <a name="creating-models"></a>
 ## Creating models

@@ -49,17 +49,16 @@ use crate::time::{Timestamp, ZonedDateTime};
 /// let condition = User::id.eq("x");
 /// ```
 ///
-/// A comparison or `is_in` also accepts a `db::table` query that selects one column, which runs as
-/// a subquery:
+/// A comparison or `is_in` also accepts a single-column subquery, such as a model query narrowed
+/// with [`Builder::select_column`](crate::db::Builder::select_column) or a `db::table` query:
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {
 /// # use laravel::model::model;
+/// # #[model] pub struct User { pub id: i64, pub active: bool }
 /// # #[model] pub struct Post { pub id: i64, pub user_id: i64, pub votes: i64 }
-/// use laravel::db::{self, col};
-///
-/// let active = db::table("users").filter(col("active").eq(true)).select(["id"]);
-/// let average = db::table("posts").select([col("votes").avg()]);
+/// let active = User::query().filter(User::active.eq(true)).select_column(User::id);
+/// let average = Post::query().select_column(Post::votes.avg());
 ///
 /// let posts = Post::query()
 ///     .filter(Post::user_id.is_in(active) & Post::votes.gt(average))
@@ -239,6 +238,36 @@ impl<M, T> Column<M, T> {
     /// Returns the column as an expression qualified with its table, such as `"users"."email"`.
     pub fn expr(self) -> Expr {
         col(format!("{}.{}", self.table, self.name))
+    }
+
+    /// Counts rows with a non-null value in this column (`COUNT(column)`).
+    pub fn count(self) -> Expr {
+        self.expr().count()
+    }
+
+    /// Counts distinct non-null values in this column (`COUNT(DISTINCT column)`).
+    pub fn count_distinct(self) -> Expr {
+        self.expr().count_distinct()
+    }
+
+    /// Sums the values of this column (`SUM(column)`).
+    pub fn sum(self) -> Expr {
+        self.expr().sum()
+    }
+
+    /// Averages the values of this column (`AVG(column)`).
+    pub fn avg(self) -> Expr {
+        self.expr().avg()
+    }
+
+    /// Returns the smallest value of this column (`MIN(column)`).
+    pub fn min(self) -> Expr {
+        self.expr().min()
+    }
+
+    /// Returns the largest value of this column (`MAX(column)`).
+    pub fn max(self) -> Expr {
+        self.expr().max()
     }
 }
 

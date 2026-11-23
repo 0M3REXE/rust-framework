@@ -368,7 +368,7 @@ struct User {
 }
 ```
 
-To map a column into a single-field wrapper struct, derive `db::Newtype`. The struct then binds and decodes as the value it wraps, so it works as a `FromRow` field and as a [model column](models.md#column-types-of-your-own):
+To map a column into a single-field wrapper struct, derive `db::Newtype`. The struct then binds and decodes as the value it wraps, so it works as a `FromRow` field and as a [model](models.md) column:
 
 ```rust
 use laravel::db;

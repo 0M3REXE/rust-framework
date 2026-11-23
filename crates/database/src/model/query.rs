@@ -12,7 +12,7 @@ use super::Loader;
 use super::relation::load_all;
 use super::{Column, ComparableTo, Model, ModelNotFound, QueryTable, Timestamps};
 use crate::Result;
-use crate::db::{Builder, ColumnName, Condition, Decode, ExprKind, IntoExpr, col};
+use crate::db::{Builder, ColumnName, Condition, Decode, ExprKind, IntoColumn, IntoExpr, col};
 use crate::db::{On, Source, read};
 use crate::pagination::{CursorPaginator, Paginate, Paginator, SimplePaginator};
 
@@ -473,6 +473,21 @@ impl<M: Model> Builder<M> {
             load_all(&loaders, std::slice::from_mut(&mut model), location).await?;
             Ok(model)
         }
+    }
+
+    /// Selects a single column or aggregate expression from this query, returning a table query
+    /// that can be passed to [`Column::is_in`] or any column comparison as a subquery.
+    ///
+    /// ```no_run
+    /// # use laravel::model::model;
+    /// # #[model] pub struct Post { pub id: i64, pub votes: i64 }
+    /// # async fn example() -> laravel::Result<()> {
+    /// let average = Post::query().select_column(Post::votes.avg());
+    /// let popular = Post::query().filter(Post::votes.gt(average)).get().await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn select_column(self, column: impl IntoColumn) -> Builder {
+        self.retyped::<()>().select([column.into_column()])
     }
 
     /// Returns the query that reads the models' rows.

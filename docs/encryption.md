@@ -132,7 +132,7 @@ pub recovery_codes: Option<Encrypted<Vec<String>>>,
 
 A create or an update takes the plain list, as in `update!(user { recovery_codes: codes })`, and the loaded field derefs to it, so `user.recovery_codes.as_ref().map(|codes| codes.len())` counts the codes.
 
-To encrypt a struct of your own, derive [`db::Json`](models.md#column-types-of-your-own) on it, as you would for a JSON column. Here, a project stores the URL and signing secret of a webhook it calls after each deployment:
+To encrypt a struct of your own, derive [`db::Json`](database.md#json-collections-and-identifiers) on it, as you would for a JSON column. Here, a project stores the URL and signing secret of a webhook it calls after each deployment:
 
 ```rust
 use laravel::crypt::Encrypted;

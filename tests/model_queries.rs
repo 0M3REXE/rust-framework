@@ -52,6 +52,23 @@ async fn typed_columns_compare_with_subqueries(app: Application) -> laravel::Res
         let most = db::table("songs").select([db::col("plays").max()]);
         assert_eq!(titles(Song::plays.eq(most)).await?, ["Four"]);
 
+        let quiet_models = Song::query().filter(Song::plays.lt(10)).select_column(Song::id);
+        assert_eq!(titles(Song::id.is_in(quiet_models)).await?, ["One", "Three"]);
+        let average_models = Song::query().select_column(Song::plays.avg());
+        assert_eq!(titles(Song::plays.gt(average_models)).await?, ["Two", "Four"]);
+        let most_models = Song::query().select_column(Song::plays.max());
+        assert_eq!(titles(Song::plays.eq(most_models)).await?, ["Four"]);
+        let least_models = Song::query().select_column(Song::plays.min());
+        assert_eq!(titles(Song::plays.eq(least_models)).await?, ["Three"]);
+        let quiet_sum = Song::query()
+            .filter(Song::plays.lt(10))
+            .select_column(Song::plays.sum());
+        assert_eq!(titles(Song::plays.eq(quiet_sum)).await?, ["One"]);
+        let song_count = Song::query().select_column(Song::id.count());
+        assert_eq!(titles(Song::plays.lt(song_count)).await?, ["Three"]);
+        let distinct_plays = Song::query().select_column(Song::plays.count_distinct());
+        assert_eq!(titles(Song::plays.lt(distinct_plays)).await?, ["Three"]);
+
         Ok(())
     })
     .await
