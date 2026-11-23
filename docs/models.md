@@ -338,7 +338,7 @@ let mut order = create!(Order { total: usd(1500), refunded: (Money { amount: 0, 
 update!(order { refunded: usd(500) }).await?;
 ```
 
-`Order::total` exposes a typed column for each embedded field, so you can filter with `Order::total.amount.gt(1000)`, pluck a single column with `pluck(Order::total.currency)`, or compare the whole value with `Order::total.eq(&price)`. Updates only write the sub-columns that actually changed, and JSON serialization represents the field as a nested object (such as `"total": { "amount": 1500, "currency": "USD" }`).
+`Order::total` exposes a typed column for each embedded field, so you can filter with `Order::total.amount.gt(1000)`, pluck a single column with `pluck(Order::total.currency)`, or compare the whole value with `Order::total.eq(&price)` and `Order::total.ne(&price)`. `ne` matches an order when any of its total's columns differs from `price`. Updates only write the sub-columns that actually changed, and JSON serialization represents the field as a nested object (such as `"total": { "amount": 1500, "currency": "USD" }`).
 
 <a name="retrieving-models"></a>
 ## Retrieving models
