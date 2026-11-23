@@ -693,7 +693,20 @@ db::table("users")
     .await?;
 ```
 
-Because each value is sent as a bound parameter, very large batch inserts can hit your database's parameter limit (65,535 on PostgreSQL and MySQL, and 32,766 on SQLite). Split large batches into smaller chunks across multiple `insert` calls.
+When the rows come from a dynamic collection such as a `Vec`, map each item into `values!` and collect into a `Vec`:
+
+```rust
+let emails = vec!["taylor@example.com", "abigail@example.com", "jess@example.com"];
+
+let rows: Vec<_> = emails
+    .iter()
+    .map(|email| values! { email: *email, subscribed: true })
+    .collect();
+
+db::table("subscribers").insert(rows).await?;
+```
+
+Because each value is sent as a bound parameter, very large batch inserts can hit your database's parameter limit (65,535 on PostgreSQL and MySQL, and 32,766 on SQLite). For large imports, iterate in chunks (such as `emails.chunks(1_000)`) and run a separate `insert` for each chunk.
 
 If the table has an auto-incrementing ID, use `insert_get_id` to insert a row and immediately retrieve its generated key, passing the key column name as the second argument (on MySQL, this must be the table's auto-increment column):
 

@@ -42,7 +42,7 @@ pub async fn database() -> laravel::Result<()> {
 }
 ```
 
-Run it with the `db:seed` command:
+To populate your database using your default seeder, execute the `db:seed` command:
 
 ```shell
 cargo run -- db:seed
@@ -60,10 +60,10 @@ use laravel::model::row;
 
 use crate::models::Role;
 
-/// The roles every user is given one of.
 #[seeder]
 pub async fn roles() -> laravel::Result<()> {
     let roles = ["admin", "editor", "viewer"].map(|name| row!(Role { name }));
+
     Role::upsert(roles, [Role::name], [Role::name]).await?;
 
     Ok(())
@@ -111,7 +111,6 @@ use laravel::db::seeder;
 
 use crate::models::{Post, User};
 
-/// Ten users, each with five published posts.
 #[seeder]
 pub async fn posts() -> laravel::Result<()> {
     User::factory()
@@ -132,7 +131,6 @@ When seeding thousands of rows that you do not need returned as model instances,
 As your seed data grows, split it into focused seeder functions and invoke them in order from your default `database` seeder:
 
 ```rust
-/// Seed the application's database.
 #[seeder(default, without_events)]
 pub async fn database() -> laravel::Result<()> {
     roles().await?;
@@ -151,7 +149,6 @@ use laravel::db::seeder;
 
 use crate::models::{Comment, Post, User};
 
-/// Three hundred comments on the existing posts.
 #[seeder]
 pub async fn comments() -> laravel::Result<()> {
     super::posts().await?;
@@ -159,7 +156,12 @@ pub async fn comments() -> laravel::Result<()> {
     let users = User::all().await?;
     let posts = Post::all().await?;
 
-    Comment::factory().count(300).recycle(&users).recycle(&posts).insert().await?;
+    Comment::factory()
+        .count(300)
+        .recycle(&users)
+        .recycle(&posts)
+        .insert()
+        .await?;
 
     Ok(())
 }
