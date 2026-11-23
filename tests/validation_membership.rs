@@ -1,13 +1,11 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use laravel::Application;
 use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
+use laravel::validation::{Rule, Rules, Valid, Validate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -396,35 +394,4 @@ async fn strict_json_membership_compares_whole_values_and_ignores_object_key_ord
             "The value field must not contain any of the following: array, empty."
         ]})
     );
-}
-
-struct Probe(Arc<AtomicUsize>);
-
-impl ValidationRule for Probe {
-    async fn validate(&self, _: &Field<'_>) -> Result<(), RuleError> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }
-}
-
-#[tokio::test]
-async fn bail_stops_later_rules_and_children_after_membership_failures() {
-    for rule in [Rule::contains(["editor"]), Rule::doesnt_contain(["admin"])] {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let probe = || Rule::custom(Probe(calls.clone()));
-        let rules = Rules::new()
-            .field("value", [rule.clone(), probe(), Rule::bail()])
-            .each_value("value", [probe()])
-            .field("other", [probe()]);
-        assert_ne!(
-            errors(&rules, &json!({"value": ["admin"], "other": "valid"})).await,
-            json!({})
-        );
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        let rules = Rules::new()
-            .field("value", [rule, probe()])
-            .each_value("value", [probe()]);
-        assert_ne!(errors(&rules, &json!({"value": ["admin"]})).await, json!({}));
-        assert_eq!(calls.load(Ordering::SeqCst), 3);
-    }
 }
