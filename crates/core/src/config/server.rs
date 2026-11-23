@@ -29,7 +29,7 @@ pub struct Server {
     /// new connections wait to be accepted until an open one closes. A connection serves one
     /// request at a time, so the limit also caps how many requests run at once, and the memory
     /// they use.
-    #[env("SERVER_MAX_CONNECTIONS", default = 1024)]
+    #[env("SERVER_MAX_CONNECTIONS", default = 8192)]
     pub max_connections: usize,
     /// How many files one request may upload. The body limit caps the total size of the files
     /// but not their number, and the server writes each upload to a temporary file. A request
