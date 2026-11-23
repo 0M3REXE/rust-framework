@@ -172,3 +172,50 @@ pub fn failure(assertion: impl FnOnce()) -> String {
         .or_else(|| panic.downcast_ref::<&str>().map(ToString::to_string))
         .unwrap_or_default()
 }
+
+/// One test per scenario and database: SQLite in memory, and a fresh database named `$database`
+/// on the PostgreSQL and MySQL servers the environment names. Each scenario is a function in the
+/// calling module that takes the `Application` its `app(connection)` function builds.
+#[cfg(feature = "database-sqlite")]
+macro_rules! on_each_database {
+    ($($scenario:ident => $database:literal,)*) => {
+        mod sqlite {
+            $(
+                #[tokio::test]
+                async fn $scenario() -> laravel::Result<()> {
+                    let mut connection = laravel::config::database::ConnectionConfig::new("sqlite::memory:");
+                    connection.max_connections = 1;
+                    super::$scenario(super::app(connection)).await
+                }
+            )*
+        }
+
+        #[cfg(feature = "database-postgres")]
+        mod postgres {
+            $(
+                #[tokio::test]
+                #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+                async fn $scenario() -> laravel::Result<()> {
+                    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+                    let connection = crate::support::fresh_database(&url, $database).await?;
+                    super::$scenario(super::app(connection)).await
+                }
+            )*
+        }
+
+        #[cfg(feature = "database-mysql")]
+        mod mysql {
+            $(
+                #[tokio::test]
+                #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+                async fn $scenario() -> laravel::Result<()> {
+                    let url = crate::support::mysql_or_mariadb_url().await?;
+                    let connection = crate::support::fresh_database(&url, $database).await?;
+                    super::$scenario(super::app(connection)).await
+                }
+            )*
+        }
+    };
+}
+#[cfg(feature = "database-sqlite")]
+pub(crate) use on_each_database;
