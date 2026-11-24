@@ -209,12 +209,14 @@ notification::to(&user)
 
 `queue` dispatches one job for each notifiable and channel, as [queued mail](mail.md#queueing-mail) and [queued SMS](sms.md#queueing-messages) do. Three users and two channels make six jobs, and a failed text message retries only that text message, never the email.
 
-Without `on_connection` and `on_queue`, email jobs use `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE`, text message jobs use `SMS_QUEUE_CONNECTION` and `SMS_QUEUE`, and Slack and package channel jobs use the default connection and queue. Inside a database transaction, the jobs wait for the commit, and a rollback discards them.
+Without `on_connection` and `on_queue`, email jobs use `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE`, text message jobs use `SMS_QUEUE_CONNECTION` and `SMS_QUEUE`, and Slack and package channel jobs use the default connection and queue.
+
+If you queue a notification inside a [database transaction](database.md#transactions), Laravel waits to dispatch the jobs until the transaction commits. If the transaction rolls back, the queued notifications are discarded so users are never notified about changes that were not saved.
 
 <a name="choosing-channels"></a>
 ## Choosing channels for each notifiable
 
-By default, every notifiable receives every channel the notification defines. To let users opt in or out per channel, add a `channels` method that selects which channels apply to each recipient. For example, suppose your users table has an `sms_alerts` column configured on a settings page:
+By default, a notification is delivered on every channel defined in its `#[notification]` block. However, you may want to let individual users opt in or out of specific channels, or decide which channels to use based on the notification's data. To control delivery per recipient, add a `channels` method to your notification. For example, suppose your users table has an `sms_alerts` column configured on a settings page:
 
 ```rust
 use laravel::notification;
@@ -272,7 +274,28 @@ impl Receives<Discord> for User {
 }
 ```
 
-A `channels` method registers a package channel using `channels.add(Discord)`.
+As with built-in channels, a package channel is included by default whenever `Receives<Discord>::route` returns `Some`. If your notification defines a [`channels`](#choosing-channels) method to select channels per recipient, include the package channel by passing its channel type to `channels.add`:
+
+```rust
+use discord_notifications::Discord;
+use laravel::notification;
+use laravel::notification::{Mail, Selected};
+
+#[notification]
+impl InvoicePaid {
+    // `mail`, `sms`, and `discord` as before...
+
+    fn channels(&self, user: &User, channels: &mut Selected<Self, User>) {
+        channels.add(Mail);
+
+        if user.discord_alerts {
+            channels.add(Discord);
+        }
+    }
+}
+```
+
+Passing a channel type to `channels.add` is type-checked: the code will only compile if the notification defines a `#[via(Discord)]` method and the notifiable implements `Receives<Discord>`.
 
 <a name="writing-a-channel"></a>
 ### Writing a channel
@@ -320,7 +343,18 @@ impl Discord {
 
 The optional `check` function runs on each message as the notification builds it. A message the provider would refuse then fails in the code that sends it, and in your tests, rather than on the queue worker. Use it for limits the provider documents, such as Discord's 2,000 characters.
 
-The queue stores the channel's jobs under its `name`, so pick a name that stays the same when you move or rename the type.
+When you queue a notification for a custom channel, Laravel records the channel's `name` in the queued job payload so workers know which channel's `send` function to invoke. If you omit `name`, Laravel defaults to the struct's full Rust module path (such as `discord_notifications::channels::Discord`).
+
+Giving your channel an explicit `name` decouples queued jobs from your module layout. That way, if you later move the struct to another module or rename it, jobs already sitting in the queue continue to run without failing:
+
+```rust
+#[notification::channel(name = "discord")]
+impl DiscordWebhook {
+    async fn send(webhook_url: String, message: DiscordMessage) -> laravel::Result<()> {
+        // ...
+    }
+}
+```
 
 <a name="testing"></a>
 ## Testing
@@ -336,6 +370,7 @@ use laravel::testing::prelude::*;
 async fn paying_an_invoice_notifies_the_customer(app: Application) -> laravel::Result<()> {
     let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
     let invoice = create!(Invoice { user_id: user.id, total: 120_000 }).await?;
+
     let notifications = notification::fake();
 
     app.post(format!("/invoices/{}/pay", invoice.id)).await.assert_redirect();
@@ -348,20 +383,38 @@ async fn paying_an_invoice_notifies_the_customer(app: Application) -> laravel::R
 }
 ```
 
-Every `SentNotification` passed to a predicate exposes the original notification via `notification()` along with per-channel accessors: `mail()` for the rendered email, `mailable::<InvoicePaidEmail>()` for the mailable that built it, `sms()` for the text message, and `message::<Slack>()` or `message::<Discord>()` for Slack and package channels. Each accessor returns `None` when that channel was skipped for the notifiable (for example, Taylor above has no phone number, so `sent.sms()` is `None`).
-
-If your handler also notifies the customer's team, create the team in the test and assert on its Slack message:
+Every `SentNotification` passed to a predicate exposes the original notification via `notification()`, along with `queued()` to check whether it was queued rather than sent synchronously. You can also inspect the rendered email with `mail()` or the mailable struct that built it with `mailable::<M>()`:
 
 ```rust
+notifications.assert_sent_to_where::<InvoicePaid>(&user, |sent| {
+    sent.queued()
+        && sent.mail().is_some_and(|email| email.subject() == format!("Invoice #{} is paid", invoice.id))
+        && sent.mailable::<InvoicePaidEmail>().is_some_and(|mail| mail.name == user.name)
+});
+```
+
+Each channel accessor returns `None` when that channel was skipped for the notifiable (for example, Taylor above has no phone number, so `sent.sms()` is `None`). When an SMS was sent, use `sms()` to inspect the message:
+
+```rust
+notifications.assert_sent_to_where::<InvoicePaid>(&user, |sent| {
+    sent.sms().is_some_and(|sms| sms.text().contains("Thanks!"))
+});
+```
+
+For Slack and custom package channels, pass the channel type to `message::<C>()` to inspect the built message:
+
+```rust
+use discord_notifications::Discord;
 use laravel::notification::Slack;
-
-let team = create!(Team { slack_channel_id: "C0123ABCDEF" }).await?;
-
-// Pay the invoice...
 
 notifications.assert_sent_to_where::<InvoicePaid>(&team, |sent| {
     sent.message::<Slack>()
         .is_some_and(|message| message.text().contains(&format!("Invoice #{}", invoice.id)))
+});
+
+notifications.assert_sent_to_where::<InvoicePaid>(&user, |sent| {
+    sent.message::<Discord>()
+        .is_some_and(|message| message.content.contains(&format!("Invoice #{}", invoice.id)))
 });
 ```
 
