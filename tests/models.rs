@@ -2651,6 +2651,8 @@ async fn encrypted_columns_store_ciphertext_as_laravel_classic_does() -> laravel
         let found = Vault::find_or_fail(vault.id).await?;
         assert_eq!(found, vault);
         assert_eq!(&*found.token, "ghp_secret");
+        let as_str = |token: &dyn AsRef<str>| token.as_ref().to_owned();
+        assert_eq!(as_str(&found.token), "ghp_secret");
         assert_eq!(found.codes.as_ref().unwrap().len(), 2);
         assert_eq!(found.hook.as_deref().map(|hook| hook.secret.as_str()), Some("whsec"));
         assert!(!found.token.uses_previous_key());

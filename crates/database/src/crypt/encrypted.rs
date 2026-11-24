@@ -117,6 +117,12 @@ impl<T> Deref for Encrypted<T> {
     }
 }
 
+impl AsRef<str> for Encrypted<String> {
+    fn as_ref(&self) -> &str {
+        self.value.as_str()
+    }
+}
+
 impl<T> fmt::Debug for Encrypted<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Encrypted([redacted])")
