@@ -59,7 +59,7 @@ pub async fn sign_up(Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
 }
 ```
 
-A model write hashes for you, so the handler may skip `make` and pass `password: &form.password` to `create!` instead. Call `make` yourself when you need the hash first, such as to store it somewhere other than a model.
+Because `create!` and `update!` hash plain-text passwords automatically when assigning to a `PasswordHash` column, the handler above could skip `hash::make` and pass `password: &form.password` directly. Call `hash::make` yourself when you need the hash outside a model operation.
 
 <a name="password-fields"></a>
 #### Password fields
@@ -92,7 +92,7 @@ pub struct User {
 <a name="verifying-that-a-password-matches-a-hash"></a>
 ### Verifying that a password matches a hash
 
-`check` verifies that a plain-text password, such as the one from your form, matches the user's stored hash. It returns `false` for a wrong password, and for a hash it can't read:
+The `hash::check` function verifies that a given plain-text password matches a stored bcrypt hash, returning `false` if the password does not match or the hash is malformed:
 
 ```rust
 use laravel::hash;
