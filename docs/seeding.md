@@ -172,7 +172,23 @@ If you need a reusable helper that runs multiple times with different arguments,
 <a name="muting-model-events"></a>
 ### Muting model events
 
-When seeding development data, you typically do not want model events firing side effects such as welcome emails. Adding `without_events` to `#[seeder(without_events)]` mutes [model events](models.md#muting-events) for that seeder and every seeder it calls, so listeners like `Created<User>` will not run. Model hooks still execute, so fields populated in a `creating` hook (such as slugs) are still set. The default `database` seeder enables `without_events` out of the box.
+When seeding development data, you typically do not want model events firing side effects such as welcome emails. Adding `without_events` to `#[seeder(without_events)]` mutes [model events](models.md#muting-events) for that seeder and every seeder it calls, so listeners like `Created<User>` will not run:
+
+```rust
+// database/seeders/users.rs
+use laravel::db::seeder;
+
+use crate::models::User;
+
+#[seeder(without_events)]
+pub async fn users() -> laravel::Result<()> {
+    User::factory().count(50).create().await?;
+
+    Ok(())
+}
+```
+
+Model hooks still execute, so fields populated in a `creating` hook (such as slugs) are still set. The default `database` seeder enables `without_events` out of the box.
 
 <a name="seeders-you-can-run-again"></a>
 ### Seeders you can run again

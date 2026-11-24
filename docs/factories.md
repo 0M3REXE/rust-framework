@@ -9,8 +9,8 @@
     - [Overriding columns](#overriding-columns)
     - [Sequences](#sequences)
 - [Factory relationships](#factory-relationships)
-    - [Belongs to](#belongs-to)
     - [Has one and has many](#has-one-and-has-many)
+    - [Belongs to](#belongs-to)
     - [Belongs to many](#belongs-to-many)
     - [Recycling models](#recycling-models)
 - [After creating callbacks](#after-creating-callbacks)
@@ -29,7 +29,12 @@ Model factories define sensible defaults for each model so your tests and seeder
 
 ```rust
 let user = User::factory().create().await?;
-let posts = Post::factory().count(3).for_(Post::user, &user).create().await?;
+
+let posts = Post::factory()
+    .count(3)
+    .for_(Post::user, &user)
+    .create()
+    .await?;
 ```
 
 New applications include a factory for the `User` model right below the model definition:
@@ -116,7 +121,11 @@ pub struct PostFactory;
 
 impl PostFactory {
     fn definition(fake: &mut Faker) -> impl IntoCreate<Post> {
-        create!(Post { title: fake.sentence(), body: fake.paragraph(), user: User::factory() })
+        create!(Post {
+            user: User::factory(),
+            title: fake.sentence(),
+            body: fake.paragraph(),
+        })
     }
 }
 ```
@@ -159,7 +168,10 @@ impl PostFactory {
 For a one-off tweak inside a test, call `state` inline:
 
 ```rust
-let post = Post::factory().state(|post, _| post.title("Draft")).create().await?;
+let post = Post::factory()
+    .state(|post, _| post.title("Draft"))
+    .create()
+    .await?;
 ```
 
 <a name="creating-models-with-factories"></a>
@@ -171,7 +183,12 @@ Call `create()` and await it to insert a model and return it, or chain `count(n)
 use app::models::User;
 
 let user = User::factory().create().await?;
-let users = User::factory().unverified().count(3).create().await?;
+
+let users = User::factory()
+    .unverified()
+    .count(3)
+    .create()
+    .await?;
 ```
 
 Always call custom factory state methods before `count`. Calling `count` transitions the builder into `Many<User>`, which supports `state`, `sequence`, and relationship helpers, but not custom methods defined on `UserFactory` (so `User::factory().count(3).unverified()` will not compile).
@@ -182,6 +199,9 @@ Model hooks and `Created` events fire for every created record. To suppress even
 let users = User::factory().count(50).create().quietly().await?;
 ```
 
+> [!NOTE]
+> When running factories inside a [database seeder](seeding.md#muting-model-events), you can mute model events for the entire seeder using `#[seeder(without_events)]` instead of chaining `quietly()` on each call.
+
 <a name="overriding-columns"></a>
 ### Overriding columns
 
@@ -190,25 +210,39 @@ To override specific attributes when creating a record, pass the factory to `cre
 ```rust
 use laravel::model::create;
 
-let taylor = create!(User::factory() { name: "Taylor", email: "taylor@laravel.com" }).await?;
+let taylor = create!(User::factory() {
+    name: "Taylor",
+    email: "taylor@laravel.com",
+})
+.await?;
 ```
 
 You may also chain column setters directly after `create()`, which pairs naturally with factory states:
 
 ```rust
-let abigail = User::factory().unverified().create().name("Abigail").await?;
+let abigail = User::factory()
+    .unverified()
+    .create()
+    .name("Abigail")
+    .await?;
 ```
 
 You can combine attribute overrides with [`has`](#has-one-and-has-many) to create related models at the same time:
 
 ```rust
-let user = create!(User::factory() { name: "Taylor" }).has(User::posts, Post::factory().count(3)).await?;
+let user = create!(User::factory() { name: "Taylor" })
+    .has(User::posts, Post::factory().count(3))
+    .await?;
 ```
 
 To create multiple records with distinct overrides, pass a list to `create!`:
 
 ```rust
-let users = create!([User::factory() { name: "Taylor" }, User::factory() { name: "Abigail" }]).await?;
+let users = create!([
+    User::factory() { name: "Taylor" },
+    User::factory() { name: "Abigail" },
+])
+.await?;
 ```
 
 <a name="sequences"></a>
@@ -219,7 +253,9 @@ Use `sequence` when an attribute should vary from one generated record to the ne
 ```rust
 let users = User::factory()
     .count(10)
-    .sequence(|user, _, index| user.email_verified_at((index % 2 == 0).then(laravel::now)))
+    .sequence(|user, _, index| {
+        user.email_verified_at((index % 2 == 0).then(laravel::now))
+    })
     .create()
     .await?;
 ```
@@ -227,36 +263,16 @@ let users = User::factory()
 <a name="factory-relationships"></a>
 ## Factory relationships
 
-<a name="belongs-to"></a>
-### Belongs to
-
-Use `for_` to associate created models with a shared parent through a `#[belongs_to]` relationship. It accepts either an existing model or another factory:
-
-```rust
-let user = User::factory().create().await?;
-
-let posts = Post::factory().count(3).for_(Post::user, &user).create().await?;
-let posts = Post::factory().count(3).for_(Post::user, User::factory().unverified()).create().await?;
-```
-
-The first call associates all three posts with `user`. The second creates a single unverified user and assigns all three posts to that user. In both cases, the definition's default `user: User::factory()` is skipped so no extra users are created.
-
-`for_` also supports [`#[morph_to]`](model-relationships.md#polymorphic-relationships) relationships with any target model or factory listed in the polymorphic enum:
-
-```rust
-let comments = Comment::factory().count(3).for_(Comment::commentable, &video).create().await?;
-let comments = Comment::factory().count(3).for_(Comment::commentable, Post::factory()).create().await?;
-```
-
-The first argument must be a `#[belongs_to]` or `#[morph_to]` relationship descriptor on the model (such as `Post::user`), and passing a `create!` expression instead of a model or factory fails to compile. If a model has multiple relationships to the same target type, such as a category's `parent` and `children`, passing the wrong direction (`Category::children`) panics with a message pointing to the fix.
-
 <a name="has-one-and-has-many"></a>
 ### Has one and has many
 
 Use `has` to create related child models for each parent record through a `#[has_one]` or `#[has_many]` relationship:
 
 ```rust
-let user = User::factory().has(User::posts, Post::factory().published().count(3)).create().await?;
+let user = User::factory()
+    .has(User::posts, Post::factory().published().count(3))
+    .create()
+    .await?;
 
 assert_eq!(user.posts.len(), 3);
 ```
@@ -266,7 +282,12 @@ Laravel sets each child's foreign key to the new parent's ID and hydrates the re
 ```rust
 let users = User::factory()
     .count(5)
-    .has(User::posts, Post::factory().count(3).has(Post::comments, Comment::factory().count(2)))
+    .has(
+        User::posts,
+        Post::factory()
+            .count(3)
+            .has(Post::comments, Comment::factory().count(2)),
+    )
     .create()
     .await?;
 ```
@@ -276,8 +297,52 @@ This creates 5 users, 15 posts, and 30 comments in one transaction. Passing a fa
 Because a [`#[has_one]`](model-relationships.md#has-one-and-has-many) relationship holds a single record (such as `profile: HasOne<Option<Profile>>`), pass a single factory without `count`:
 
 ```rust
-let user = User::factory().has(User::profile, Profile::factory()).create().await?;
+let user = User::factory()
+    .has(User::profile, Profile::factory())
+    .create()
+    .await?;
 ```
+
+<a name="belongs-to"></a>
+### Belongs to
+
+Use `for_` to associate created models with a shared parent through a `#[belongs_to]` relationship. It accepts either an existing model or another factory:
+
+```rust
+let user = User::factory().create().await?;
+
+let posts = Post::factory()
+    .count(3)
+    .for_(Post::user, &user)
+    .create()
+    .await?;
+
+let posts = Post::factory()
+    .count(3)
+    .for_(Post::user, User::factory().unverified())
+    .create()
+    .await?;
+```
+
+The first call associates all three posts with `user`. The second creates a single unverified user and assigns all three posts to that user. In both cases, the definition's default `user: User::factory()` is skipped so no extra users are created.
+
+`for_` also supports [`#[morph_to]`](model-relationships.md#polymorphic-relationships) relationships with any target model or factory listed in the polymorphic enum:
+
+```rust
+let comments = Comment::factory()
+    .count(3)
+    .for_(Comment::commentable, &video)
+    .create()
+    .await?;
+
+let comments = Comment::factory()
+    .count(3)
+    .for_(Comment::commentable, Post::factory())
+    .create()
+    .await?;
+```
+
+The first argument must be a `#[belongs_to]` or `#[morph_to]` relationship descriptor on the model (such as `Post::user`), and passing a `create!` expression instead of a model or factory fails to compile. If a model has multiple relationships to the same target type, such as a category's `parent` and `children`, passing the wrong direction (`Category::children`) panics with a message pointing to the fix.
 
 <a name="belongs-to-many"></a>
 ### Belongs to many
@@ -285,10 +350,18 @@ let user = User::factory().has(User::profile, Profile::factory()).create().await
 When called on a `#[belongs_to_many]` relationship, `has` either creates new related models and attaches them via the join table, or attaches existing models:
 
 ```rust
-let post = Post::factory().has(Post::tags, Tag::factory().count(3)).create().await?;
+let post = Post::factory()
+    .has(Post::tags, Tag::factory().count(3))
+    .create()
+    .await?;
 
 let tags = Tag::factory().count(3).create().await?;
-let posts = Post::factory().count(5).has(Post::tags, &tags).create().await?;
+
+let posts = Post::factory()
+    .count(5)
+    .has(Post::tags, &tags)
+    .create()
+    .await?;
 ```
 
 The second call attaches the same three tags to every one of the five posts, with `post.tags` populated on each returned post. Just like [`attach`](model-relationships.md#attaching-and-syncing-join-rows), `has` accepts a single model, an array, a `Vec`, or a slice by value or by reference. To populate extra columns on the join table, pass a tuple containing the related models and [`db::values!`](queries.md#inserts):
@@ -296,14 +369,20 @@ The second call attaches the same three tags to every one of the five posts, wit
 ```rust
 use laravel::db;
 
-let post = Post::factory().has(Post::tags, (Tag::factory().count(2), db::values! { pinned: true })).create().await?;
+let post = Post::factory()
+    .has(Post::tags, (Tag::factory().count(2), db::values! { pinned: true }))
+    .create()
+    .await?;
 ```
 
 If the join columns depend on each attached model's position, pass a closure receiving the zero-based index instead:
 
 ```rust
 let post = Post::factory()
-    .has(Post::tags, (&tags, |index: usize| db::values! { pinned: index == 0 }))
+    .has(
+        Post::tags,
+        (&tags, |index: usize| db::values! { pinned: index == 0 }),
+    )
     .create()
     .await?;
 ```
@@ -314,7 +393,10 @@ For relationships declared with a [typed join row](model-relationships.md#defini
 use laravel::model::joined;
 
 let user = User::factory()
-    .has(User::roles, (Role::factory(), joined!(Membership { level: "owner" })))
+    .has(
+        User::roles,
+        (Role::factory(), joined!(Membership { level: "owner" })),
+    )
     .create()
     .await?;
 ```
@@ -331,7 +413,11 @@ When a comment references both a post and a user, and the post also references a
 ```rust
 let user = User::factory().create().await?;
 
-let comments = Comment::factory().count(3).recycle(&user).create().await?;
+let comments = Comment::factory()
+    .count(3)
+    .recycle(&user)
+    .create()
+    .await?;
 ```
 
 Every comment and every post is now associated with `user`. `recycle` also reaches factories passed to `for_`, so `Comment::factory().for_(Comment::post, Post::factory()).recycle(&user)` creates one post for `user`. You may also pass a slice such as `&users` to pick one model at random for each parent.
@@ -339,13 +425,15 @@ Every comment and every post is now associated with `user`. `recycle` also reach
 You may also call `recycle` on a `create!` override:
 
 ```rust
-let comment = create!(Comment::factory() { body: "Thanks!" }).recycle(&user).await?;
+let comment = create!(Comment::factory() { body: "Thanks!" })
+    .recycle(&user)
+    .await?;
 ```
 
 <a name="after-creating-callbacks"></a>
 ## After creating callbacks
 
-When creating a row requires extra work beyond its columns or direct relationships, such as attaching a shared role, use `after_creating` to run a closure with each created model inside the factory's transaction:
+When creating a row requires extra work beyond its columns or direct relationships, use `after_creating` to run an async closure with each created model inside the factory's transaction. For example, the `admin` state below finds or creates a shared `"admin"` role and attaches it to every user created with `User::factory().admin()`:
 
 ```rust
 // src/models/user.rs
@@ -354,7 +442,12 @@ use crate::models::Role;
 impl UserFactory {
     pub fn admin(self) -> Self {
         self.after_creating(|user| async move {
-            let role = Role::first_or_create(Role::name.eq("admin"), create!(Role { name: "admin" })).await?;
+            let role = Role::first_or_create(
+                Role::name.eq("admin"),
+                create!(Role { name: "admin" }),
+            )
+            .await?;
+
             user.roles().attach(&role).await?;
 
             Ok(())
@@ -374,7 +467,12 @@ When seeding thousands of rows that you do not need returned as hydrated models,
 let users = User::factory().count(10).create().await?;
 let posts = Post::factory().count(50).recycle(&users).create().await?;
 
-Comment::factory().count(10_000).recycle(&users).recycle(&posts).insert().await?;
+Comment::factory()
+    .count(10_000)
+    .recycle(&users)
+    .recycle(&posts)
+    .insert()
+    .await?;
 ```
 
 `insert` sets timestamps automatically, but skips model hooks, events, and `after_creating` callbacks. Because it cannot create nested parent rows, supply existing parents via `recycle`, `for_`, or explicit foreign keys in a state; otherwise the call returns an error before executing.
@@ -402,7 +500,11 @@ Factory definitions, states, and sequences receive a `Faker` instance that gener
 For columns with a unique index, such as `email`, chain `unique()` on `Faker` so generated values do not repeat within the running application:
 
 ```rust
-create!(User { name: fake.name(), email: fake.unique().email(), password: "password" })
+create!(User {
+    name: fake.name(),
+    email: fake.unique().email(),
+    password: "password",
+})
 ```
 
 When a generated value repeats several times in a row, `unique()` appends a number, such as `ayla.hirthe.2@example.net`, so it never runs out. `unique().number(..)` and `unique().alphanumeric(..)` cannot append a suffix and panic once their range is nearly exhausted. Note that `unique()` only tracks values generated in memory, not existing rows already in the database table.
@@ -428,7 +530,10 @@ async fn users_can_delete_their_posts(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let post = Post::factory().for_(Post::user, &user).create().await?;
 
-    app.delete(&format!("/posts/{}", post.id)).acting_as(&user).await.assert_redirect();
+    app.delete(&format!("/posts/{}", post.id))
+        .acting_as(&user)
+        .await
+        .assert_redirect();
 
     app.assert_model_missing(&post).await;
 
