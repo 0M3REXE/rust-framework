@@ -13,14 +13,26 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel handles generating and verifying password reset tokens, sending reset emails, and updating user passwords through the `Passwords<User>` extractor, leaving your application to provide only the routes and forms.
+Laravel can handle generating and verifying password reset tokens, sending reset emails, and updating user passwords through the `Passwords<User>` extractor, while leaving your application in charge of the routes and forms.
 
 Before getting started, configure [authentication](authentication.md) so users can sign in.
 
 <a name="preparing-your-application"></a>
 ## Preparing your application
 
-The reset email goes to `mail::to(&user)`, so your `User` model needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows. The email is [queued](mail.md#queueing-mail), so the response doesn't wait for your mail provider, and a [queue worker](queues.md#running-the-worker) must run to send it.
+Laravel sends password reset emails using the [mail](mail.md) system by passing your user to `mail::to(&user)`. To make `User` usable as a recipient, implement `From<&User> for Address` in `src/models/user.rs` (see [Recipients](mail.md#recipients)):
+
+```rust
+use laravel::mail::Address;
+
+impl From<&User> for Address {
+    fn from(user: &User) -> Self {
+        Address::new(&user.email).with_name(&user.name)
+    }
+}
+```
+
+Reset emails are [queued](mail.md#queueing-mail) so the response doesn't wait for your mail provider, which means a [queue worker](queues.md#running-the-worker) must be running to deliver them.
 
 Laravel keeps reset tokens in your default [cache](cache.md) store. When you run more than one server, use a store that every server shares, such as `database` or `redis`, not `memory`.
 
@@ -42,12 +54,10 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 });
 ```
 
-Throttle `POST /forgot-password` as well. Although Laravel ignores rapid duplicate requests for the same email address, rate limiting prevents a single client from flooding thousands of distinct addresses. To learn how to attach a `Throttle` middleware, check out the [rate limiting guide](rate-limiting.md#throttling-routes).
-
 <a name="sending-reset-links"></a>
 ## Sending reset links
 
-The forgot password page shows a form with an `email` field. When the user submits it, validate the email and pass it to `send_reset_link`, which emails the user a link to your reset page:
+Your forgot password page should show a form with an `email` field. When the user submits it, validate the email and pass it to `send_reset_link`, which emails the user a link to your reset page:
 
 ```rust
 use laravel::auth::Passwords;
@@ -82,7 +92,7 @@ When no user matches the email, `send_reset_link` sends nothing and returns the 
 
 The link in the email opens the handler you [marked](authentication.md#marking-pages) with `#[laravel::auth::page(reset_password)]`. The reset token arrives in the `{token}` route parameter and the email address arrives in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`.
 
-The reset page shows a form with the email, a new password and its confirmation, and the token in a hidden field. When the user submits it, pass the form's values to `reset`:
+Your reset page should show a form with the email, a new password and its confirmation, and the token in a hidden field. When the user submits it, pass the form's values to `reset`:
 
 ```rust
 use laravel::auth::Passwords;
@@ -176,7 +186,9 @@ pub async fn show_reset_password(
 <a name="customizing-the-reset-email"></a>
 ## Customizing the reset email
 
-The reset email is `laravel::auth::ResetPasswordEmail` using the subject "Reset your password" and the [mail components](mail.md#mail-components). To customize its wording or layout, copy `resources/views/auth/reset-password.html` to `resources/views/vendor/laravel/auth/reset-password.html` in your application and edit it. The template receives `url` for the reset link and `minutes` for the expiration window.
+By default, Laravel sends password reset links using the built-in `laravel::auth::ResetPasswordEmail` mailable, which uses the subject "Reset your password" and renders with Laravel's [mail components](mail.md#mail-components).
+
+To customize the email's wording or layout without writing a custom mailable, copy `resources/views/auth/reset-password.html` to `resources/views/vendor/laravel/auth/reset-password.html` in your application and edit it to fit your brand. The template receives `url` for the reset link and `minutes` for the expiration window.
 
 To send a custom [mailable](mail.md#writing-mailables), such as a `ResetYourPassword` email greeting the user by name, call `send_reset_link_with`. It generates a reset token and passes both the user and reset token to your closure so you can build the link and queue the email. Because each reset token is bound to the email address passed in, include that same email address in the link:
 
@@ -206,30 +218,38 @@ Because a reset token allows changing the user's password, keep it out of unencr
 <a name="testing"></a>
 ## Testing
 
-To test a password reset, [fake mail](mail.md#testing), extract the reset token from the link in the queued `ResetPasswordEmail`, and submit the reset form with it:
+To test a password reset, [fake mail](mail.md#testing), read the reset token from the queued `ResetPasswordEmail` link, and submit the reset form with it:
 
 ```rust
+use app::models::User;
 use laravel::auth::ResetPasswordEmail;
 use laravel::mail;
-use laravel::model::create;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn users_can_reset_their_password(app: Application) -> laravel::Result<()> {
     let mail = mail::fake();
-    create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+    let user = User::factory().create().await?;
 
-    app.post("/forgot-password").form([("email", "taylor@laravel.com")]).await.assert_redirect();
+    app.post("/forgot-password")
+        .form([("email", user.email.as_str())])
+        .await
+        .assert_redirect();
 
     let emails = mail.queued::<ResetPasswordEmail>();
-    let text = emails[0].text().unwrap();
-    let link = text.split_whitespace().find(|word| word.starts_with("http://localhost/reset-password/")).unwrap();
-    let token = link["http://localhost/reset-password/".len()..].split('?').next().unwrap();
+    let link = &emails[0].mailable().url;
+    let token = link
+        .split("/reset-password/")
+        .nth(1)
+        .unwrap()
+        .split('?')
+        .next()
+        .unwrap();
 
     app.post("/reset-password")
         .form([
             ("token", token),
-            ("email", "taylor@laravel.com"),
+            ("email", user.email.as_str()),
             ("password", "new-password"),
             ("password_confirmation", "new-password"),
         ])
