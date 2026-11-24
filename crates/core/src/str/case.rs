@@ -147,7 +147,7 @@ mod tests {
     #[rstest]
     #[case("Laravel_p_h_p_framework", &["Laravel_p_h_p_framework"])]
     #[case("LaravelPHPFramework", &["Laravel", "P", "H", "P", "Framework"])]
-    #[case("laravelOmega", &["laravel", "Omega"])]
+    #[case("laravelFramework", &["laravel", "Framework"])]
     #[case("ÖffentlicheÜberraschungen", &["Öffentliche", "Überraschungen"])]
     #[case("", &[])]
     fn split_upper_splits_before_capitals(#[case] value: &str, #[case] expected: &[&str]) {

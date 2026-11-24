@@ -534,14 +534,14 @@ async fn sqlite_transactions_hold_listeners_until_commit() -> laravel::Result<()
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_transactions_hold_listeners_until_commit() -> laravel::Result<()> {
-    transaction_contract(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?)).await
+    transaction_contract(ConnectionConfig::new(std::env::var("LARAVEL_TEST_POSTGRES_URL")?)).await
 }
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable database"]
 async fn mysql_transactions_hold_listeners_until_commit() -> laravel::Result<()> {
-    transaction_contract(ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?)).await
+    transaction_contract(ConnectionConfig::new(std::env::var("LARAVEL_TEST_MYSQL_URL")?)).await
 }

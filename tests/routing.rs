@@ -181,7 +181,7 @@ async fn requests_parse_one_route_parameter_like_params() {
 
     app.get("/teams/42").await.assert_ok().assert_json(json!([42, null]));
     app.get("/teams/42/10").await.assert_ok().assert_json(json!([42, 10]));
-    app.get("/teams/omega").await.assert_not_found();
+    app.get("/teams/laravel").await.assert_not_found();
     app.get("/teams/42/13x").await.assert_not_found();
     let missing = app.get("/missing/42").await.json();
     assert_eq!(missing[0], 500, "a missing parameter is a mistake in the code");
@@ -684,10 +684,10 @@ async fn domain_fallbacks_are_scoped_and_do_not_hide_generic_routes_or_files() {
         .header("host", "acme.example.com")
         .await
         .assert_see("file");
-    app.get("/teams/omega/missing")
+    app.get("/teams/laravel/missing")
         .header("host", "acme.example.com")
         .await
-        .assert_see("acme:omega fallback");
+        .assert_see("acme:laravel fallback");
 }
 
 #[tokio::test]

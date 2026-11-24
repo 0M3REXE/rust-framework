@@ -117,13 +117,13 @@ pub fn outcomes(stderr: &str) -> Vec<&str> {
         .collect()
 }
 
-/// `OMEGA_TEST_MYSQL_URL` with the scheme of the server it points at. The variable may name a MySQL
+/// `LARAVEL_TEST_MYSQL_URL` with the scheme of the server it points at. The variable may name a MySQL
 /// or a MariaDB server, and the scheme tells the query and schema builders which one they write for.
 #[cfg(feature = "database-mysql")]
 pub async fn mysql_or_mariadb_url() -> laravel::Result<String> {
     use laravel::config::database::{ConnectionConfig, Database};
 
-    let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
+    let url = std::env::var("LARAVEL_TEST_MYSQL_URL")?;
     let connection =
         laravel::db::DatabaseManager::new(&Database::default(), "/tmp").connect(ConnectionConfig::new(url.clone()))?;
     let version = connection.server_version().await?;
@@ -194,9 +194,9 @@ macro_rules! on_each_database {
         mod postgres {
             $(
                 #[tokio::test]
-                #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+                #[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
                 async fn $scenario() -> laravel::Result<()> {
-                    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+                    let url = std::env::var("LARAVEL_TEST_POSTGRES_URL")?;
                     let connection = crate::support::fresh_database(&url, $database).await?;
                     super::$scenario(super::app(connection)).await
                 }
@@ -207,7 +207,7 @@ macro_rules! on_each_database {
         mod mysql {
             $(
                 #[tokio::test]
-                #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+                #[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
                 async fn $scenario() -> laravel::Result<()> {
                     let url = crate::support::mysql_or_mariadb_url().await?;
                     let connection = crate::support::fresh_database(&url, $database).await?;

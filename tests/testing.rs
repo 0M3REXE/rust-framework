@@ -292,7 +292,7 @@ async fn json_failures_point_at_the_difference() {
         response.assert_json(json!({ "name": "Taylor" }));
     });
     let longer = failure(|| {
-        response.assert_json(json!({ "tags": ["rust", "omega"] }));
+        response.assert_json(json!({ "tags": ["rust", "laravel"] }));
     });
 
     assert!(reordered.contains("but `items.0` is 2, in:"), "{reordered}");

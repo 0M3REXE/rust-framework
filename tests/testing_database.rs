@@ -35,13 +35,13 @@ fn sqlite() -> Application {
 
 #[cfg(feature = "database-postgres")]
 fn postgres() -> Application {
-    let url = std::env::var("OMEGA_TEST_POSTGRES_URL").expect("OMEGA_TEST_POSTGRES_URL");
+    let url = std::env::var("LARAVEL_TEST_POSTGRES_URL").expect("LARAVEL_TEST_POSTGRES_URL");
     application(ConnectionConfig::new(url))
 }
 
 #[cfg(feature = "database-mysql")]
 fn mysql() -> Application {
-    let url = std::env::var("OMEGA_TEST_MYSQL_URL").expect("OMEGA_TEST_MYSQL_URL");
+    let url = std::env::var("LARAVEL_TEST_MYSQL_URL").expect("LARAVEL_TEST_MYSQL_URL");
     application(ConnectionConfig::new(url))
 }
 
@@ -164,9 +164,9 @@ async fn contract(app: &Application, table: &str) -> laravel::Result<()> {
         format!("expected the `{empty}` table to have a row matching {{\"id\":1}}, but the table is empty")
     );
     assert!(
-        failure(app.assert_database_count("omega_missing_table", 0))
+        failure(app.assert_database_count("laravel_missing_table", 0))
             .await
-            .starts_with("the `omega_missing_table` table couldn't be read: ")
+            .starts_with("the `laravel_missing_table` table couldn't be read: ")
     );
 
     Ok(())
@@ -174,21 +174,21 @@ async fn contract(app: &Application, table: &str) -> laravel::Result<()> {
 
 #[laravel::test(app = sqlite)]
 async fn sqlite_assertions_compare_each_kind_of_value(app: Application) -> laravel::Result<()> {
-    contract(&app, "omega_assertions").await
+    contract(&app, "laravel_assertions").await
 }
 
 #[cfg(feature = "database-postgres")]
 #[laravel::test(app = postgres)]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_assertions_compare_each_kind_of_value(app: Application) -> laravel::Result<()> {
-    contract(&app, "omega_assertions").await
+    contract(&app, "laravel_assertions").await
 }
 
 #[cfg(feature = "database-mysql")]
 #[laravel::test(app = mysql)]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable database"]
 async fn mysql_assertions_compare_each_kind_of_value(app: Application) -> laravel::Result<()> {
-    contract(&app, "omega_assertions").await
+    contract(&app, "laravel_assertions").await
 }
 
 #[laravel::test(app = sqlite)]
@@ -277,27 +277,31 @@ fn table_and_column_names_must_be_identifiers() {
 
 #[laravel::test(app = sqlite)]
 async fn awaited_failures_name_the_line_that_made_the_assertion(app: Application) -> laravel::Result<()> {
-    seed("omega_locations").await?;
+    seed("laravel_locations").await?;
     let at = |line: u32| format!("\n\nat {}:{line}:", file!());
 
     let line = line!() + 1;
-    let message = panic_message(app.assert_database_has("omega_locations", json!({ "id": 1 }))).await;
+    let message = panic_message(app.assert_database_has("laravel_locations", json!({ "id": 1 }))).await;
     assert!(message.contains(&at(line)), "{message}");
 
     let line = line!() + 1;
-    let message = panic_message(app.assert_database_missing("omega_locations", json!({ "id": 7 }))).await;
+    let message = panic_message(app.assert_database_missing("laravel_locations", json!({ "id": 7 }))).await;
     assert!(message.contains(&at(line)), "{message}");
 
     let line = line!() + 1;
-    let message = panic_message(app.assert_database_empty("omega_locations").connection("primary")).await;
+    let message = panic_message(app.assert_database_empty("laravel_locations").connection("primary")).await;
     assert!(message.contains(&at(line)), "{message}");
 
     let line = line!() + 1;
-    let message = panic_message(app.assert_database_count("omega_missing_table", 0)).await;
+    let message = panic_message(app.assert_database_count("laravel_missing_table", 0)).await;
     assert!(message.contains(&at(line)), "{message}");
 
     let line = line!() + 1;
-    let message = panic_message(app.assert_database_count("omega_locations", 0).connection("undefined")).await;
+    let message = panic_message(
+        app.assert_database_count("laravel_locations", 0)
+            .connection("undefined"),
+    )
+    .await;
     assert!(message.contains(&at(line)), "{message}");
 
     Ok(())

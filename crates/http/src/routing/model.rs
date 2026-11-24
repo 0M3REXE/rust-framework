@@ -96,7 +96,7 @@ pub struct __Parameter {
 /// A handler argument that holds the record named by the route's [`RouteModel::PARAMETER`]. It
 /// dereferences to the record.
 ///
-/// A key that doesn't parse, such as `/posts/omega` for an `i64` key, responds with a `404`, and so
+/// A key that doesn't parse, such as `/posts/laravel` for an `i64` key, responds with a `404`, and so
 /// does a key that names no record. An error from [`RouteModel::find`] becomes the response.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Bound<T>(pub T);

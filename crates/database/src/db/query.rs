@@ -1011,7 +1011,7 @@ where
     }
 
     let unclosed = locked.pinned().take_unclosed_cursors();
-    let name = format!("omega_cursor_{}", CURSORS.fetch_add(1, Ordering::Relaxed));
+    let name = format!("laravel_cursor_{}", CURSORS.fetch_add(1, Ordering::Relaxed));
     let declare = format!("DECLARE {name} NO SCROLL CURSOR FOR {sql}");
     locked
         .run(info, move |connection| {
@@ -1022,19 +1022,19 @@ where
                         statement::<DB>(connection, format!("CLOSE {name}")).await?;
                     }
                 }
-                statement::<DB>(connection, "SAVEPOINT omega_cursor".to_owned()).await?;
+                statement::<DB>(connection, "SAVEPOINT laravel_cursor".to_owned()).await?;
                 let declared = sqlx::query_with(AssertSqlSafe(declare), arguments)
                     .persistent(false)
                     .execute(&mut *connection)
                     .await;
                 match declared {
                     Ok(_) => {
-                        statement::<DB>(connection, "RELEASE SAVEPOINT omega_cursor".to_owned()).await?;
+                        statement::<DB>(connection, "RELEASE SAVEPOINT laravel_cursor".to_owned()).await?;
                         Ok(Some(name))
                     }
                     Err(error) if error.as_database_error().is_some() => {
-                        statement::<DB>(connection, "ROLLBACK TO SAVEPOINT omega_cursor".to_owned()).await?;
-                        statement::<DB>(connection, "RELEASE SAVEPOINT omega_cursor".to_owned()).await?;
+                        statement::<DB>(connection, "ROLLBACK TO SAVEPOINT laravel_cursor".to_owned()).await?;
+                        statement::<DB>(connection, "RELEASE SAVEPOINT laravel_cursor".to_owned()).await?;
                         Ok(None)
                     }
                     Err(error) => Err(error),

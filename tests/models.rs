@@ -1713,15 +1713,15 @@ async fn first_or_create_race(url: String) -> laravel::Result<()> {
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn first_or_create_returns_a_row_another_connection_committed_inside_a_postgres_transaction()
 -> laravel::Result<()> {
-    first_or_create_race(std::env::var("OMEGA_TEST_POSTGRES_URL")?).await
+    first_or_create_race(std::env::var("LARAVEL_TEST_POSTGRES_URL")?).await
 }
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
 async fn first_or_create_returns_a_row_another_connection_committed_inside_a_mysql_transaction() -> laravel::Result<()>
 {
     first_or_create_race(crate::support::mysql_or_mariadb_url().await?).await

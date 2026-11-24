@@ -1,4 +1,4 @@
-//! The Redis session driver, against the server in `OMEGA_TEST_REDIS_URL`.
+//! The Redis session driver, against the server in `LARAVEL_TEST_REDIS_URL`.
 
 use laravel::Application;
 use laravel::config::Env;
@@ -75,7 +75,7 @@ fn application(prefix: &str) -> Application {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn sessions_are_kept_on_the_session_connection_for_their_lifetime() -> laravel::Result<()> {
     let prefix = key("sessions");
     let app = application(&prefix);

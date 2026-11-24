@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn only_the_catching_thread_is_quiet_and_only_while_it_catches() {
-        const CHILD: &str = "OMEGA_TEST_QUIET_PANIC";
+        const CHILD: &str = "LARAVEL_TEST_QUIET_PANIC";
 
         if std::env::var_os(CHILD).is_some() {
             let caught = catch_quietly(|| {

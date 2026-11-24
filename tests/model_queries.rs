@@ -187,8 +187,8 @@ async fn grouped_model_queries_check_existence(app: Application) -> laravel::Res
 }
 
 on_each_database! {
-    typed_columns_compare_with_subqueries => "omega_model_subqueries",
-    unions_of_model_queries_pluck_typed_columns => "omega_model_union_pluck",
-    grouped_model_queries_check_existence => "omega_model_grouped_exists",
-    unions_of_model_queries_order_by_typed_columns => "omega_model_union_orders",
+    typed_columns_compare_with_subqueries => "laravel_model_subqueries",
+    unions_of_model_queries_pluck_typed_columns => "laravel_model_union_pluck",
+    grouped_model_queries_check_existence => "laravel_model_grouped_exists",
+    unions_of_model_queries_order_by_typed_columns => "laravel_model_union_orders",
 }

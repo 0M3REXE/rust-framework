@@ -641,7 +641,7 @@ async fn requests_validate_and_fill_columns_of_application_types(app: Applicatio
 }
 
 on_each_database! {
-    columns_of_application_types_read_write_and_filter => "omega_column_types",
-    requests_validate_and_fill_columns_of_application_types => "omega_column_requests",
-    columns_structs_write_each_column => "omega_column_structs",
+    columns_of_application_types_read_write_and_filter => "laravel_column_types",
+    requests_validate_and_fill_columns_of_application_types => "laravel_column_requests",
+    columns_structs_write_each_column => "laravel_column_structs",
 }

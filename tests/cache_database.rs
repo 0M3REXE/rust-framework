@@ -50,8 +50,8 @@ async fn recreate_tables(connection: &AnyConnection, tables: &[&str]) -> laravel
     Ok(())
 }
 
-/// An application whose default `database` store is `store` on `omega_cache`, beside a `reports` store on
-/// `omega_report_cache`. Both share `omega_cache_locks`, and every table starts empty.
+/// An application whose default `database` store is `store` on `laravel_cache`, beside a `reports` store on
+/// `laravel_report_cache`. Both share `laravel_cache_locks`, and every table starts empty.
 async fn application(connection: ConnectionConfig, store: DatabaseStore) -> laravel::Result<Application> {
     let app = Application::configure()
         .replace_env(Env::from_iter([("CACHE_STORE", "database")]))
@@ -60,12 +60,15 @@ async fn application(connection: ConnectionConfig, store: DatabaseStore) -> lara
             config.database.add_connection("cache", connection);
             config
                 .cache
-                .add_store("database", store.table("omega_cache").lock_table("omega_cache_locks"))
+                .add_store(
+                    "database",
+                    store.table("laravel_cache").lock_table("laravel_cache_locks"),
+                )
                 .add_store(
                     "reports",
                     DatabaseStore::new()
-                        .table("omega_report_cache")
-                        .lock_table("omega_cache_locks")
+                        .table("laravel_report_cache")
+                        .lock_table("laravel_cache_locks")
                         .without_pruning(),
                 );
         })
@@ -73,7 +76,7 @@ async fn application(connection: ConnectionConfig, store: DatabaseStore) -> lara
 
     recreate_tables(
         &db_connection(&app).await?,
-        &["omega_cache", "omega_report_cache", "omega_cache_locks"],
+        &["laravel_cache", "laravel_report_cache", "laravel_cache_locks"],
     )
     .await?;
 
@@ -158,12 +161,12 @@ async fn prune_contract(app: &Application, cache: &Repository) -> laravel::Resul
     cache.put("kept", true, HOUR).await?;
     assert!(cache.lock("expiring", Duration::from_secs(1)).acquire().await?);
     app.travel(Duration::from_secs(2));
-    assert!(count_expired(app, "omega_cache").await? >= 1500);
+    assert!(count_expired(app, "laravel_cache").await? >= 1500);
 
     cache.prune().await?;
 
-    assert_eq!(count_expired(app, "omega_cache").await?, 0, "every batch was pruned");
-    assert_eq!(count_expired(app, "omega_cache_locks").await?, 0);
+    assert_eq!(count_expired(app, "laravel_cache").await?, 0, "every batch was pruned");
+    assert_eq!(count_expired(app, "laravel_cache_locks").await?, 0);
     assert_eq!(cache.get::<bool>("kept").await?, Some(true));
     Ok(())
 }
@@ -185,7 +188,7 @@ async fn cache_writes_join_a_transaction_on_their_connection_and_roll_back_with_
         db::transaction(async |tx| {
             tx.query("SELECT 1").statement().await?;
             cache::put("committed", 1, MINUTE).await?;
-            let rows = tx.query("SELECT COUNT(*) FROM omega_cache").scalar::<i64>().await?;
+            let rows = tx.query("SELECT COUNT(*) FROM laravel_cache").scalar::<i64>().await?;
             assert_eq!(rows, Some(1), "the cache wrote in the transaction");
             Ok(())
         })
@@ -214,12 +217,12 @@ async fn transaction_lock_contract(app: &Application) -> laravel::Result<()> {
     let outside = db::default_connection()?.outside_transaction();
     let locks = async || -> laravel::Result<Option<i64>> {
         outside
-            .query("SELECT COUNT(*) FROM omega_cache_locks")
+            .query("SELECT COUNT(*) FROM laravel_cache_locks")
             .scalar::<i64>()
             .await
     };
     let rolled_back: laravel::Result<()> = db::transaction(async |tx| {
-        tx.query("SELECT COUNT(*) FROM omega_cache").select().await?;
+        tx.query("SELECT COUNT(*) FROM laravel_cache").select().await?;
         assert!(cache.lock("invoice", MINUTE).acquire().await?);
         assert_eq!(
             locks().await?,
@@ -258,7 +261,7 @@ async fn transaction_increment_contract() -> laravel::Result<()> {
             if first {
                 db::default_connection()?
                     .outside_transaction()
-                    .query("UPDATE omega_cache SET value = '5'")
+                    .query("UPDATE laravel_cache SET value = '5'")
                     .update()
                     .await?;
             }
@@ -284,7 +287,7 @@ async fn sqlite_locks_join_transactions_instead_of_waiting_for_them() -> laravel
     app.scope(async || {
         let cache = store(&app, "database").await?;
         let rolled_back: laravel::Result<()> = db::transaction(async |tx| {
-            tx.query("INSERT INTO omega_cache (key, value, expiration) VALUES ('written', '1', 0)")
+            tx.query("INSERT INTO laravel_cache (key, value, expiration) VALUES ('written', '1', 0)")
                 .insert()
                 .await?;
             let acquired = tokio::time::timeout(
@@ -336,7 +339,7 @@ async fn rows_hold_prefixed_keys_json_values_and_unix_expirations() -> laravel::
 
     let rows = db_connection(&app)
         .await?
-        .query("SELECT \"key\", \"value\", expiration FROM omega_cache ORDER BY \"key\"")
+        .query("SELECT \"key\", \"value\", expiration FROM laravel_cache ORDER BY \"key\"")
         .select()
         .await?;
     let rows: Vec<(String, String, i64)> = rows
@@ -365,7 +368,7 @@ async fn the_connection_is_chosen_for_each_operation() -> laravel::Result<()> {
     let manager = app.resolve::<DatabaseManager>().await;
     let tenant = TempDir::new("cache-sqlite-tenant");
     manager.add_connection("tenant", sqlite(&tenant));
-    recreate_tables(&manager.connection("tenant")?, &["omega_report_cache"]).await?;
+    recreate_tables(&manager.connection("tenant")?, &["laravel_report_cache"]).await?;
 
     app.scope(async || {
         let reports = store(&app, "reports").await?;
@@ -393,7 +396,7 @@ async fn database_stores_open_nothing_until_used() -> laravel::Result<()> {
         .replace_env(Env::from_iter([("CACHE_STORE", "database")]))
         .with_config(|config, _| {
             config.database.default = "unreachable".into();
-            let mut unreachable = ConnectionConfig::new("postgres://omega@127.0.0.1:1/omega");
+            let mut unreachable = ConnectionConfig::new("postgres://laravel@127.0.0.1:1/laravel");
             unreachable.acquire_timeout = Duration::from_millis(100).into();
             config.database.add_connection("unreachable", unreachable);
         })
@@ -427,28 +430,28 @@ async fn missing_tables_and_invalid_table_names_are_errors() -> laravel::Result<
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_stores_values_in_their_tables() -> laravel::Result<()> {
-    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+    let url = std::env::var("LARAVEL_TEST_POSTGRES_URL")?;
     let app = application(ConnectionConfig::new(url), DatabaseStore::new().without_pruning()).await?;
 
     app.scope(async || store_contract(&app).await).await?;
     app.scope(crate::cache::concurrency_contract).await?;
-    recreate_tables(&db_connection(&app).await?, &["omega_cache_locks"]).await?;
+    recreate_tables(&db_connection(&app).await?, &["laravel_cache_locks"]).await?;
     app.scope(async || transaction_lock_contract(&app).await).await?;
     app.scope(transaction_increment_contract).await
 }
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable database"]
 async fn mysql_stores_values_in_their_tables() -> laravel::Result<()> {
-    let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
+    let url = std::env::var("LARAVEL_TEST_MYSQL_URL")?;
     let app = application(ConnectionConfig::new(url), DatabaseStore::new().without_pruning()).await?;
 
     app.scope(async || store_contract(&app).await).await?;
     app.scope(crate::cache::concurrency_contract).await?;
-    recreate_tables(&db_connection(&app).await?, &["omega_cache_locks"]).await?;
+    recreate_tables(&db_connection(&app).await?, &["laravel_cache_locks"]).await?;
     app.scope(async || transaction_lock_contract(&app).await).await?;
     app.scope(transaction_increment_contract).await
 }
@@ -475,8 +478,8 @@ async fn cache_prune_deletes_expired_values_and_locks() -> laravel::Result<()> {
         .assert_successful()
         .assert_error_output_contains("Expired entries pruned from cache store `database`.");
 
-    assert_eq!(count_rows(&app, "omega_cache").await?, 1);
-    assert_eq!(count_rows(&app, "omega_cache_locks").await?, 1);
+    assert_eq!(count_rows(&app, "laravel_cache").await?, 1);
+    assert_eq!(count_rows(&app, "laravel_cache_locks").await?, 1);
     Ok(())
 }
 
@@ -495,14 +498,14 @@ async fn servers_sharing_the_tables_prune_once_per_interval() -> laravel::Result
     let started = start.as_second();
     connection
         .query(db::sqlx::AssertSqlSafe(format!(
-            "INSERT INTO omega_cache VALUES ('laravel_cache_old', '1', {})",
+            "INSERT INTO laravel_cache VALUES ('laravel_cache_old', '1', {})",
             started + 1
         )))
         .statement()
         .await?;
     connection
         .query(db::sqlx::AssertSqlSafe(format!(
-            "INSERT INTO omega_cache_locks VALUES ('laravel:cache:prune:omega_cache', 'elsewhere', {})",
+            "INSERT INTO laravel_cache_locks VALUES ('laravel:cache:prune:laravel_cache', 'elsewhere', {})",
             started + 3600
         )))
         .statement()
@@ -517,7 +520,7 @@ async fn servers_sharing_the_tables_prune_once_per_interval() -> laravel::Result
         .await?;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(
-        count_expired(&first, "omega_cache").await?,
+        count_expired(&first, "laravel_cache").await?,
         1,
         "the expired value is still there"
     );
@@ -527,10 +530,10 @@ async fn servers_sharing_the_tables_prune_once_per_interval() -> laravel::Result
         .scope(async || laravel::cache::put("latest", 1, HOUR).await)
         .await?;
     assert!(
-        eventually(async || Ok(count_expired(&first, "omega_cache").await? == 0)).await?,
+        eventually(async || Ok(count_expired(&first, "laravel_cache").await? == 0)).await?,
         "the expired value is pruned"
     );
-    assert_eq!(count_rows(&first, "omega_cache").await?, 3);
+    assert_eq!(count_rows(&first, "laravel_cache").await?, 3);
     Ok(())
 }
 
@@ -546,8 +549,8 @@ async fn stores_without_pruning_leave_expired_rows() -> laravel::Result<()> {
     app.scope(async || laravel::cache::put("new", 1, HOUR).await).await?;
     tokio::time::sleep(Duration::from_millis(50)).await;
 
-    assert_eq!(count_expired(&app, "omega_cache").await?, 1);
-    assert_eq!(count_rows(&app, "omega_cache_locks").await?, 0);
+    assert_eq!(count_expired(&app, "laravel_cache").await?, 1);
+    assert_eq!(count_rows(&app, "laravel_cache_locks").await?, 0);
     Ok(())
 }
 
@@ -570,9 +573,9 @@ async fn background_pruning_clears_a_backlog_in_one_pass() -> laravel::Result<()
     app.scope(async || laravel::cache::put("new", 1, HOUR).await).await?;
 
     assert!(
-        eventually(async || Ok(count_expired(&app, "omega_cache").await? == 0)).await?,
+        eventually(async || Ok(count_expired(&app, "laravel_cache").await? == 0)).await?,
         "{} expired values are left after one prune",
-        count_expired(&app, "omega_cache").await?
+        count_expired(&app, "laravel_cache").await?
     );
     Ok(())
 }

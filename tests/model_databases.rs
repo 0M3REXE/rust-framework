@@ -317,11 +317,11 @@ async fn times_keep_the_connections_precision_on_sqlite() -> laravel::Result<()>
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn times_keep_the_connections_precision_on_postgres() -> laravel::Result<()> {
     for precision in [0, 6] {
         let mut connection =
-            crate::support::fresh_database(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "omega_precision").await?;
+            crate::support::fresh_database(&std::env::var("LARAVEL_TEST_POSTGRES_URL")?, "laravel_precision").await?;
         connection.time_precision = precision;
 
         precision_contract(app(connection), precision).await?;
@@ -332,11 +332,11 @@ async fn times_keep_the_connections_precision_on_postgres() -> laravel::Result<(
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
 async fn times_keep_the_connections_precision_on_mysql() -> laravel::Result<()> {
     for precision in [0, 6] {
         let mut connection =
-            crate::support::fresh_database(&crate::support::mysql_or_mariadb_url().await?, "omega_precision").await?;
+            crate::support::fresh_database(&crate::support::mysql_or_mariadb_url().await?, "laravel_precision").await?;
         connection.time_precision = precision;
 
         precision_contract(app(connection), precision).await?;
@@ -1012,10 +1012,10 @@ async fn a_union_of_model_queries_orders_by_a_typed_column(app: Application) -> 
 }
 
 on_each_database! {
-    models_write_and_load_relations => "omega_models",
-    sometimes_fields_fill_only_what_the_request_sends => "omega_model_sometimes",
-    query_updates_and_doesnt_have_where => "omega_model_queries",
-    aggregates_and_count_filters => "omega_model_aggregates",
-    a_union_of_model_queries_orders_by_a_typed_column => "omega_model_union_order",
-    rows_that_set_different_columns_insert_and_upsert => "omega_model_insert_columns",
+    models_write_and_load_relations => "laravel_models",
+    sometimes_fields_fill_only_what_the_request_sends => "laravel_model_sometimes",
+    query_updates_and_doesnt_have_where => "laravel_model_queries",
+    aggregates_and_count_filters => "laravel_model_aggregates",
+    a_union_of_model_queries_orders_by_a_typed_column => "laravel_model_union_order",
+    rows_that_set_different_columns_insert_and_upsert => "laravel_model_insert_columns",
 }

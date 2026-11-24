@@ -38,7 +38,7 @@ async fn datetimes_match_classic_or_the_explicit_format_and_precision_policy() {
             rules = rules.nullable("event_time");
         }
         let actual = errors(rules, fixture["input"].clone()).await;
-        let expected = fixture.get("omega_errors").unwrap_or(&fixture["errors"]);
+        let expected = fixture.get("expected_errors").unwrap_or(&fixture["errors"]);
         if actual != *expected {
             failures.push(format!("{name} {}: {actual} != {expected}", fixture["input"]));
         }

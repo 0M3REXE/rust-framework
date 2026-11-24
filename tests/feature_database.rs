@@ -46,9 +46,9 @@ async fn values_are_rows_of_json_keyed_by_name_and_scope() -> laravel::Result<()
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_keeps_values_in_the_table() -> laravel::Result<()> {
-    let app = app_on(&std::env::var("OMEGA_TEST_POSTGRES_URL")?);
+    let app = app_on(&std::env::var("LARAVEL_TEST_POSTGRES_URL")?);
     rows_contract(&app).await?;
 
     let checks = (1..=4).map(|_| app.scope(async || Member { id: 5 }.features().value(ticket).await));
@@ -303,9 +303,9 @@ async fn a_missing_features_table_fails_the_first_check_not_the_boot() -> larave
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable InnoDB database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable InnoDB database"]
 async fn mysql_reads_a_value_stored_after_the_transaction_began() -> laravel::Result<()> {
-    let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
+    let url = std::env::var("LARAVEL_TEST_MYSQL_URL")?;
     let app = configure()
         .with_envs([("FEATURE_STORE", "database"), ("DATABASE_URL", url.as_str())])
         .create();

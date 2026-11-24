@@ -16,7 +16,7 @@ use tokio::sync::Notify;
 
 use crate::support::TempDir;
 
-const TABLE: &str = "omega_sessions";
+const TABLE: &str = "laravel_sessions";
 
 /// Taylor, whose ID is 7 and whose email is `taylor@example.com`, is the only user.
 #[derive(Default)]
@@ -480,9 +480,9 @@ async fn invalid_table_names_stop_startup_and_missing_tables_fail_requests() -> 
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_keeps_sessions_in_the_table() -> laravel::Result<()> {
-    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+    let url = std::env::var("LARAVEL_TEST_POSTGRES_URL")?;
     let app = application(ConnectionConfig::new(url), NEVER).await?;
     session_contract(&app).await?;
 
@@ -517,9 +517,9 @@ async fn postgres_keeps_sessions_in_the_table() -> laravel::Result<()> {
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable database"]
 async fn mysql_keeps_sessions_in_the_table() -> laravel::Result<()> {
-    let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
+    let url = std::env::var("LARAVEL_TEST_MYSQL_URL")?;
     let app = application(ConnectionConfig::new(url), NEVER).await?;
 
     session_contract(&app).await

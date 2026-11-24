@@ -400,7 +400,7 @@ fn seed_once_takes_a_seeder() {
 
 #[cfg(feature = "database-postgres")]
 #[test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 fn postgres_seed_once_seeds_databases_named_after_the_seeder() -> laravel::Result<()> {
     let (name, copy) = postgres_seed_once(|app| app.seed_once(admins))?;
     assert_eq!(copy, format!("{name}_unit_admins_1"));
@@ -409,7 +409,7 @@ fn postgres_seed_once_seeds_databases_named_after_the_seeder() -> laravel::Resul
 
 #[cfg(feature = "database-postgres")]
 #[test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 fn postgres_seed_once_shortens_long_seeder_names() -> laravel::Result<()> {
     let (name, copy) = postgres_seed_once(|app| app.seed_once(catalog_with_posts_comments_and_their_authors))?;
     assert!(copy.len() <= 63, "PostgreSQL would truncate `{copy}`");
@@ -424,9 +424,9 @@ fn postgres_seed_once_shortens_long_seeder_names() -> laravel::Result<()> {
 /// the first's rows, and drop the copy. Returns the configured database's name and the copy's.
 #[cfg(feature = "database-postgres")]
 fn postgres_seed_once(seed: impl Fn(ApplicationBuilder) -> ApplicationBuilder) -> laravel::Result<(String, String)> {
-    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+    let url = std::env::var("LARAVEL_TEST_POSTGRES_URL")?;
     let (server, _) = url.rsplit_once('/').expect("the URL should name a database");
-    let name = format!("omega_seed_once_{}", std::process::id());
+    let name = format!("laravel_seed_once_{}", std::process::id());
     let configured = format!("{server}/{name}");
     let application = || {
         seed(

@@ -84,8 +84,8 @@ pub trait Str: sealed::Sealed {
     #[must_use]
     fn lower_first(&self) -> String;
 
-    /// Splits the string before each uppercase letter, so `laravelOmega` becomes
-    /// `["laravel", "Omega"]`.
+    /// Splits the string before each uppercase letter, so `laravelFramework` becomes
+    /// `["laravel", "Framework"]`.
     #[must_use]
     fn split_upper(&self) -> Vec<&str>;
 

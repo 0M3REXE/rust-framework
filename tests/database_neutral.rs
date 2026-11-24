@@ -1584,10 +1584,10 @@ async fn neutral_sqlite_queries_and_transactions() -> laravel::Result<()> {
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn neutral_postgres_queries_and_transactions() -> laravel::Result<()> {
     let manager = DatabaseManager::new(&Database::default(), "/tmp");
-    let config = definition(std::env::var("OMEGA_TEST_POSTGRES_URL")?);
+    let config = definition(std::env::var("LARAVEL_TEST_POSTGRES_URL")?);
     let connection = manager.connect(config.clone())?;
     assert_eq!(connection.driver(), Driver::Postgres);
     let row = connection
@@ -1650,10 +1650,10 @@ async fn neutral_postgres_queries_and_transactions() -> laravel::Result<()> {
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable database"]
 async fn neutral_mysql_queries_and_transactions() -> laravel::Result<()> {
     let manager = DatabaseManager::new(&Database::default(), "/tmp");
-    let config = definition(std::env::var("OMEGA_TEST_MYSQL_URL")?);
+    let config = definition(std::env::var("LARAVEL_TEST_MYSQL_URL")?);
     let connection = manager.connect(config.clone())?;
     let row = connection
         .query("SELECT CAST(18446744073709551615 AS UNSIGNED) AS id, CURRENT_TIMESTAMP AS unsupported")

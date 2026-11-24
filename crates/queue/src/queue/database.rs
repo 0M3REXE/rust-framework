@@ -363,7 +363,7 @@ mod tests {
     async fn a_renewal_landing_after_a_release_leaves_the_job_released() {
         use crate::config::database::{ConnectionConfig, Database};
 
-        let directory = std::env::temp_dir().join(format!("omega-queue-renew-{}", JobId::generate()));
+        let directory = std::env::temp_dir().join(format!("laravel-queue-renew-{}", JobId::generate()));
         std::fs::create_dir_all(&directory).unwrap();
         let mut config = Database {
             default: "sqlite".into(),

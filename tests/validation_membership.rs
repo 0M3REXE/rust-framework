@@ -118,7 +118,7 @@ async fn membership_matches_classic_with_explicit_strict_contains_differences() 
         if fixture["nullable"] == true {
             rules = rules.nullable("value");
         }
-        let expected = fixture.get("omega_errors").unwrap_or(&fixture["errors"]);
+        let expected = fixture.get("expected_errors").unwrap_or(&fixture["errors"]);
         assert_eq!(errors(&rules, &fixture["input"]).await, *expected, "{fixture}");
     }
 }

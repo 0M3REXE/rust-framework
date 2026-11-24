@@ -331,8 +331,8 @@ fn local_request_lines_are_concise_without_changing_other_logs() {
     use laravel::config::logging::LogFormat;
     use std::process::Command;
 
-    if let Some(root) = std::env::var_os("OMEGA_TEST_LEAN_REQUEST_LOGS") {
-        let environment = std::env::var("OMEGA_TEST_REQUEST_ENV").unwrap();
+    if let Some(root) = std::env::var_os("LARAVEL_TEST_LEAN_REQUEST_LOGS") {
+        let environment = std::env::var("LARAVEL_TEST_REQUEST_ENV").unwrap();
         let app = Application::configure()
             .replace_env(Env::from_iter([("APP_ENV", environment.as_str())]))
             .with_config(|config, _| {
@@ -381,8 +381,8 @@ fn local_request_lines_are_concise_without_changing_other_logs() {
                 "logging::local_request_lines_are_concise_without_changing_other_logs",
                 "--nocapture",
             ])
-            .env("OMEGA_TEST_LEAN_REQUEST_LOGS", root.as_os_str())
-            .env("OMEGA_TEST_REQUEST_ENV", environment)
+            .env("LARAVEL_TEST_LEAN_REQUEST_LOGS", root.as_os_str())
+            .env("LARAVEL_TEST_REQUEST_ENV", environment)
             .env("NO_COLOR", if ansi { "" } else { "1" })
             .env("FORCE_COLOR", if ansi { "1" } else { "0" })
             .env("COLORTERM", "truecolor")
@@ -478,13 +478,13 @@ fn piped_logs_respect_color_overrides() {
     use laravel::config::logging::LogFormat;
     use std::process::Command;
 
-    if let Some(root) = std::env::var_os("OMEGA_TEST_LOG_COLORS") {
+    if let Some(root) = std::env::var_os("LARAVEL_TEST_LOG_COLORS") {
         let app = Application::configure()
             .replace_env(Env::default())
             .with_config(|config, _| {
                 config.app.base_path = root.into();
                 config.logging.channels = vec![LogChannel::stderr(), LogChannel::stdout(), LogChannel::daily()];
-                if std::env::var_os("OMEGA_TEST_JSON_LOGS").is_some() {
+                if std::env::var_os("LARAVEL_TEST_JSON_LOGS").is_some() {
                     config.logging.format = LogFormat::Json;
                 }
             })
@@ -510,10 +510,10 @@ fn piped_logs_respect_color_overrides() {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args(["--exact", "logging::piped_logs_respect_color_overrides", "--nocapture"])
-            .env("OMEGA_TEST_LOG_COLORS", root.as_os_str())
+            .env("LARAVEL_TEST_LOG_COLORS", root.as_os_str())
             .env_remove("FORCE_COLOR")
             .env_remove("NO_COLOR")
-            .env_remove("OMEGA_TEST_JSON_LOGS");
+            .env_remove("LARAVEL_TEST_JSON_LOGS");
         if let Some(value) = force {
             command.env("FORCE_COLOR", value);
         }
@@ -521,7 +521,7 @@ fn piped_logs_respect_color_overrides() {
             command.env("NO_COLOR", value);
         }
         if json {
-            command.env("OMEGA_TEST_JSON_LOGS", "1");
+            command.env("LARAVEL_TEST_JSON_LOGS", "1");
         }
         let output = command.output().unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -552,7 +552,7 @@ fn command_errors_are_reported_without_duplicate_console_logs() {
     use laravel::testing::MakesConsoleRequests;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    if let Some(root) = std::env::var_os("OMEGA_TEST_COMMAND_ERRORS") {
+    if let Some(root) = std::env::var_os("LARAVEL_TEST_COMMAND_ERRORS") {
         let reports = Arc::new(AtomicUsize::new(0));
         let count = reports.clone();
         let layer = Lines::default();
@@ -562,7 +562,7 @@ fn command_errors_are_reported_without_duplicate_console_logs() {
             .with_config(|config, _| {
                 config.app.base_path = root.into();
                 config.logging.channels = vec![LogChannel::stderr(), LogChannel::stdout(), LogChannel::daily()];
-                if std::env::var_os("OMEGA_TEST_JSON_LOGS").is_some() {
+                if std::env::var_os("LARAVEL_TEST_JSON_LOGS").is_some() {
                     config.logging.format = LogFormat::Json;
                 }
             })
@@ -610,10 +610,10 @@ fn command_errors_are_reported_without_duplicate_console_logs() {
                 "logging::command_errors_are_reported_without_duplicate_console_logs",
                 "--nocapture",
             ])
-            .env("OMEGA_TEST_COMMAND_ERRORS", root.as_os_str())
-            .env_remove("OMEGA_TEST_JSON_LOGS");
+            .env("LARAVEL_TEST_COMMAND_ERRORS", root.as_os_str())
+            .env_remove("LARAVEL_TEST_JSON_LOGS");
         if json {
-            child.env("OMEGA_TEST_JSON_LOGS", "1");
+            child.env("LARAVEL_TEST_JSON_LOGS", "1");
         }
         let result = child.output().unwrap();
         assert!(result.status.success(), "{result:?}");
@@ -653,7 +653,7 @@ fn a_destination_listed_twice_stops_the_application() {
 /// sqlx checks its query log level with `log::log_enabled!` after each query, then logs with `tracing`.
 #[test]
 fn a_log_check_every_channel_rejects_keeps_the_next_line() {
-    if std::env::var_os("OMEGA_TEST_REJECTED_LOG_CHECK").is_some() {
+    if std::env::var_os("LARAVEL_TEST_REJECTED_LOG_CHECK").is_some() {
         let app = Application::configure()
             .replace_env(Env::default())
             .with_config(|config, _| config.logging.channels = vec![LogChannel::stderr()])
@@ -674,7 +674,7 @@ fn a_log_check_every_channel_rejects_keeps_the_next_line() {
             "logging::a_log_check_every_channel_rejects_keeps_the_next_line",
             "--nocapture",
         ])
-        .env("OMEGA_TEST_REJECTED_LOG_CHECK", "1")
+        .env("LARAVEL_TEST_REJECTED_LOG_CHECK", "1")
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -698,7 +698,7 @@ fn a_log_logger_installed_first_keeps_the_application_logs() {
         fn flush(&self) {}
     }
 
-    if std::env::var_os("OMEGA_TEST_LOG_LOGGER_FIRST").is_some() {
+    if std::env::var_os("LARAVEL_TEST_LOG_LOGGER_FIRST").is_some() {
         log::set_logger(&Silent).unwrap();
         let app = Application::configure()
             .replace_env(Env::default())
@@ -718,7 +718,7 @@ fn a_log_logger_installed_first_keeps_the_application_logs() {
             "logging::a_log_logger_installed_first_keeps_the_application_logs",
             "--nocapture",
         ])
-        .env("OMEGA_TEST_LOG_LOGGER_FIRST", "1")
+        .env("LARAVEL_TEST_LOG_LOGGER_FIRST", "1")
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

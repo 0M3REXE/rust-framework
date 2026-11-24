@@ -591,7 +591,7 @@ mod tests {
 
     #[test]
     fn the_process_exits_without_waiting_for_blocking_work_that_never_returns() {
-        if std::env::var_os("OMEGA_TEST_BLOCKING_EXIT").is_some() {
+        if std::env::var_os("LARAVEL_TEST_BLOCKING_EXIT").is_some() {
             std::thread::spawn(|| {
                 std::thread::sleep(Duration::from_secs(30));
                 std::process::exit(101);
@@ -612,7 +612,7 @@ mod tests {
                 "--exact",
                 "foundation::console::tests::the_process_exits_without_waiting_for_blocking_work_that_never_returns",
             ])
-            .env("OMEGA_TEST_BLOCKING_EXIT", "1")
+            .env("LARAVEL_TEST_BLOCKING_EXIT", "1")
             .output()
             .unwrap();
 
@@ -911,7 +911,10 @@ mod tests {
 
         async fn request(address: SocketAddr) -> tokio::net::TcpStream {
             let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-            stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+            stream
+                .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
             stream
         }
 

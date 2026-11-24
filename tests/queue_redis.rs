@@ -243,7 +243,7 @@ async fn wait_for(app: &Application, queue: &str, expected: impl Fn(&State) -> b
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn failed_attempts_wait_out_their_backoff_then_fail_for_good() {
     let (app, queue) = application(None);
     dispatch(&app, Flaky { id: 1, failures: 2 }).await;
@@ -309,7 +309,7 @@ async fn failed_attempts_wait_out_their_backoff_then_fail_for_good() {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
     let (app, queue) = application(None);
     dispatch(&app, ReleaseOnce).await;
@@ -367,7 +367,7 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn a_lapsed_reservation_goes_to_another_worker_and_the_first_leaves_the_job_alone() {
     let (app, queue) = application(None);
     dispatch(&app, Hold).await;
@@ -430,7 +430,7 @@ async fn a_lapsed_reservation_goes_to_another_worker_and_the_first_leaves_the_jo
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn workers_racing_for_jobs_each_take_different_ones() {
     let (app, queue) = application(Some(Duration::from_millis(200)));
     for note in 0..40 {
@@ -457,7 +457,7 @@ async fn workers_racing_for_jobs_each_take_different_ones() {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn a_waiting_worker_takes_a_job_once_it_is_pushed_and_stopping_it_loses_nothing() {
     let (app, queue) = application(Some(Duration::from_secs(10)));
 
@@ -515,7 +515,7 @@ async fn sizes(app: &Application, queue: &str) -> QueueSizes {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn sizes_count_due_jobs_and_lapsed_reservations_as_pending() {
     let (app, queue) = application(None);
     dispatch(&app, Note("first".into())).await;
@@ -549,7 +549,7 @@ async fn sizes_count_due_jobs_and_lapsed_reservations_as_pending() {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn reserving_moves_at_most_a_hundred_due_jobs_per_script() {
     let (app, queue) = application(None);
     let notes: Vec<_> = (0..150).map(|note| format!("note {note:03}")).collect();
@@ -575,7 +575,7 @@ async fn reserving_moves_at_most_a_hundred_due_jobs_per_script() {
 
 #[cfg(feature = "database-sqlite")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn batches_push_their_jobs_in_order_a_thousand_per_script() {
     use laravel::config::database::ConnectionConfig as DatabaseConnection;
     use laravel::db;
@@ -623,10 +623,10 @@ async fn batches_push_their_jobs_in_order_a_thousand_per_script() {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_CLUSTER_URL pointing to a node of a disposable Redis Cluster"]
+#[ignore = "requires LARAVEL_TEST_REDIS_CLUSTER_URL pointing to a node of a disposable Redis Cluster"]
 async fn each_queue_keeps_its_jobs_on_one_node_of_a_cluster() {
-    let node =
-        std::env::var("OMEGA_TEST_REDIS_CLUSTER_URL").expect("OMEGA_TEST_REDIS_CLUSTER_URL points to a cluster node");
+    let node = std::env::var("LARAVEL_TEST_REDIS_CLUSTER_URL")
+        .expect("LARAVEL_TEST_REDIS_CLUSTER_URL points to a cluster node");
     let queues: Vec<String> = (0..4).map(|_| key("cluster")).collect();
     let app = Application::configure()
         .replace_env(Env::default())
@@ -656,7 +656,7 @@ async fn each_queue_keeps_its_jobs_on_one_node_of_a_cluster() {
     let notes: Vec<_> = records(&app)
         .await
         .into_iter()
-        .filter(|record| record.starts_with("omega-test"))
+        .filter(|record| record.starts_with("laravel-test"))
         .collect();
     let expected: Vec<_> = queues.iter().map(|queue| format!("{queue} as attempt 1")).collect();
     assert_eq!(notes, expected, "each queue's job ran, in the queues' order");

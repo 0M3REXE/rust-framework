@@ -56,7 +56,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 Integration tests that require an `Application` live in the root crate (`tests/` for public API tests and `src/tests/` for internal unit tests).
 
-Database integration tests against PostgreSQL and MySQL/MariaDB are ignored by default. To run them, point `OMEGA_TEST_POSTGRES_URL` and `OMEGA_TEST_MYSQL_URL` at dedicated, disposable databases (PostgreSQL cancellation tests require a non-TLS TCP endpoint):
+Database integration tests against PostgreSQL and MySQL/MariaDB are ignored by default. To run them, point `LARAVEL_TEST_POSTGRES_URL` and `LARAVEL_TEST_MYSQL_URL` at dedicated, disposable databases (PostgreSQL cancellation tests require a non-TLS TCP endpoint):
 
 ```bash
 cargo test --all-features --test integration database -- --include-ignored

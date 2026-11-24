@@ -571,17 +571,17 @@ async fn sqlite_workers_retry_fail_and_recover_jobs() {
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_queues_push_and_work_jobs() {
-    let url = std::env::var("OMEGA_TEST_POSTGRES_URL").unwrap();
+    let url = std::env::var("LARAVEL_TEST_POSTGRES_URL").unwrap();
     database_contracts(url).await;
 }
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable database"]
 async fn mysql_queues_push_and_work_jobs() {
-    let url = std::env::var("OMEGA_TEST_MYSQL_URL").unwrap();
+    let url = std::env::var("LARAVEL_TEST_MYSQL_URL").unwrap();
     database_contracts(url).await;
 }
 

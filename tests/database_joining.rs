@@ -129,7 +129,7 @@ async fn services_rules_and_awaited_listeners_join_the_requests_transaction() ->
     app.scope(create_tables).await?;
 
     app.post("/api/teams")
-        .json(json!({ "names": ["Omega", "Classic"] }))
+        .json(json!({ "names": ["Laravel", "Classic"] }))
         .await
         .assert_ok()
         .assert_json(json!({ "teams": 2, "audits": 2 }));
@@ -786,7 +786,7 @@ async fn cursor_contract() -> laravel::Result<()> {
 }
 
 async fn open_cursors() -> laravel::Result<i64> {
-    let open = db::query!("SELECT COUNT(*) FROM pg_cursors WHERE name LIKE 'omega_cursor_%'")
+    let open = db::query!("SELECT COUNT(*) FROM pg_cursors WHERE name LIKE 'laravel_cursor_%'")
         .scalar::<i64>()
         .await?;
     Ok(open.unwrap_or_default())
@@ -896,18 +896,18 @@ async fn sqlite_cursor_callbacks_and_savepoints_join_the_transaction() -> larave
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_cursor_callbacks_and_savepoints_join_the_transaction() -> laravel::Result<()> {
-    let app = application(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?));
+    let app = application(ConnectionConfig::new(std::env::var("LARAVEL_TEST_POSTGRES_URL")?));
     app.scope(cursor_contract).await?;
     app.scope(savepoint_recovery_contract).await
 }
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable database"]
 async fn mysql_cursor_callbacks_and_savepoints_join_the_transaction() -> laravel::Result<()> {
-    let app = application(ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?));
+    let app = application(ConnectionConfig::new(std::env::var("LARAVEL_TEST_MYSQL_URL")?));
     app.scope(cursor_contract).await?;
     app.scope(savepoint_recovery_contract).await
 }

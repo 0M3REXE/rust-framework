@@ -1417,17 +1417,17 @@ mod database {
     }
 
     #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+    #[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
     async fn postgres_keeps_runs() {
-        let url = std::env::var("OMEGA_TEST_POSTGRES_URL").unwrap();
+        let url = std::env::var("LARAVEL_TEST_POSTGRES_URL").unwrap();
 
         the_database_store_keeps_runs(application(url).await).await;
     }
 
     #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+    #[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable database"]
     async fn mysql_keeps_runs() {
-        let url = std::env::var("OMEGA_TEST_MYSQL_URL").unwrap();
+        let url = std::env::var("LARAVEL_TEST_MYSQL_URL").unwrap();
 
         the_database_store_keeps_runs(application(url).await).await;
     }

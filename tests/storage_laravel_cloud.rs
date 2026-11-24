@@ -1,5 +1,5 @@
-//! Run against a Laravel Cloud Object Storage bucket with `OMEGA_TEST_CLOUD_BUCKET`,
-//! `OMEGA_TEST_CLOUD_ENDPOINT`, `OMEGA_TEST_CLOUD_KEY`, and `OMEGA_TEST_CLOUD_SECRET` set. The
+//! Run against a Laravel Cloud Object Storage bucket with `LARAVEL_TEST_CLOUD_BUCKET`,
+//! `LARAVEL_TEST_CLOUD_ENDPOINT`, `LARAVEL_TEST_CLOUD_KEY`, and `LARAVEL_TEST_CLOUD_SECRET` set. The
 //! test works under a random prefix and deletes everything it writes.
 
 use std::time::Duration;
@@ -14,22 +14,22 @@ fn var(name: &str) -> String {
 }
 
 #[tokio::test]
-#[ignore = "requires a Laravel Cloud bucket in OMEGA_TEST_CLOUD_*"]
+#[ignore = "requires a Laravel Cloud bucket in LARAVEL_TEST_CLOUD_*"]
 async fn laravel_cloud_buckets_stream_transfer_paginate_and_sign() {
     let mut config = Filesystems::default();
     config.add_disk(
         "cloud",
         LaravelCloudDisk::new(
-            var("OMEGA_TEST_CLOUD_BUCKET"),
-            var("OMEGA_TEST_CLOUD_ENDPOINT"),
-            var("OMEGA_TEST_CLOUD_KEY"),
-            var("OMEGA_TEST_CLOUD_SECRET"),
+            var("LARAVEL_TEST_CLOUD_BUCKET"),
+            var("LARAVEL_TEST_CLOUD_ENDPOINT"),
+            var("LARAVEL_TEST_CLOUD_KEY"),
+            var("LARAVEL_TEST_CLOUD_SECRET"),
         ),
     );
     let root = tempfile::tempdir().unwrap();
     let manager = StorageManager::new(&config, root.path());
     let disk = manager.disk("cloud").unwrap();
-    let prefix = format!("omega-{}", ulid::Ulid::new().to_string().to_lowercase());
+    let prefix = format!("laravel-{}", ulid::Ulid::new().to_string().to_lowercase());
     let path = |name: &str| format!("{prefix}/{name}");
 
     assert!(!disk.exists(&path("missing")).await.unwrap());

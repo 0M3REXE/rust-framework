@@ -318,7 +318,7 @@ mod sqs {
     use crate::queue_batches::create_batch_tables;
 
     fn endpoint() -> String {
-        std::env::var("OMEGA_TEST_SQS_ENDPOINT").expect("OMEGA_TEST_SQS_ENDPOINT names an SQS emulator")
+        std::env::var("LARAVEL_TEST_SQS_ENDPOINT").expect("LARAVEL_TEST_SQS_ENDPOINT names an SQS emulator")
     }
 
     fn connection() -> SqsQueue {
@@ -414,7 +414,7 @@ mod sqs {
     }
 
     #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    #[ignore = "requires LARAVEL_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
     async fn batches_send_their_jobs_to_sqs_ten_at_a_time() {
         let client = client().await;
         let (name, url) = create_queue(&client, "bulk").await;
@@ -445,7 +445,7 @@ mod sqs {
     }
 
     #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    #[ignore = "requires LARAVEL_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
     async fn cloud_batches_send_their_jobs_to_sqs_and_report_each_one_queued() {
         let client = client().await;
         let (name, url) = create_queue(&client, "managed-bulk").await;
@@ -506,7 +506,7 @@ mod sqs {
     }
 
     #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    #[ignore = "requires LARAVEL_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
     async fn sqs_queues_count_every_run_and_release_jobs_in_place() {
         let client = client().await;
         let (name, url) = create_queue(&client, "jobs").await;
@@ -579,7 +579,7 @@ mod sqs {
     }
 
     #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    #[ignore = "requires LARAVEL_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
     async fn a_lapsed_sqs_reservation_counts_as_an_attempt() {
         let client = client().await;
         let (name, url) = create_queue(&client, "lapsed").await;
@@ -638,7 +638,7 @@ mod sqs {
     }
 
     #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    #[ignore = "requires LARAVEL_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
     async fn jobs_waiting_longer_than_sqs_allows_are_sent_on_until_they_are_due() {
         let client = client().await;
         let (name, url) = create_queue(&client, "delays").await;
@@ -687,7 +687,7 @@ mod sqs {
     }
 
     #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    #[ignore = "requires LARAVEL_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
     async fn fifo_queues_keep_groups_in_order_drop_duplicates_and_refuse_delays() {
         let client = client().await;
         let (name, url) = create_fifo_queue(&client, "ordered").await;
@@ -774,7 +774,7 @@ mod sqs {
     }
 
     #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    #[ignore = "requires LARAVEL_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
     async fn payloads_too_large_for_sqs_overflow_into_the_cache() {
         let client = client().await;
         let (name, url) = create_queue(&client, "large").await;
@@ -953,7 +953,7 @@ mod sqs {
     }
 
     #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    #[ignore = "requires LARAVEL_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
     async fn cloud_workers_take_jobs_from_the_agent_and_report_them_to_laravel_cloud() {
         let client = client().await;
         let (name, url) = create_queue(&client, "managed").await;
@@ -1071,7 +1071,7 @@ mod sqs {
     }
 
     #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    #[ignore = "requires LARAVEL_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
     async fn cloud_workers_stop_once_the_agent_cant_take_a_result() {
         let client = client().await;
         let (name, url) = create_queue(&client, "managed-broken").await;

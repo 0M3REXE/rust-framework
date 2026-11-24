@@ -1,4 +1,4 @@
-//! Run against a disposable S3-compatible server with `OMEGA_TEST_S3_ENDPOINT` set.
+//! Run against a disposable S3-compatible server with `LARAVEL_TEST_S3_ENDPOINT` set.
 
 use std::time::Duration;
 
@@ -16,7 +16,8 @@ use laravel::storage::StorageManager;
 #[ignore = "requires a disposable S3 server with storage-test / storage-test-secret credentials"]
 async fn s3_and_laravel_cloud_buckets_stream_transfer_paginate_and_sign_without_acls() {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let endpoint = std::env::var("OMEGA_TEST_S3_ENDPOINT").expect("set OMEGA_TEST_S3_ENDPOINT to a disposable server");
+    let endpoint =
+        std::env::var("LARAVEL_TEST_S3_ENDPOINT").expect("set LARAVEL_TEST_S3_ENDPOINT to a disposable server");
     let client = Client::from_conf(
         aws_sdk_s3::Config::builder()
             .behavior_version(BehaviorVersion::latest())
@@ -39,7 +40,7 @@ async fn s3_and_laravel_cloud_buckets_stream_transfer_paginate_and_sign_without_
     );
     // The Laravel Cloud driver signs its own requests, so the server checks its signatures too.
     for laravel_cloud in [false, true] {
-        let prefix = format!("omega-{}", ulid::Ulid::new().to_string().to_lowercase());
+        let prefix = format!("laravel-{}", ulid::Ulid::new().to_string().to_lowercase());
         let buckets = [format!("{prefix}-a"), format!("{prefix}-b")];
         for bucket in &buckets {
             client.create_bucket().bucket(bucket).send().await.unwrap();

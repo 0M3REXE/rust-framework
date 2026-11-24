@@ -109,6 +109,6 @@ async fn upserts_read_the_tables_alias(app: Application) -> laravel::Result<()> 
 }
 
 on_each_database! {
-    a_locked_aggregate_counts_grouped_and_distinct_rows => "omega_writes_locked_aggregate",
-    upserts_read_the_tables_alias => "omega_writes_upsert_alias",
+    a_locked_aggregate_counts_grouped_and_distinct_rows => "laravel_writes_locked_aggregate",
+    upserts_read_the_tables_alias => "laravel_writes_upsert_alias",
 }

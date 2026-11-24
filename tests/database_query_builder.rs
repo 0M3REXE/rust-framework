@@ -22,17 +22,17 @@ fn sqlite() -> AnyConnection {
 
 #[cfg(feature = "database-postgres")]
 fn postgres() -> AnyConnection {
-    connect("postgres://localhost/omega")
+    connect("postgres://localhost/laravel")
 }
 
 #[cfg(feature = "database-mysql")]
 fn mysql() -> AnyConnection {
-    connect("mysql://localhost/omega")
+    connect("mysql://localhost/laravel")
 }
 
 #[cfg(feature = "database-mysql")]
 fn mariadb() -> AnyConnection {
-    connect("mariadb://localhost/omega")
+    connect("mariadb://localhost/laravel")
 }
 
 #[track_caller]
@@ -1560,7 +1560,7 @@ async fn joins_and_unions() -> laravel::Result<()> {
     let posts = || db::table("qb_posts");
     posts()
         .insert([
-            values! { user_id: 1, title: "Omega" },
+            values! { user_id: 1, title: "Laravel" },
             values! { user_id: 2, title: "Queues" },
             values! { user_id: 1, title: "Builders" },
         ])
@@ -1581,7 +1581,7 @@ async fn joins_and_unions() -> laravel::Result<()> {
                 author: "Taylor Otwell".into()
             },
             Authored {
-                title: "Omega".into(),
+                title: "Laravel".into(),
                 author: "Taylor Otwell".into()
             },
         ]
@@ -1832,14 +1832,14 @@ async fn queries_resolve_a_named_connection_when_they_run() -> laravel::Result<(
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn query_builder_runs_on_postgres() -> laravel::Result<()> {
-    execution_contract(definition(std::env::var("OMEGA_TEST_POSTGRES_URL")?)).await
+    execution_contract(definition(std::env::var("LARAVEL_TEST_POSTGRES_URL")?)).await
 }
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
 async fn query_builder_runs_on_mysql() -> laravel::Result<()> {
     execution_contract(definition(crate::support::mysql_or_mariadb_url().await?)).await
 }
@@ -1910,7 +1910,7 @@ async fn full_text_search() -> laravel::Result<()> {
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MARIADB_URL pointing to a disposable MariaDB 11.7 or later database"]
+#[ignore = "requires LARAVEL_TEST_MARIADB_URL pointing to a disposable MariaDB 11.7 or later database"]
 async fn vectors_run_on_mariadb() -> laravel::Result<()> {
     let app = Application::configure()
         .replace_env(Env::default())
@@ -1918,7 +1918,7 @@ async fn vectors_run_on_mariadb() -> laravel::Result<()> {
             config.database.default = "primary".into();
             config.database.connections.insert(
                 "primary".into(),
-                definition(std::env::var("OMEGA_TEST_MARIADB_URL").unwrap()),
+                definition(std::env::var("LARAVEL_TEST_MARIADB_URL").unwrap()),
             );
         })
         .create();
@@ -1965,7 +1965,7 @@ async fn vectors_run_on_mariadb() -> laravel::Result<()> {
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database with the pgvector extension available"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database with the pgvector extension available"]
 async fn vectors_run_on_postgres_with_pgvector() -> laravel::Result<()> {
     let app = Application::configure()
         .replace_env(Env::default())
@@ -1973,7 +1973,7 @@ async fn vectors_run_on_postgres_with_pgvector() -> laravel::Result<()> {
             config.database.default = "primary".into();
             config.database.connections.insert(
                 "primary".into(),
-                definition(std::env::var("OMEGA_TEST_POSTGRES_URL").unwrap()),
+                definition(std::env::var("LARAVEL_TEST_POSTGRES_URL").unwrap()),
             );
         })
         .create();

@@ -50,11 +50,11 @@ pub fn expand(input: Input) -> syn::Result<TokenStream> {
         || quote! { ::laravel::db::__query_default_connection() },
         |connection| quote! { (#connection).query("") },
     );
-    let query = Ident::new("__omega_query", Span::mixed_site());
-    let sql = Ident::new("__omega_sql", Span::mixed_site());
-    let empty = Ident::new("__omega_empty_list", Span::mixed_site());
-    let value = Ident::new("__omega_value", Span::mixed_site());
-    let first = Ident::new("__omega_first", Span::mixed_site());
+    let query = Ident::new("__laravel_query", Span::mixed_site());
+    let sql = Ident::new("__laravel_sql", Span::mixed_site());
+    let empty = Ident::new("__laravel_empty_list", Span::mixed_site());
+    let value = Ident::new("__laravel_value", Span::mixed_site());
+    let first = Ident::new("__laravel_first", Span::mixed_site());
     let steps = parts.into_iter().map(|part| match part {
         Part::Sql(text) => quote! { #sql.push_str(#text); },
         Part::Value(name) => quote! {
@@ -112,9 +112,9 @@ pub fn expand_raw(input: Expr) -> syn::Result<TokenStream> {
             ::laravel::db::Raw::__verbatim(::laravel::db::sqlx::SqlSafeStr::into_sql_str(#input))
         });
     };
-    let raw = Ident::new("__omega_raw", Span::mixed_site());
-    let value = Ident::new("__omega_value", Span::mixed_site());
-    let first = Ident::new("__omega_first", Span::mixed_site());
+    let raw = Ident::new("__laravel_raw", Span::mixed_site());
+    let value = Ident::new("__laravel_value", Span::mixed_site());
+    let first = Ident::new("__laravel_first", Span::mixed_site());
     let steps = parse_template(&literal)?
         .into_iter()
         .map(|part| match part {

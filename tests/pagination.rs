@@ -709,17 +709,17 @@ async fn cursor_pages_follow_the_ordering_both_ways_on_sqlite() -> laravel::Resu
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn cursor_pages_follow_the_ordering_both_ways_on_postgres() -> laravel::Result<()> {
     cursor_contract(cursor_app(ConnectionConfig::new(std::env::var(
-        "OMEGA_TEST_POSTGRES_URL",
+        "LARAVEL_TEST_POSTGRES_URL",
     )?)))
     .await
 }
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
 async fn cursor_pages_follow_the_ordering_both_ways_on_mysql() -> laravel::Result<()> {
     cursor_contract(cursor_app(ConnectionConfig::new(
         crate::support::mysql_or_mariadb_url().await?,

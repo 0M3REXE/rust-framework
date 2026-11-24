@@ -854,7 +854,7 @@ async fn pages_reload_as_the_client_that_visited_them() {
         .get("/posts/1?tab=reviews")
         .header("x-inertia", "true")
         .header("x-inertia-version", "1")
-        .header("x-team", "omega")
+        .header("x-team", "laravel")
         .await
         .assert_inertia();
     page.url("/posts/1?tab=reviews").equals("visits", 1).missing("reviews");
@@ -862,7 +862,7 @@ async fn pages_reload_as_the_client_that_visited_them() {
     page.reload()
         .await
         .equals("visits", 2)
-        .equals("team", "omega")
+        .equals("team", "laravel")
         .missing("reviews")
         .reload()
         .await

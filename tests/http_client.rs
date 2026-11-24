@@ -1267,7 +1267,7 @@ async fn url_parameters_fill_placeholders_with_encoded_segments() {
         let github = client::base_url("https://api.github.com").url_parameters([("owner", "laravel")]);
         github
             .get("/repos/{owner}/{repo}/issues/{number}")
-            .url_parameters((("repo", "omega framework"), ("number", 52)))
+            .url_parameters((("repo", "laravel framework"), ("number", 52)))
             .await
             .unwrap();
         client::get("{+endpoint}/docs/{version}")
@@ -1278,7 +1278,7 @@ async fn url_parameters_fill_placeholders_with_encoded_segments() {
         assert_eq!(
             urls,
             [
-                "https://api.github.com/repos/laravel/omega%20framework/issues/52",
+                "https://api.github.com/repos/laravel/laravel%20framework/issues/52",
                 "https://laravel.com/docs/13.x",
             ]
         );

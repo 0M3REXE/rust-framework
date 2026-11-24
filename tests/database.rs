@@ -1003,16 +1003,16 @@ async fn ambient_callbacks_are_isolated_between_joined_transactions_and_inherite
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_canceled_begin_discards_the_lease_and_canceled_savepoint_invalidates_its_parent()
 -> laravel::Result<()> {
     use laravel::db::sqlx::Postgres;
-    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+    let url = std::env::var("LARAVEL_TEST_POSTGRES_URL")?;
     let proxy = postgres_proxy::PostgresProxy::new(&url).await?;
     let manager = application().resolve::<DatabaseManager>().await;
     let observer = manager.connect(ConnectionConfig::new(url))?.typed::<Postgres>()?;
     observer
-        .query("CREATE TABLE omega_canceled_records (value INTEGER)")
+        .query("CREATE TABLE laravel_canceled_records (value INTEGER)")
         .statement()
         .await?;
     let mut config = ConnectionConfig::new(&proxy.url);
@@ -1031,11 +1031,11 @@ async fn postgres_canceled_begin_discards_the_lease_and_canceled_savepoint_inval
     drop(begin);
     proxy.release.notify_one();
     connection
-        .query("INSERT INTO omega_canceled_records VALUES (1)")
+        .query("INSERT INTO laravel_canceled_records VALUES (1)")
         .insert()
         .await?;
     let persisted = observer
-        .query("SELECT * FROM omega_canceled_records WHERE value = 1")
+        .query("SELECT * FROM laravel_canceled_records WHERE value = 1")
         .select()
         .await?
         .len();
@@ -1043,7 +1043,7 @@ async fn postgres_canceled_begin_discards_the_lease_and_canceled_savepoint_inval
 
     let records = Arc::new(Mutex::new(Vec::new()));
     let mut tx = connection.begin().await?;
-    tx.query("INSERT INTO omega_canceled_records VALUES (2)")
+    tx.query("INSERT INTO laravel_canceled_records VALUES (2)")
         .insert()
         .await?;
     tx.after_commit(push(&records, 2)).await?;
@@ -1062,7 +1062,7 @@ async fn postgres_canceled_begin_discards_the_lease_and_canceled_savepoint_inval
     assert!(tx.begin().await.is_err());
     let committed = tx.commit().await.is_ok();
     let rolled_back = observer
-        .query("SELECT * FROM omega_canceled_records WHERE value = 2")
+        .query("SELECT * FROM laravel_canceled_records WHERE value = 2")
         .select()
         .await?
         .is_empty();
@@ -1077,32 +1077,35 @@ async fn postgres_canceled_begin_discards_the_lease_and_canceled_savepoint_inval
     assert!(records.lock().unwrap().is_empty());
     assert!(rolled_back);
     connection.close().await;
-    observer.query("DROP TABLE omega_canceled_records").statement().await?;
+    observer
+        .query("DROP TABLE laravel_canceled_records")
+        .statement()
+        .await?;
     observer.close().await;
     Ok(())
 }
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -> laravel::Result<()> {
     use laravel::db::sqlx::Postgres;
     let manager = application().resolve::<DatabaseManager>().await;
     let connection = manager
-        .connect(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?))?
+        .connect(ConnectionConfig::new(std::env::var("LARAVEL_TEST_POSTGRES_URL")?))?
         .typed::<Postgres>()?;
     connection
-        .query("CREATE TABLE omega_aborted_records (value INTEGER PRIMARY KEY)")
+        .query("CREATE TABLE laravel_aborted_records (value INTEGER PRIMARY KEY)")
         .unprepared()
         .await?;
     let records = Arc::new(Mutex::new(Vec::new()));
     let mut tx = connection.begin().await?;
-    tx.query("INSERT INTO omega_aborted_records VALUES (1)")
+    tx.query("INSERT INTO laravel_aborted_records VALUES (1)")
         .insert()
         .await?;
     tx.after_commit(push(&records, 1)).await?;
     assert!(
-        tx.query("INSERT INTO omega_aborted_records VALUES (1)")
+        tx.query("INSERT INTO laravel_aborted_records VALUES (1)")
             .insert()
             .await
             .is_err()
@@ -1111,20 +1114,20 @@ async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -
     assert!(records.lock().unwrap().is_empty());
     assert!(
         connection
-            .query("SELECT * FROM omega_aborted_records")
+            .query("SELECT * FROM laravel_aborted_records")
             .select()
             .await?
             .is_empty()
     );
 
     let mut tx = connection.begin().await?;
-    tx.query("INSERT INTO omega_aborted_records VALUES (2)")
+    tx.query("INSERT INTO laravel_aborted_records VALUES (2)")
         .insert()
         .await?;
     let mut child = tx.begin().await?;
     assert!(
         child
-            .query("INSERT INTO omega_aborted_records VALUES (2)")
+            .query("INSERT INTO laravel_aborted_records VALUES (2)")
             .insert()
             .await
             .is_err()
@@ -1135,14 +1138,14 @@ async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -
     assert_eq!(*records.lock().unwrap(), [2]);
     assert_eq!(
         connection
-            .query("SELECT * FROM omega_aborted_records")
+            .query("SELECT * FROM laravel_aborted_records")
             .select()
             .await?
             .len(),
         1
     );
     connection
-        .query("DROP TABLE omega_aborted_records")
+        .query("DROP TABLE laravel_aborted_records")
         .unprepared()
         .await?;
     connection.close().await;
@@ -1151,23 +1154,23 @@ async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_commit_failure_retries_without_retaining_failed_attempt_callbacks() -> laravel::Result<()> {
     use laravel::db::sqlx::Postgres;
     let manager = application().resolve::<DatabaseManager>().await;
     let connection = manager
-        .connect(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?))?
+        .connect(ConnectionConfig::new(std::env::var("LARAVEL_TEST_POSTGRES_URL")?))?
         .typed::<Postgres>()?;
     connection
         .query(
-            "DROP TABLE IF EXISTS omega_retry_records; DROP SEQUENCE IF EXISTS omega_retry_attempt;
-        CREATE SEQUENCE omega_retry_attempt; CREATE TABLE omega_retry_records (value INTEGER);
-        CREATE OR REPLACE FUNCTION omega_fail_first_commit() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN IF nextval('omega_retry_attempt') = 1 THEN
+            "DROP TABLE IF EXISTS laravel_retry_records; DROP SEQUENCE IF EXISTS laravel_retry_attempt;
+        CREATE SEQUENCE laravel_retry_attempt; CREATE TABLE laravel_retry_records (value INTEGER);
+        CREATE OR REPLACE FUNCTION laravel_fail_first_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN IF nextval('laravel_retry_attempt') = 1 THEN
         RAISE EXCEPTION USING ERRCODE = '40001', MESSAGE = 'serialization failure at commit'; END IF;
         RETURN NEW; END $$;
-        CREATE CONSTRAINT TRIGGER omega_retry_commit AFTER INSERT ON omega_retry_records
-        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION omega_fail_first_commit()",
+        CREATE CONSTRAINT TRIGGER laravel_retry_commit AFTER INSERT ON laravel_retry_records
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION laravel_fail_first_commit()",
         )
         .unprepared()
         .await?;
@@ -1176,7 +1179,9 @@ async fn postgres_commit_failure_retries_without_retaining_failed_attempt_callba
     connection
         .transaction_with_attempts(3, async |tx| {
             let attempt = attempts.fetch_add(1, Ordering::SeqCst) as i64 + 1;
-            tx.query("INSERT INTO omega_retry_records VALUES (42)").insert().await?;
+            tx.query("INSERT INTO laravel_retry_records VALUES (42)")
+                .insert()
+                .await?;
             record_after_commit(Arc::clone(&records), attempt).await?;
             Ok(())
         })
@@ -1185,7 +1190,7 @@ async fn postgres_commit_failure_retries_without_retaining_failed_attempt_callba
     assert_eq!(*records.lock().unwrap(), [2]);
     assert_eq!(
         connection
-            .query("SELECT value FROM omega_retry_records")
+            .query("SELECT value FROM laravel_retry_records")
             .select_one()
             .await?
             .unwrap()
@@ -1194,13 +1199,13 @@ async fn postgres_commit_failure_retries_without_retaining_failed_attempt_callba
     );
     assert_eq!(
         connection
-            .query("SELECT * FROM omega_retry_records")
+            .query("SELECT * FROM laravel_retry_records")
             .select()
             .await?
             .len(),
         1
     );
-    connection.query("DROP TABLE omega_retry_records; DROP SEQUENCE omega_retry_attempt; DROP FUNCTION omega_fail_first_commit()").unprepared().await?;
+    connection.query("DROP TABLE laravel_retry_records; DROP SEQUENCE laravel_retry_attempt; DROP FUNCTION laravel_fail_first_commit()").unprepared().await?;
     connection.close().await;
     Ok(())
 }
@@ -1418,23 +1423,23 @@ async fn callback_factory_restores_its_captured_application_context_even_for_man
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable InnoDB database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable InnoDB database"]
 async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transaction() -> laravel::Result<()> {
     use laravel::db::sqlx::MySql;
     let manager = application().resolve::<DatabaseManager>().await;
     let connection = manager
-        .connect(ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?))?
+        .connect(ConnectionConfig::new(std::env::var("LARAVEL_TEST_MYSQL_URL")?))?
         .typed::<MySql>()?;
     connection
         .query(
-            "DROP TABLE IF EXISTS omega_retry_records;
-        CREATE TABLE omega_retry_records (id INTEGER PRIMARY KEY, value INTEGER) ENGINE=InnoDB;
-        INSERT INTO omega_retry_records VALUES (1,0),(2,0),(3,0),(4,0),(5,0),(6,0),(7,0),(8,0),(9,0),(10,0)",
+            "DROP TABLE IF EXISTS laravel_retry_records;
+        CREATE TABLE laravel_retry_records (id INTEGER PRIMARY KEY, value INTEGER) ENGINE=InnoDB;
+        INSERT INTO laravel_retry_records VALUES (1,0),(2,0),(3,0),(4,0),(5,0),(6,0),(7,0),(8,0),(9,0),(10,0)",
         )
         .unprepared()
         .await?;
     let mut peer = connection.begin().await?;
-    peer.query("UPDATE omega_retry_records SET value = 1 WHERE id > 1")
+    peer.query("UPDATE laravel_retry_records SET value = 1 WHERE id > 1")
         .update()
         .await?;
     let (done, completion) = tokio::sync::oneshot::channel();
@@ -1451,7 +1456,7 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
                 None
             };
             record_after_commit(Arc::clone(&records), attempt).await?;
-            tx.query("UPDATE omega_retry_records SET value = value + 1 WHERE id = 1")
+            tx.query("UPDATE laravel_retry_records SET value = value + 1 WHERE id = 1")
                 .update()
                 .await?;
             if let Some((mut peer, done)) = peer {
@@ -1459,7 +1464,7 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
                 tokio::spawn(async move {
                     let result = async {
                         let mut query = Box::pin(
-                            peer.query("UPDATE omega_retry_records SET value = value + 1 WHERE id = 1")
+                            peer.query("UPDATE laravel_retry_records SET value = value + 1 WHERE id = 1")
                                 .update(),
                         );
                         assert!(
@@ -1479,7 +1484,7 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
             let mut child = tx.begin().await?;
             child.after_commit(push(&records, 100 + attempt)).await?;
             child
-                .query("UPDATE omega_retry_records SET value = value + 1 WHERE id = 2")
+                .query("UPDATE laravel_retry_records SET value = value + 1 WHERE id = 2")
                 .update()
                 .await?;
             child.commit().await?;
@@ -1494,7 +1499,7 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
     for id in [1_i32, 2] {
         assert_eq!(
             connection
-                .query("SELECT value FROM omega_retry_records WHERE id = ?")
+                .query("SELECT value FROM laravel_retry_records WHERE id = ?")
                 .bind(id)
                 .select_one()
                 .await?
@@ -1503,7 +1508,7 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
             2
         );
     }
-    connection.query("DROP TABLE omega_retry_records").statement().await?;
+    connection.query("DROP TABLE laravel_retry_records").statement().await?;
     connection.close().await;
     Ok(())
 }

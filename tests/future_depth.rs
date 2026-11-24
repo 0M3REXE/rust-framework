@@ -96,17 +96,17 @@ async fn handlers_that_validate_query_and_commit_compile_and_run() -> laravel::R
     .await?;
 
     app.post("/api/projects")
-        .json(serde_json::json!({ "name": "Omega" }))
+        .json(serde_json::json!({ "name": "Laravel" }))
         .await
         .assert_ok();
     app.post("/api/projects")
-        .json(serde_json::json!({ "name": "Omega" }))
+        .json(serde_json::json!({ "name": "Laravel" }))
         .await
         .assert_unprocessable();
     app.get("/api/projects/first")
         .await
         .assert_ok()
-        .assert_json(serde_json::json!({ "id": 1, "name": "Omega" }));
+        .assert_json(serde_json::json!({ "id": 1, "name": "Laravel" }));
 
     Ok(())
 }

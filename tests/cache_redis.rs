@@ -1,4 +1,4 @@
-//! The Redis cache driver, against the server in `OMEGA_TEST_REDIS_URL`.
+//! The Redis cache driver, against the server in `LARAVEL_TEST_REDIS_URL`.
 
 use std::time::Duration;
 
@@ -52,7 +52,7 @@ async fn expires_in(connection: &mut Connection, key: &str) -> i64 {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn values_are_kept_on_the_cache_connection_under_the_prefix() -> laravel::Result<()> {
     let prefix = key("cache");
     let app = application("redis", &prefix);
@@ -131,7 +131,7 @@ async fn values_contract(app: &Application, prefix: &str) -> laravel::Result<()>
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn locks_are_kept_on_the_lock_connection_under_the_prefix() -> laravel::Result<()> {
     let prefix = key("cache");
     let app = application("redis", &prefix);
@@ -179,10 +179,10 @@ async fn locks_contract(app: &Application, prefix: &str) -> laravel::Result<()> 
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_CLUSTER_URL pointing to a node of a disposable Redis Cluster"]
+#[ignore = "requires LARAVEL_TEST_REDIS_CLUSTER_URL pointing to a node of a disposable Redis Cluster"]
 async fn values_spread_across_the_nodes_of_a_cluster() -> laravel::Result<()> {
-    let node =
-        std::env::var("OMEGA_TEST_REDIS_CLUSTER_URL").expect("OMEGA_TEST_REDIS_CLUSTER_URL points to a cluster node");
+    let node = std::env::var("LARAVEL_TEST_REDIS_CLUSTER_URL")
+        .expect("LARAVEL_TEST_REDIS_CLUSTER_URL points to a cluster node");
     let prefix = key("cache");
     let app = Application::configure()
         .replace_env(Env::from_iter([("CACHE_STORE", "redis")]))
@@ -216,7 +216,7 @@ async fn values_spread_across_the_nodes_of_a_cluster() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn counters_that_arent_integers_are_errors_a_failover_store_returns() -> laravel::Result<()> {
     let app = application("failover", &key("cache"));
 

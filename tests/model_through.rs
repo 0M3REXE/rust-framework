@@ -758,13 +758,13 @@ async fn a_nested_binding_scopes_through_has_many_through(app: Application) -> l
 }
 
 on_each_database! {
-    has_many_through_loads_each_parents_rows_with_one_query => "omega_through_load",
-    has_many_through_counts_and_filters_through_the_intermediate_rows => "omega_through_has",
-    has_one_through_holds_the_related_row_or_none => "omega_through_one",
-    a_through_relation_from_morph_many_reads_only_the_parents_type => "omega_through_morph",
-    a_through_relation_of_one_table_aliases_the_intermediate_rows => "omega_through_self",
-    of_many_picks_one_row_per_parent => "omega_of_many_pick",
-    conditions_on_of_many_apply_after_the_pick => "omega_of_many_conditions",
-    a_nested_binding_scopes_through_has_many_through => "omega_through_bindings",
-    aggregates_and_count_filters_reach_rows_through_the_intermediate_table => "omega_through_aggregates",
+    has_many_through_loads_each_parents_rows_with_one_query => "laravel_through_load",
+    has_many_through_counts_and_filters_through_the_intermediate_rows => "laravel_through_has",
+    has_one_through_holds_the_related_row_or_none => "laravel_through_one",
+    a_through_relation_from_morph_many_reads_only_the_parents_type => "laravel_through_morph",
+    a_through_relation_of_one_table_aliases_the_intermediate_rows => "laravel_through_self",
+    of_many_picks_one_row_per_parent => "laravel_of_many_pick",
+    conditions_on_of_many_apply_after_the_pick => "laravel_of_many_conditions",
+    a_nested_binding_scopes_through_has_many_through => "laravel_through_bindings",
+    aggregates_and_count_filters_reach_rows_through_the_intermediate_table => "laravel_through_aggregates",
 }

@@ -14,17 +14,17 @@ fn sqlite() -> AnyConnection {
 
 #[cfg(feature = "database-postgres")]
 fn postgres() -> AnyConnection {
-    connect("postgres://localhost/omega")
+    connect("postgres://localhost/laravel")
 }
 
 #[cfg(feature = "database-mysql")]
 fn mysql() -> AnyConnection {
-    connect("mysql://localhost/omega")
+    connect("mysql://localhost/laravel")
 }
 
 #[cfg(feature = "database-mysql")]
 fn mariadb() -> AnyConnection {
-    connect("mariadb://localhost/omega")
+    connect("mariadb://localhost/laravel")
 }
 
 #[track_caller]
@@ -1318,25 +1318,25 @@ async fn sqlite_changes_see_columns_another_connection_added() -> laravel::Resul
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn schema_builder_runs_on_postgres() -> laravel::Result<()> {
-    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+    let url = std::env::var("LARAVEL_TEST_POSTGRES_URL")?;
     execution_contract(connect(&url)).await?;
     transaction_contract(connect(&url)).await
 }
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
 async fn schema_builder_runs_on_mysql() -> laravel::Result<()> {
     execution_contract(connect(&crate::support::mysql_or_mariadb_url().await?)).await
 }
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database with the pgvector extension available"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database with the pgvector extension available"]
 async fn vector_columns_run_on_postgres_with_pgvector() -> laravel::Result<()> {
-    let db = connect(&std::env::var("OMEGA_TEST_POSTGRES_URL")?);
+    let db = connect(&std::env::var("LARAVEL_TEST_POSTGRES_URL")?);
     db.schema().ensure_vector_extension().await?;
     db.schema().drop_if_exists("sb_documents").await?;
     db.schema()
@@ -1430,14 +1430,14 @@ async fn column_values_round_trip_on_sqlite() -> laravel::Result<()> {
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn column_values_round_trip_on_postgres() -> laravel::Result<()> {
-    column_values_round_trip(connect(&std::env::var("OMEGA_TEST_POSTGRES_URL")?)).await
+    column_values_round_trip(connect(&std::env::var("LARAVEL_TEST_POSTGRES_URL")?)).await
 }
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable MySQL or MariaDB database"]
 async fn column_values_round_trip_on_mysql() -> laravel::Result<()> {
     column_values_round_trip(connect(&crate::support::mysql_or_mariadb_url().await?)).await
 }

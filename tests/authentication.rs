@@ -909,36 +909,36 @@ async fn form_types_authorize_the_request_and_add_rules_from_it() {
     users.add("jess@example.com", None);
     let rename = |name: &str| json!({ "name": name });
 
-    app.put("/teams/omega")
+    app.put("/teams/laravel")
         .json(rename(""))
         .await
         .assert_forbidden()
         .assert_json_path("message", "This action is unauthorized.");
-    app.put("/teams/omega")
+    app.put("/teams/laravel")
         .acting_as(&users.get("jess@example.com"))
-        .json(rename("Omega Labs"))
+        .json(rename("Laravel Labs"))
         .await
         .assert_forbidden();
 
     let taylor = users.get("taylor@example.com");
-    app.put("/teams/omega")
+    app.put("/teams/laravel")
         .acting_as(&taylor)
-        .json(rename("omega"))
+        .json(rename("laravel"))
         .await
         .assert_status(422)
         .assert_invalid_messages(&[("name", "The selected name is invalid.")]);
-    app.put("/teams/omega")
+    app.put("/teams/laravel")
         .acting_as(&taylor)
         .json(rename(""))
         .await
         .assert_status(422)
         .assert_invalid_messages(&[("name", "The name field is required.")]);
-    app.put("/teams/omega")
+    app.put("/teams/laravel")
         .acting_as(&taylor)
-        .json(rename("Omega Labs"))
+        .json(rename("Laravel Labs"))
         .await
         .assert_ok()
-        .assert_see("omega is now Omega Labs");
+        .assert_see("laravel is now Laravel Labs");
 }
 
 #[tokio::test]

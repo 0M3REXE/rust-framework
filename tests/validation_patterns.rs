@@ -34,7 +34,7 @@ async fn uuid_versions_and_patterns_match_classic_with_explicit_syntax_differenc
             rules = rules.nullable("value");
         }
         let actual = errors(&rules, &fixture["input"]).await;
-        let expected = fixture.get("omega_errors").unwrap_or(&fixture["errors"]);
+        let expected = fixture.get("expected_errors").unwrap_or(&fixture["errors"]);
         if actual != *expected {
             failures.push(format!("{fixture}: {actual} != {expected}"));
         }

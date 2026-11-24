@@ -36,7 +36,7 @@ async fn decimal_places_and_exact_multiples_match_classic_and_explicit_json_poli
             rules = rules.nullable("amount");
         }
         let actual = errors(rules, fixture["input"].clone()).await;
-        let expected = fixture.get("omega_errors").unwrap_or(&fixture["errors"]);
+        let expected = fixture.get("expected_errors").unwrap_or(&fixture["errors"]);
         if actual != *expected {
             failures.push(format!("{name} {args:?} {}: {actual} != {expected}", fixture["input"]));
         }

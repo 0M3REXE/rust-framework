@@ -15,7 +15,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
 /// The server for tests marked `#[ignore]`, such as `redis://127.0.0.1:6379`. They use databases 13 to 15.
 pub(crate) fn server() -> String {
-    std::env::var("OMEGA_TEST_REDIS_URL").expect("OMEGA_TEST_REDIS_URL points to a disposable Redis server")
+    std::env::var("LARAVEL_TEST_REDIS_URL").expect("LARAVEL_TEST_REDIS_URL points to a disposable Redis server")
 }
 
 fn manager(connections: impl IntoIterator<Item = (&'static str, ConnectionConfig)>) -> RedisManager {
@@ -32,7 +32,7 @@ pub(crate) fn key(name: &str) -> String {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let nanos = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
 
-    format!("omega-test:{name}:{nanos}:{}", NEXT.fetch_add(1, Ordering::Relaxed))
+    format!("laravel-test:{name}:{nanos}:{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 #[test]
@@ -499,7 +499,7 @@ async fn top_level_helpers_report_when_the_default_connection_is_missing() {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn handlers_run_commands_on_the_default_and_named_connections() {
     let url = server();
     let app = Application::configure()
@@ -539,7 +539,7 @@ async fn handlers_run_commands_on_the_default_and_named_connections() {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn a_lost_connection_repeats_safe_commands_but_not_others() {
     let manager = manager([("default", ConnectionConfig::new(server()).database(14))]);
     let mut connection = manager.default_connection().unwrap();
@@ -571,7 +571,7 @@ async fn a_lost_connection_repeats_safe_commands_but_not_others() {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn dedicated_connections_block_without_holding_up_the_shared_connection() {
     let manager = manager([("default", ConnectionConfig::new(server()).database(14))]);
     let mut connection = manager.default_connection().unwrap();
@@ -600,7 +600,7 @@ async fn next(messages: &mut Subscription) -> Message {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn subscriptions_receive_published_messages() {
     #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
     struct OrderShipped {
@@ -682,7 +682,7 @@ impl Drop for Proxy {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn subscriptions_resubscribe_after_a_lost_connection() {
     let proxy = Proxy::start().await;
     let manager = manager([("default", ConnectionConfig::new(proxy.url.clone()))]);
@@ -737,7 +737,7 @@ async fn subscriptions_resubscribe_after_a_lost_connection() {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn subscriptions_end_when_they_cant_reconnect_within_30_seconds() {
     let proxy = Proxy::start().await;
     let manager = manager([("default", ConnectionConfig::new(proxy.url.clone()))]);
@@ -771,7 +771,7 @@ async fn subscriptions_end_when_they_cant_reconnect_within_30_seconds() {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn transactions_run_in_multi_and_pipelines_do_not() {
     let manager = manager([("default", ConnectionConfig::new(server()).database(14))]);
     let mut connection = manager.default_connection().unwrap();
@@ -807,7 +807,7 @@ async fn transactions_run_in_multi_and_pipelines_do_not() {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+#[ignore = "requires LARAVEL_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn commands_and_scripts_without_methods_run_on_a_connection() {
     let manager = manager([("default", ConnectionConfig::new(server()).database(14))]);
     let mut connection = manager.default_connection().unwrap();
@@ -845,10 +845,10 @@ async fn commands_and_scripts_without_methods_run_on_a_connection() {
 }
 
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_REDIS_CLUSTER_URL pointing to a node of a disposable Redis Cluster"]
+#[ignore = "requires LARAVEL_TEST_REDIS_CLUSTER_URL pointing to a node of a disposable Redis Cluster"]
 async fn cluster_connections_route_concurrent_commands_across_nodes() {
-    let node =
-        std::env::var("OMEGA_TEST_REDIS_CLUSTER_URL").expect("OMEGA_TEST_REDIS_CLUSTER_URL points to a cluster node");
+    let node = std::env::var("LARAVEL_TEST_REDIS_CLUSTER_URL")
+        .expect("LARAVEL_TEST_REDIS_CLUSTER_URL points to a cluster node");
     let manager = manager([("default", ConnectionConfig::cluster([node]))]);
     let connection = manager.default_connection().unwrap();
     let keys: Vec<String> = (0..20).map(|_| key("cluster")).collect();

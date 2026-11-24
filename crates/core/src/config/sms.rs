@@ -255,8 +255,8 @@ mod tests {
 
         assert_eq!(key(&[("TELNYX_API_KEY", "KEY_SDK")]), "KEY_SDK");
         assert_eq!(
-            key(&[("TELNYX_KEY", "KEY_OMEGA"), ("TELNYX_API_KEY", "KEY_SDK")]),
-            "KEY_OMEGA"
+            key(&[("TELNYX_KEY", "KEY_LARAVEL"), ("TELNYX_API_KEY", "KEY_SDK")]),
+            "KEY_LARAVEL"
         );
     }
 }

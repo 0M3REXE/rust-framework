@@ -82,7 +82,7 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// Fails with a `404` when the parameter doesn't parse, such as `/teams/omega` for an `i64`,
+    /// Fails with a `404` when the parameter doesn't parse, such as `/teams/laravel` for an `i64`,
     /// because the URL names no such page. Fails with a `500` when no route has matched, or when
     /// the route has no such parameter and `T` isn't an `Option`.
     #[track_caller]

@@ -401,9 +401,9 @@ fn two_migrations_with_the_same_name_stop_the_application() {
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_runs_transaction_steps_atomically_and_connection_steps_outside_transactions() -> laravel::Result<()> {
-    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+    let url = std::env::var("LARAVEL_TEST_POSTGRES_URL")?;
     let app = Application::configure()
         .replace_env(Env::from_iter([
             ("APP_ENV", "testing"),
@@ -473,12 +473,12 @@ fn on_server(connection: &'static str, url: &str) -> Application {
 
 #[cfg(feature = "database-postgres")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_migrate_offers_to_create_a_missing_database_and_fresh_drops_its_tables() -> laravel::Result<()> {
     use laravel::db::sqlx::Postgres;
 
-    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
-    let (missing, name) = missing_database(&url, "omega_missing");
+    let url = std::env::var("LARAVEL_TEST_POSTGRES_URL")?;
+    let (missing, name) = missing_database(&url, "laravel_missing");
     let app = on_server("postgres", &missing);
     let observer = app
         .resolve::<DatabaseManager>()
@@ -560,12 +560,12 @@ async fn postgres_migrate_offers_to_create_a_missing_database_and_fresh_drops_it
 
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable database"]
 async fn mysql_migrate_force_creates_a_missing_database_and_fresh_drops_its_tables() -> laravel::Result<()> {
     use laravel::db::sqlx::MySql;
 
-    let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
-    let (missing, name) = missing_database(&url, "omega_missing");
+    let url = std::env::var("LARAVEL_TEST_MYSQL_URL")?;
+    let (missing, name) = missing_database(&url, "laravel_missing");
     let app = on_server("mysql", &missing);
     let observer = app
         .resolve::<DatabaseManager>()

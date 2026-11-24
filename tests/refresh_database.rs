@@ -272,7 +272,7 @@ fn disposable(url: &str, purpose: &str) -> (String, String) {
     let (server, _) = url.rsplit_once('/').expect("the URL should name a database");
     (
         server.to_owned(),
-        format!("omega_refresh_{purpose}_{}", std::process::id()),
+        format!("laravel_refresh_{purpose}_{}", std::process::id()),
     )
 }
 
@@ -295,9 +295,9 @@ fn drop_postgres_slots(server: &str, name: &str) -> laravel::Result<()> {
 
 #[cfg(feature = "database-postgres")]
 #[test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 fn postgres_creates_a_database_for_each_concurrent_test_and_survives_failed_queries() -> laravel::Result<()> {
-    let (server, name) = disposable(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "concurrent");
+    let (server, name) = disposable(&std::env::var("LARAVEL_TEST_POSTGRES_URL")?, "concurrent");
     let url = format!("{server}/{name}");
     let unique = "CREATE UNIQUE INDEX users_email_unique ON users (email)";
     let insert = "INSERT INTO users (email) VALUES ('taylor@laravel.com')";
@@ -332,9 +332,9 @@ fn postgres_creates_a_database_for_each_concurrent_test_and_survives_failed_quer
 
 #[cfg(feature = "database-postgres")]
 #[test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database"]
 fn postgres_cache_and_its_locks_work_inside_an_application_transaction() -> laravel::Result<()> {
-    let (server, name) = disposable(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "stores");
+    let (server, name) = disposable(&std::env::var("LARAVEL_TEST_POSTGRES_URL")?, "stores");
     let mut migrations = users();
     migrations.add(laravel::db::migrations!("tests/fixtures/migrations/cache"));
 
@@ -377,9 +377,9 @@ fn postgres_cache_and_its_locks_work_inside_an_application_transaction() -> lara
 
 #[cfg(feature = "database-mysql")]
 #[test]
-#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable database"]
 fn mysql_rebuilds_a_database_after_ddl_commits_a_tests_transaction() -> laravel::Result<()> {
-    let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
+    let url = std::env::var("LARAVEL_TEST_MYSQL_URL")?;
     let (server, name) = disposable(&url, "ddl");
     let configured = format!("{server}/{name}");
 

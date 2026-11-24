@@ -611,10 +611,10 @@ async fn nested_bindings_scope_through_the_filter(app: Application) -> laravel::
 }
 
 on_each_database! {
-    a_filtered_has_many_loads_counts_and_filters_only_its_rows => "omega_filter_has_many",
-    through_relations_apply_the_filters_of_both_relations => "omega_filter_through",
-    creating_through_a_filtered_relation_sets_its_equalities => "omega_filter_create",
-    a_filtered_belongs_to_many_reads_and_writes_only_its_join_rows => "omega_filter_join_rows",
-    a_filtered_belongs_to_holds_only_a_parent_that_meets_it => "omega_filter_belongs_to",
-    nested_bindings_scope_through_the_filter => "omega_filter_bindings",
+    a_filtered_has_many_loads_counts_and_filters_only_its_rows => "laravel_filter_has_many",
+    through_relations_apply_the_filters_of_both_relations => "laravel_filter_through",
+    creating_through_a_filtered_relation_sets_its_equalities => "laravel_filter_create",
+    a_filtered_belongs_to_many_reads_and_writes_only_its_join_rows => "laravel_filter_join_rows",
+    a_filtered_belongs_to_holds_only_a_parent_that_meets_it => "laravel_filter_belongs_to",
+    nested_bindings_scope_through_the_filter => "laravel_filter_bindings",
 }

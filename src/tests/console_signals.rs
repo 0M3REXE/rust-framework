@@ -77,7 +77,7 @@ fn app() -> Application {
 // Real signals are confined to child processes, never the test runner...
 #[test]
 fn os_signal_child() {
-    let Ok(case) = std::env::var("OMEGA_SIGNAL_CHILD") else {
+    let Ok(case) = std::env::var("LARAVEL_SIGNAL_CHILD") else {
         return;
     };
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -135,7 +135,7 @@ fn real_signals_dispatch_and_untrapped_signals_keep_their_default_action() {
     for case in ["handled", "shared", "finished", "failed", "cancelled"] {
         let mut child = Process::new(std::env::current_exe().unwrap())
             .args(["--exact", "tests::console_signals::os_signal_child", "--nocapture"])
-            .env("OMEGA_SIGNAL_CHILD", case)
+            .env("LARAVEL_SIGNAL_CHILD", case)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

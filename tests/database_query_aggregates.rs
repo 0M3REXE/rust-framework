@@ -139,9 +139,9 @@ async fn queries_order_by_a_subquerys_value(app: Application) -> laravel::Result
 }
 
 on_each_database! {
-    count_reads_the_rows_a_query_with_having_but_no_grouping_returns => "omega_aggregates_having",
-    aggregates_of_derived_queries_read_qualified_columns_inside_expressions => "omega_aggregates_derived",
-    aggregates_of_a_union_read_its_rows_when_its_first_query_is_grouped => "omega_aggregates_union",
-    aggregates_of_a_union_read_columns_any_member_qualifies => "omega_aggregates_union_qualified",
-    queries_order_by_a_subquerys_value => "omega_aggregates_subquery_order",
+    count_reads_the_rows_a_query_with_having_but_no_grouping_returns => "laravel_aggregates_having",
+    aggregates_of_derived_queries_read_qualified_columns_inside_expressions => "laravel_aggregates_derived",
+    aggregates_of_a_union_read_its_rows_when_its_first_query_is_grouped => "laravel_aggregates_union",
+    aggregates_of_a_union_read_columns_any_member_qualifies => "laravel_aggregates_union_qualified",
+    queries_order_by_a_subquerys_value => "laravel_aggregates_subquery_order",
 }
