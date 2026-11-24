@@ -97,7 +97,7 @@ let now = laravel::now();
 now.plus(1.week());
 now.minus(3.days());
 now.plus(2.hours().minutes(30));
-now.plus(1.month());                    // A month after January 31 is February 28
+now.plus(1.month());   // A month after January 31 is February 28
 ```
 
 Days, weeks, and months follow the date's timezone, so adding a day across a daylight saving change preserves the same time of day. For spans from user input, use Jiff's `checked_add` and `checked_sub` instead, which return an error rather than panicking when the computed date falls outside the years -9999 to 9999.
@@ -137,7 +137,24 @@ The other checks are `is_today`, `is_tomorrow`, `is_yesterday`, `is_weekend`, an
 user.created_at.in_tz("America/Chicago")?.is_today();
 ```
 
-To compare two dates, use operators such as `<` and `==`, or `is_same_day(&other)` and `is_between(&start, &end)`. `is_between` includes both ends.
+To compare two dates, use operators such as `<` and `==`, or `is_same_day` and `is_between` (`is_between` is inclusive of both endpoints):
+
+```rust
+let starts_at = laravel::now();
+let ends_at = starts_at.plus(7.days());
+
+if invoice.paid_at < invoice.due_at {
+    // Paid before the due date...
+}
+
+if event.starts_at.is_same_day(&event.ends_at) {
+    // Single-day event...
+}
+
+if laravel::now().is_between(&starts_at, &ends_at) {
+    // Promotion is currently active...
+}
+```
 
 <a name="the-time-between-dates"></a>
 ### The time between dates
@@ -150,7 +167,21 @@ let trial_ends_at = user.created_at.plus(30.days());
 let days_left = laravel::now().timestamp().diff_in_days(&trial_ends_at);
 ```
 
-For a span in several units, such as 2 hours and 30 minutes, use Jiff's `until` and `since`.
+For a span broken across several units, such as 2 hours and 30 minutes, use Jiff's `until` and `since`. Pass a `(Unit, &date)` tuple when you want to specify the largest unit in the span:
+
+```rust
+use laravel::time::Unit;
+
+let elapsed = finished_at.since(&started_at)?;
+
+elapsed.get_hours();    // 2
+elapsed.get_minutes();  // 30
+
+let remaining = laravel::now().until((Unit::Day, &deadline))?;
+
+remaining.get_days();   // 4
+remaining.get_hours();  // 6
+```
 
 `for_humans` formats a date as a human-readable relative string:
 
@@ -227,6 +258,8 @@ let recent: Vec<Post> = db::table("posts")
     .get()
     .await?;
 ```
+
+By default, Laravel stores timestamps with microsecond precision (6 fractional digits) and truncates outgoing values to that precision before writing them to the database. You can customize this with `DB_TIME_PRECISION`; see [time precision](database.md#time-precision) in the database guide for details.
 
 Jiff's types support Serde. A `Timestamp` serializes as RFC 3339 text, such as `"2026-10-05T19:30:00Z"`, so it round-trips through JSON and [Inertia](inertia.md) props. To learn how each database engine stores dates and timestamps, check out [dates and timestamps](database.md#dates-and-timestamps) in the database guide.
 
