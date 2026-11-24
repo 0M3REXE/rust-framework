@@ -727,3 +727,93 @@ async fn load_missing_keeps_the_relations_a_factory_wrote() -> laravel::Result<(
         })
         .await
 }
+
+#[model]
+struct Invoice {
+    pub id: i64,
+    pub public_id: laravel::str::Ulid,
+    pub slug: String,
+    pub amount: laravel::numeric::Decimal,
+    pub rating: f64,
+    pub issued_on: laravel::time::civil::Date,
+    pub due_on: laravel::time::civil::Date,
+    pub paid_at: Timestamp,
+    pub ip_address: String,
+    pub state: String,
+    pub postal_code: String,
+    pub country: String,
+    pub country_code: String,
+}
+
+#[factory(Invoice)]
+struct InvoiceFactory;
+
+impl InvoiceFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Invoice> {
+        let now = laravel::now();
+        let start = now.checked_sub(7.days()).expect("7 days ago");
+        create!(Invoice {
+            public_id: fake.ulid(),
+            slug: fake.unique().slug(),
+            amount: fake.decimal(10..=500, 2),
+            rating: fake.float(1.0..=5.0),
+            issued_on: fake.past_date(30.days()),
+            due_on: fake.future_date(30.days()),
+            paid_at: fake.between(start, now),
+            ip_address: fake.ipv4(),
+            state: fake.state(),
+            postal_code: fake.postal_code(),
+            country: fake.country(),
+            country_code: fake.country_code(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn faker_generates_column_types_and_address_network_values() -> laravel::Result<()> {
+    app()
+        .scope(async || {
+            db::default_connection()?
+                .schema()
+                .create("invoices", |table| {
+                    table.id();
+                    table.ulid("public_id");
+                    table.string("slug").unique();
+                    table.decimal("amount", 10, 2);
+                    table.double("rating");
+                    table.date("issued_on");
+                    table.date("due_on");
+                    table.timestamp("paid_at");
+                    table.string("ip_address");
+                    table.string("state");
+                    table.string("postal_code");
+                    table.string("country");
+                    table.string("country_code");
+                })
+                .await?;
+
+            let today = laravel::now().date();
+            let past_limit = laravel::now().checked_sub(30.days()).expect("30 days ago").date();
+            let future_limit = laravel::now().checked_add(30.days()).expect("30 days ahead").date();
+
+            let invoices = Invoice::factory().count(10).create().await?;
+            assert_eq!(invoices.len(), 10);
+
+            let min: laravel::numeric::Decimal = "10.00".parse().unwrap();
+            let max: laravel::numeric::Decimal = "500.00".parse().unwrap();
+            for invoice in &invoices {
+                assert!(invoice.amount >= min && invoice.amount <= max);
+                assert!((1.0..=5.0).contains(&invoice.rating));
+                assert!(invoice.issued_on >= past_limit && invoice.issued_on <= today);
+                assert!(invoice.due_on >= today && invoice.due_on <= future_limit);
+                assert!(invoice.ip_address.parse::<std::net::Ipv4Addr>().is_ok());
+                assert!(!invoice.state.is_empty());
+                assert!(!invoice.postal_code.is_empty());
+                assert!(!invoice.country.is_empty());
+                assert_eq!(invoice.country_code.len(), 2);
+            }
+
+            Ok(())
+        })
+        .await
+}

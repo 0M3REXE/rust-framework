@@ -486,13 +486,15 @@ Factory definitions, states, and sequences receive a `Faker` instance that gener
 | --- | --- |
 | `name()`, `first_name()`, `last_name()`, `user_name()` | A person's name, or part of one |
 | `email()` | An address at `example.com`, `example.org`, or `example.net`, which can't receive mail |
-| `word()`, `sentence()`, `paragraph()`, `paragraphs(3)` | Lorem ipsum text |
-| `number(1..=100)` | An integer in the range |
+| `word()`, `slug()`, `sentence()`, `paragraph()`, `paragraphs(3)` | Lorem ipsum text and hyphenated slugs |
+| `number(1..=100)`, `decimal(1..=999, 2)`, `float(0.0..=5.0)` | An integer, `Decimal`, or `f64` in the range |
 | `boolean(25)` | `true` 25% of the time |
 | `pick(&["draft", "review", "live"])` | One of the items |
-| `past(30.days())`, `future(1.week())` | A `Timestamp` before or after `laravel::now()` |
-| `company()`, `city()`, `street_address()`, `phone_number()`, `url()` | Address book data |
-| `uuid()`, `alphanumeric(10)` | Identifiers |
+| `past(30.days())`, `future(1.week())`, `between(start, end)` | A `Timestamp` before, after, or between times |
+| `past_date(30.days())`, `future_date(1.year())`, `date_between(start, end)` | A `Date` before, after, or between calendar dates |
+| `company()`, `street_address()`, `city()`, `state()`, `postal_code()`, `country()`, `country_code()`, `phone_number()` | Address book data |
+| `url()`, `ipv4()`, `ipv6()` | Web and network addresses |
+| `uuid()`, `ulid()`, `alphanumeric(10)` | Identifiers |
 
 <a name="unique-values"></a>
 ### Unique values
