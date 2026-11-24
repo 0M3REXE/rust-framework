@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Address, Attachment};
+use crate::http::{IntoResponse, Response};
 use crate::{Error, Result};
 
 /// A rendered and checked email, which transports send and [`fake`](super::fake) records.
@@ -346,5 +347,17 @@ impl SentMessage {
     #[must_use]
     pub fn id(&self) -> Option<&str> {
         self.id.as_deref()
+    }
+}
+
+impl IntoResponse for Email {
+    fn into_response(self) -> Response {
+        if let Some(html) = self.html {
+            axum::response::Html(html).into_response()
+        } else if let Some(text) = self.text {
+            text.into_response()
+        } else {
+            axum::response::Html(String::new()).into_response()
+        }
     }
 }

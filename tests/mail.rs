@@ -1375,3 +1375,157 @@ async fn queued_email_a_provider_refuses_fails_for_good_and_a_transient_error_re
         ["attempt 1 failed", "attempt 1 retrying"]
     );
 }
+
+#[tokio::test]
+async fn mailables_messages_and_rendered_emails_preview_as_http_responses() {
+    let root = views();
+    let app = configure(&root)
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.get("/preview/derived", || async {
+                    Announcement {
+                        topic: "Release".into(),
+                        price: 12.0,
+                        audit: "audit@acme.test".into(),
+                    }
+                });
+                route.get("/preview/text", || async { Deployed { topic: "API".into() } });
+                route.get("/preview/message", || async {
+                    Message::new().subject("Preview").html("<h1>Hello</h1>")
+                });
+                route.get("/preview/manual", || async { mail::render(Welcome) });
+            });
+        })
+        .create();
+
+    let html = app.get("/preview/derived").await;
+    html.assert_ok().assert_see("Release");
+    assert!(
+        html.header("content-type")
+            .is_some_and(|value| value.contains("text/html"))
+    );
+
+    let text = app.get("/preview/text").await;
+    text.assert_ok().assert_see("Acme & Co: API");
+    assert!(
+        text.header("content-type")
+            .is_some_and(|value| value.contains("text/plain"))
+    );
+
+    app.get("/preview/message")
+        .await
+        .assert_ok()
+        .assert_see("<h1>Hello</h1>");
+    app.get("/preview/manual").await.assert_ok().assert_see("Hi");
+}
+
+#[laravel::model::model]
+struct MailTeam {
+    pub id: i64,
+    pub name: String,
+    #[has_many(foreign_key = "mail_team_id")]
+    pub members: laravel::model::HasMany<MailMember>,
+}
+
+#[laravel::model::model]
+struct MailMember {
+    pub id: i64,
+    pub mail_team_id: i64,
+    pub email: String,
+    #[belongs_to(foreign_key = "mail_team_id")]
+    pub team: laravel::model::BelongsTo<MailTeam>,
+}
+
+#[laravel::model::model]
+struct MailOrder {
+    pub id: i64,
+    pub mail_member_id: i64,
+    #[belongs_to(foreign_key = "mail_member_id")]
+    pub member: laravel::model::BelongsTo<MailMember>,
+}
+
+impl From<&MailMember> for Address {
+    fn from(member: &MailMember) -> Self {
+        Address::new(&member.email)
+    }
+}
+
+#[tokio::test]
+async fn loaded_relationships_work_directly_as_mail_recipients() -> laravel::Result<()> {
+    let root = views();
+    let app = configure(&root)
+        .with_config(|config, _| {
+            config.database.default = "app".into();
+            config.database.connections.insert(
+                "app".into(),
+                laravel::config::database::ConnectionConfig::new("sqlite::memory:"),
+            );
+        })
+        .create();
+
+    app.scope(async || {
+        let connection = laravel::db::default_connection()?;
+        connection
+            .schema()
+            .create("mail_teams", |table| {
+                table.id();
+                table.string("name");
+            })
+            .await?;
+        connection
+            .schema()
+            .create("mail_members", |table| {
+                table.id();
+                table.big_integer("mail_team_id");
+                table.string("email");
+            })
+            .await?;
+        connection
+            .schema()
+            .create("mail_orders", |table| {
+                table.id();
+                table.big_integer("mail_member_id");
+            })
+            .await?;
+
+        let team = laravel::model::create!(MailTeam { name: "Core" }).await?;
+        let taylor = laravel::model::create!(MailMember {
+            mail_team_id: team.id,
+            email: "taylor@laravel.com",
+        })
+        .await?;
+        let abigail = laravel::model::create!(MailMember {
+            mail_team_id: team.id,
+            email: "abigail@laravel.com",
+        })
+        .await?;
+        let order = laravel::model::create!(MailOrder {
+            mail_member_id: taylor.id,
+        })
+        .await?;
+        let _ = abigail;
+
+        let loaded_order = MailOrder::query()
+            .with(MailOrder::member)
+            .find_or_fail(order.id)
+            .await?;
+        let loaded_team = MailTeam::query().with(MailTeam::members).find_or_fail(team.id).await?;
+
+        let fake = mail::fake();
+        mail::to(&loaded_order.member)
+            .send(Message::new().subject("Order").text("Shipped"))
+            .await?;
+        mail::to(&loaded_team.members)
+            .send(Message::new().subject("Team").text("Update"))
+            .await?;
+
+        let sent = fake.sent::<Message>();
+        assert_eq!(sent.len(), 2);
+        assert!(sent[0].has_to("taylor@laravel.com"));
+        assert!(sent[1].has_to("taylor@laravel.com"));
+        assert!(sent[1].has_to("abigail@laravel.com"));
+
+        Ok(())
+    })
+    .await
+}

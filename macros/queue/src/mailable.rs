@@ -92,6 +92,16 @@ pub(crate) fn expand(mailable: DeriveInput) -> syn::Result<TokenStream> {
                 ::std::result::Result::Ok(__laravel_message #(#attachments)*)
             }
         }
+
+        #[automatically_derived]
+        impl #impl_generics ::laravel::http::IntoResponse for #name #type_generics #where_clause {
+            fn into_response(self) -> ::laravel::http::Response {
+                match ::laravel::mail::render(self) {
+                    ::std::result::Result::Ok(email) => ::laravel::http::IntoResponse::into_response(email),
+                    ::std::result::Result::Err(error) => ::laravel::http::IntoResponse::into_response(error),
+                }
+            }
+        }
     })
 }
 

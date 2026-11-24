@@ -496,6 +496,18 @@ macro_rules! single {
             }
         }
 
+        /// Converts the loaded model into mail recipients through the model's own `Address`
+        /// conversion, so callers can write `mail::to(&order.user)`.
+        impl<'a, T> crate::mail::address::Recipients for &'a $name<T>
+        where
+            &'a T: Into<crate::mail::address::Address>,
+        {
+            #[track_caller]
+            fn into_addresses(self) -> Vec<crate::mail::address::Address> {
+                vec![(&**self).into()]
+            }
+        }
+
         /// Gives mutable access to the loaded value, such as to load its own relations.
         ///
         /// # Panics
@@ -706,6 +718,20 @@ macro_rules! list {
             #[track_caller]
             fn into_iter(self) -> Self::IntoIter {
                 self.iter()
+            }
+        }
+
+        /// Converts the loaded models into mail recipients through each model's own `Address`
+        /// conversion, so callers can write `mail::to(&team.members)`.
+        impl<'a, T $(, $join: JoinItem<T>)?> crate::mail::address::Recipients for &'a $name<T $(, $join)?>
+        where
+            &'a list!(@item T $($join)?): crate::mail::address::Recipients,
+        {
+            #[track_caller]
+            fn into_addresses(self) -> Vec<crate::mail::address::Address> {
+                self.iter()
+                    .flat_map(crate::mail::address::Recipients::into_addresses)
+                    .collect()
             }
         }
 

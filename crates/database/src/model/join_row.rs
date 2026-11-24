@@ -149,6 +149,16 @@ impl<N, J> Deref for Joined<N, J> {
     }
 }
 
+/// Converts a joined model into mail recipients through the model's own `Address` conversion.
+impl<'a, N, J> crate::mail::address::Recipients for &'a Joined<N, J>
+where
+    &'a N: Into<crate::mail::address::Address>,
+{
+    fn into_addresses(self) -> Vec<crate::mail::address::Address> {
+        vec![(&self.model).into()]
+    }
+}
+
 /// The item that a `BelongsToMany` field holds for each related model.
 ///
 /// For `()`, the item is the model alone. For a [`JoinRow`], it's the model with its join row.

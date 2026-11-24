@@ -5,6 +5,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::{Address, Attachment, Email, Recipients, TransportOption};
+use crate::http::{IntoResponse, Response};
 use crate::view::{Format, Html, View};
 use crate::{Error, Result};
 
@@ -50,6 +51,15 @@ pub trait Mailable: Send + Sync + 'static {
 impl Mailable for Message {
     fn build(&self) -> Result<Message> {
         Ok(self.clone())
+    }
+}
+
+impl IntoResponse for Message {
+    fn into_response(self) -> Response {
+        match super::render(self) {
+            Ok(email) => email.into_response(),
+            Err(error) => error.into_response(),
+        }
     }
 }
 
