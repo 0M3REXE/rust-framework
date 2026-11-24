@@ -4,6 +4,7 @@
 - [Declaring models](#declaring-models)
     - [Table and column names](#table-and-column-names)
     - [Primary keys](#primary-keys)
+    - [Defining fields](#defining-fields)
     - [Timestamps](#timestamps)
     - [Enum columns](#enum-columns)
     - [JSON columns](#json-columns)
@@ -102,7 +103,7 @@ pub async fn index() -> laravel::Result<inertia::Response> {
 <a name="declaring-models"></a>
 ## Declaring models
 
-Apply `#[model]` to a struct with named fields. Each field's Rust type determines how its column is read and written. In addition to standard primitives (`i64`, `f64`, `bool`, `String`), fields may use `Json<T>`, `PasswordHash`, `RememberToken`, [`Encrypted<T>`](encryption.md#encrypting-model-columns), `Decimal`, `Uuid`, `Ulid`, `laravel::time` types, or [Rust enums](#enum-columns). Wrap nullable columns in `Option<T>`.
+Apply `#[model]` to a struct with named [fields](#defining-fields). Each field's Rust type determines how its column is read and written, and nullable columns are wrapped in `Option<T>`.
 
 The `#[model]` macro derives `Clone`, `Debug`, and `Serialize` automatically, so you do not need to derive them yourself. To control which fields appear in JSON and Inertia responses, check out [Serializing models](#serializing-models).
 
@@ -146,6 +147,57 @@ Laravel determines how new primary keys are generated from the key field's type.
 | `Uuid` | `create` generates a time-ordered version 7 UUID |
 | `Ulid` | `create` generates a ULID |
 | `String` | Must be provided explicitly when creating the model |
+
+<a name="defining-fields"></a>
+### Defining fields
+
+Each field on a model struct corresponds to a column in its database table. Wrap nullable columns in `Option<T>`, and annotate columns that have a database default value with `#[default]` so you can omit them when creating records.
+
+For example, an `Invoice` model might combine numbers, exact decimals, calendar dates, IP addresses, and timestamps:
+
+```rust
+use std::net::IpAddr;
+
+use laravel::model::model;
+use laravel::numeric::Decimal;
+use laravel::str::Uuid;
+use laravel::time::{Timestamp, civil::Date};
+
+#[model]
+pub struct Invoice {
+    pub id: Uuid,
+    pub number: String,
+    pub subtotal: Decimal,
+    #[default]
+    pub paid: bool,
+    pub due_on: Option<Date>,
+    pub billed_from: Option<IpAddr>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+```
+
+Laravel supports the following field types out of the box (any of them may be wrapped in `Option<T>` for nullable columns):
+
+| Rust type | Import | Column kind |
+| --- | --- | --- |
+| `i8`, `i16`, `i32`, `i64` | Prelude | Signed integers |
+| `u8`, `u16`, `u32`, `u64`, `usize` | Prelude | Unsigned integers |
+| `f32`, `f64` | Prelude | Floating-point numbers |
+| `Decimal` | `laravel::numeric::Decimal` | Exact [decimals](database.md#decimals) (money, rates) |
+| `bool` | Prelude | Booleans |
+| `String` | Prelude | Text / `VARCHAR` |
+| `Vec<u8>` | Prelude | Binary / `BLOB` / `BYTEA` |
+| `Timestamp` | `laravel::time::Timestamp` | Timestamps (`TIMESTAMPTZ` / `TIMESTAMP`) |
+| `civil::Date`, `civil::Time`, `civil::DateTime` | `laravel::time::civil` | Calendar dates, times, and datetimes |
+| `Uuid`, `Ulid` | `laravel::str` | UUIDs and ULIDs |
+| `IpAddr`, `Ipv4Addr`, `Ipv6Addr` | `std::net` | IP addresses |
+| `Json<T>`, `serde_json::Value`, `#[derive(db::Json)]` | `laravel::db` | [JSON columns](#json-columns) |
+| `#[derive(db::Enum)]` | `laravel::db` | [Enum columns](#enum-columns) |
+| `Vector` | `laravel::db::Vector` | Vector embeddings (`pgvector` / MariaDB) |
+| `Encrypted<T>` | `laravel::crypt::Encrypted` | [Encrypted columns](encryption.md#encrypting-model-columns) |
+| `PasswordHash` | `laravel::hash::PasswordHash` | Hashed passwords |
+| `RememberToken` | `laravel::auth::RememberToken` | Authentication remember tokens |
 
 <a name="timestamps"></a>
 ### Timestamps
