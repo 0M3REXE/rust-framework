@@ -17,8 +17,7 @@
 - [Logging out](#logging-out)
     - [Logging out other devices](#logging-out-other-devices)
 - [Changing a password](#changing-a-password)
-- [Choosing who can log in](#writing-your-own-provider)
-- [Authenticating requests without a session](#request-guards)
+- [Stateless authentication](#request-guards)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -26,14 +25,14 @@
 
 Laravel provides built-in authentication backed by [sessions](session.md) and "remember me" cookies, along with [password resets](passwords.md) and [email verification](verification.md), while letting your application control its own login pages and forms. If you want users to sign in with Google, GitHub, or Microsoft, check out the [Social login](social-login.md) guide.
 
-Authentication works through a guard and a user provider. The guard identifies the user for each incoming request, while the provider loads that user from storage, typically your `users` table. The built-in session guard uses the session cookie on `web` routes; for token-based APIs, you can define a [request guard](#request-guards).
+Authentication works through a "guard" and a "user provider". The guard identifies the user for each incoming request, while the provider loads that user from storage, typically your `users` table. The built-in session guard uses the session cookie on `web` routes; for token-based APIs, you can define a [request guard](#request-guards).
 
 Once authentication determines who the user is, [authorization](authorization.md) decides which actions they are permitted to perform.
 
 <a name="setting-up"></a>
 ## Setting up
 
-New applications come with authentication preconfigured, including a `User` model, a `users` migration, and the session guard. The sections below walk through each piece so you can customize them, such as signing users in by username instead of email.
+New applications include a `User` model, a `users` migration, and the session guard registered in `src/app.rs`, while leaving login, registration, and logout routes up to your application. The sections below walk through each piece so you can customize them, such as signing users in by username instead of email.
 
 <a name="your-user-type"></a>
 ### Your user type
@@ -98,7 +97,7 @@ Application::configure()
     })
 ```
 
-`model::Users` looks up users by their email address (or whichever column is marked `#[auth(username)]`). If you need to block specific accounts from signing in, such as suspended users, implement a [custom user provider](#writing-your-own-provider).
+`model::Users` looks up users by their email address (or whichever column is marked `#[auth(username)]`). If you need to block specific accounts from accessing your application, such as suspended users, you can reject their requests in a [middleware](middleware.md) or check their account status during [login](#handling-a-failed-login-yourself).
 
 An application registers a single session guard for one user type. For roles such as administrators, store the role on your `User` model and check it in a [policy](authorization.md).
 
@@ -116,7 +115,7 @@ pub async fn show_login() -> laravel::Result<inertia::Response> {
 }
 ```
 
-The attribute doesn't change the handler, so you route it and link to it as usual. Mark only the pages your application has:
+The attribute doesn't change the handler, so you route it and link to it as usual. You do not need to mark every page; only annotate the ones your application actually uses (for example, omit `verification_notice` and `verify_email` if your application does not require email verification):
 
 | Attribute | Page | Who sends users there |
 | --- | --- | --- |
@@ -125,8 +124,6 @@ The attribute doesn't change the handler, so you route it and link to it as usua
 | `#[laravel::auth::page(reset_password)]` | The form that sets a new password | The link in [password reset emails](passwords.md#sending-reset-links) |
 | `#[laravel::auth::page(verification_notice)]` | The page that asks the user to verify their email | [`EnsureEmailIsVerified`](verification.md#requiring-a-verified-email), for users who haven't |
 | `#[laravel::auth::page(verify_email)]` | The handler that verifies the email | The link in [verification emails](verification.md#sending-verification-links) |
-
-Route every page you mark. If a marked handler has no route, or its route lacks a parameter that its links need, the application refuses to serve requests with an error that names the attribute. Console commands such as `migrate` still run.
 
 <a name="logging-users-in"></a>
 ## Logging users in
@@ -167,7 +164,7 @@ When the email or password is wrong, `attempt` returns a [validation](validation
 
 On success, `attempt` regenerates the session ID, stores the user in the session, and returns the user. `Redirect::intended` sends the user back to the URL they originally tried to visit before [`Authenticate`](#redirecting-guests) redirected them to login, falling back to the route you specify.
 
-When you raise `BCRYPT_ROUNDS`, `attempt` also replaces the user's hash with one made with the new rounds, as [Hashing](hashing.md#determining-if-a-password-needs-to-be-rehashed) describes.
+Laravel hashes passwords using Bcrypt. When you raise `BCRYPT_ROUNDS`, `attempt` automatically rehashes the user's password with the new work factor on their next login, as [Hashing](hashing.md#determining-if-a-password-needs-to-be-rehashed) describes.
 
 > [!NOTE]
 > Throttle your login route, so an attacker can't try thousands of passwords a minute. [Rate limiting](rate-limiting.md#counting-only-some-attempts) shows a login handler that allows 5 failed attempts a minute.
@@ -175,7 +172,15 @@ When you raise `BCRYPT_ROUNDS`, `attempt` also replaces the user's hash with one
 <a name="remembering-users"></a>
 ### Remembering users
 
-Many applications show a "remember me" checkbox on their login form. Pass its value to `remember`, as the handler above does. A remembered user gets an encrypted cookie that lasts 400 days. After their session ends, the cookie logs them in again on their next visit.
+Many applications show a "remember me" checkbox on their login form. Pass its boolean value to `remember` when calling `attempt`:
+
+```rust
+auth.attempt(&form.email, &form.password)
+    .remember(form.remember)
+    .await?;
+```
+
+A remembered user receives an encrypted cookie that lasts 400 days. After their session expires, the cookie signs them back in automatically on their next visit.
 
 <a name="logging-in-a-user-you-already-have"></a>
 ### Logging in a user you already have
@@ -268,7 +273,17 @@ pub async fn home(auth: Auth<User>) -> laravel::Result<inertia::Response> {
 }
 ```
 
-`Auth<User>` also provides `check()` (returning a `bool`) and `id()` (returning the user's ID), and works anywhere extractors are supported, including [middleware](middleware.md).
+`Auth<User>` also provides `check()` (returning a `bool`) and `id()` (returning `Option<Id>`), and works anywhere extractors are supported, including [middleware](middleware.md):
+
+```rust
+if auth.check().await? {
+    // The user is logged in...
+}
+
+if let Some(user_id) = auth.id().await? {
+    // ...
+}
+```
 
 When you have a `&Request` without extractors, such as inside your Inertia middleware's [`share`](inertia.md#shared-data) method, call `request.user()` with an explicit type annotation:
 
@@ -357,12 +372,10 @@ impl inertia::Middleware for HandleInertiaRequests {
 }
 ```
 
-Without Inertia, leave out the `Inertia` argument and the `clear_history` call.
-
 <a name="logging-out-other-devices"></a>
 ### Logging out other devices
 
-A user who stayed logged in on a shared computer may want to log out there from their own device. To log the user out on their other devices and keep this one logged in, ask for their password and pass it to `update_password`. Hashing the same password again gives a new hash, and when the hash changes, every other session and "remember me" cookie stops working:
+To sign a user out of their other active sessions without logging out their current device, confirm their current password and pass it to `update_password`:
 
 ```rust
 use laravel::auth::Auth;
@@ -383,7 +396,7 @@ pub async fn logout_other_devices(auth: Auth<User>, Valid(form): Valid<LogoutOth
 }
 ```
 
-The [`current_password`](validation.md#current-password) rule rejects the form when the field doesn't match the logged-in user's password.
+Under the hood, Laravel stores a signed fingerprint of the user's password hash in each session and "remember me" cookie and verifies it on every request. Because Bcrypt generates a new random salt every time it hashes a password, calling `update_password` produces a different stored hash even for the same password. Laravel refreshes the fingerprint on the current device (keeping it signed in), while every other device's session and "remember me" cookie fails the fingerprint check on its next request and is automatically logged out.
 
 <a name="changing-a-password"></a>
 ## Changing a password
@@ -413,73 +426,10 @@ pub async fn update(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -> lar
 
 Changing a password logs the user out of every other session and "remember me" cookie, including any an attacker is using. This happens whenever the stored hash changes, even when you store it another way, such as from a console command.
 
-<a name="writing-your-own-provider"></a>
-## Choosing who can log in
-
-To stop some users from logging in, such as suspended accounts, implement `UserProvider` for a [service](container.md) of your own, and register the session guard with it.
-
-The provider has two queries. `find_for_login` finds the user who logs in with an email. `find` loads the logged-in user on every later request, from the ID in the session or the "remember me" cookie. Leave a user out of `find_for_login` to keep them from logging in. Leave them out of `find` too, to log them out if they're already logged in.
-
-For example, suppose your `users` table has a nullable `suspended_at` column. This provider in `src/models/users.rs` excludes suspended users from both queries:
-
-```rust
-use laravel::auth::UserProvider;
-use laravel::container::singleton;
-use laravel::hash::PasswordHash;
-use laravel::model::update;
-
-use crate::models::User;
-
-#[singleton]
-pub struct Users;
-
-impl UserProvider for Users {
-    type User = User;
-
-    async fn find(&self, id: &i64) -> laravel::Result<Option<User>> {
-        User::first_where(User::id.eq(id) & User::suspended_at.is_null()).await
-    }
-
-    async fn find_for_login(&self, email: &str) -> laravel::Result<Option<User>> {
-        User::first_where(User::email.eq(email) & User::suspended_at.is_null()).await
-    }
-
-    async fn update_password(&self, user: &User, password: &PasswordHash) -> laravel::Result<()> {
-        let mut user = user.clone();
-
-        update!(user { password }).await
-    }
-
-    async fn update_remember_token(&self, user: &User, token: &str) -> laravel::Result<()> {
-        let mut user = user.clone();
-
-        update!(user { remember_token: token }).quietly().await
-    }
-}
-```
-
-`update_remember_token` updates the user `quietly`, so logging in and out doesn't dispatch your model's `Updated` event. Then register the provider in `src/app.rs` in place of `model::Users`:
-
-```rust
-.with_auth(|auth, _| {
-    auth.session::<Users>();
-})
-```
-
-If your users [verify their email](verification.md#setting-up-verification), the provider also implements `mark_email_as_verified`, which sets `email_verified_at`:
-
-```rust
-async fn mark_email_as_verified(&self, user: &User) -> laravel::Result<()> {
-    let mut user = user.clone();
-
-    update!(user { email_verified_at: laravel::now() }).await
-}
-```
-
 <a name="request-guards"></a>
-## Authenticating requests without a session
+## Stateless authentication
 
-An API client, such as a mobile app or another server, sends a bearer token with each request instead of a session cookie. To authenticate those requests, implement `RequestGuard` on a [service](container.md). Its `user` method resolves the user matching the request's bearer token, or returns `None`.
+API clients, such as mobile apps or other servers, typically authenticate each request with a bearer token, API key header, or signed credential instead of a session cookie. To authenticate stateless requests, implement `RequestGuard` on a [service](container.md). Its `user` method inspects the incoming `Request` and returns the matching user, or `None` if the request cannot be authenticated.
 
 Store a hash of each API token rather than the plaintext token so a database leak does not expose live credentials. Suppose your `users` table has an `api_token` column holding a SHA-256 hash computed with the [`sha2`](https://docs.rs/sha2) and [`hex`](https://docs.rs/hex) crates, installed with `cargo add sha2 hex`. This guard, in `src/http/guards.rs`, reads the bearer token from the `Authorization: Bearer` header:
 
@@ -537,18 +487,18 @@ A request guard needs no session, so it works on routes in the `api` group. Beca
 To send a test request as a logged-in user, use `acting_as`:
 
 ```rust
-use laravel::model::create;
+use app::models::User;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn the_dashboard_greets_the_user(app: Application) -> laravel::Result<()> {
-    let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+    let user = User::factory().create().await?;
 
     app.get("/dashboard")
         .acting_as(&user)
         .await
         .assert_ok()
-        .assert_see("Hello, Taylor");
+        .assert_see(&format!("Hello, {}", user.name));
 
     Ok(())
 }
@@ -556,24 +506,30 @@ async fn the_dashboard_greets_the_user(app: Application) -> laravel::Result<()> 
 
 `acting_as` works on routes that a [request guard](#request-guards) protects too, without running the guard.
 
-To test logging in itself, create a user with a password, which `create!` hashes, and post to your login route:
+To test logging in itself, create a user with a factory and post their credentials to your login route:
 
 ```rust
+use app::models::User;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn users_can_log_in(app: Application) -> laravel::Result<()> {
-    create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+    let user = create!(User::factory() { password: "password" }).await?;
 
     let response = app
         .post("/login")
-        .form([("email", "taylor@laravel.com"), ("password", "password")])
+        .form([("email", user.email.as_str()), ("password", "password")])
         .await;
 
-    response.assert_redirect_to("/dashboard").assert_authenticated();
+    response
+        .assert_redirect_to("/dashboard")
+        .assert_authenticated_as(&user);
 
-    app.get("/dashboard").with_cookies_from(&response).await.assert_ok();
+    app.get("/dashboard")
+        .with_cookies_from(&response)
+        .await
+        .assert_ok();
 
     Ok(())
 }
