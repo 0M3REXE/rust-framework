@@ -1172,12 +1172,14 @@ async fn reset_link(app: &Application, email: &str) -> Option<(String, String)> 
         .assert_redirect()
         .assert_session_missing("errors");
 
-    let link = link_in(mail.queued::<ResetPasswordEmail>().first()?.text()?, "/reset-password/");
+    let queued = mail.queued::<ResetPasswordEmail>().into_iter().next()?;
+    let link = link_in(queued.text()?, "/reset-password/");
     let path = link
         .strip_prefix("http://localhost")
         .expect("the link is the application's");
     let page = app.get(path).await.text();
     let (token, email) = page.split_once(' ').expect("the page shows a token and an email");
+    assert_eq!(queued.mailable().token, token);
 
     Some((token.to_owned(), email.to_owned()))
 }

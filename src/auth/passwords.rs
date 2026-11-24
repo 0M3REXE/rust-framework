@@ -153,7 +153,7 @@ impl<U: Authenticatable> Passwords<U> {
         self.send_reset_link_with(email, async |user, token| {
             let url = route_to(page, [("token", token.as_str()), ("email", email)])?;
 
-            mail::to(&user).queue(ResetPasswordEmail { url }).await
+            mail::to(&user).queue(ResetPasswordEmail { url, token }).await
         })
         .await
     }
@@ -291,6 +291,8 @@ impl<U: Authenticatable> Passwords<U> {
 pub struct ResetPasswordEmail {
     /// The link to the reset page, with the token and the email in it.
     pub url: String,
+    /// The single-use reset token embedded in [`url`](Self::url).
+    pub token: String,
 }
 
 impl Mailable for ResetPasswordEmail {

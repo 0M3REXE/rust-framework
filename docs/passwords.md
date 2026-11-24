@@ -218,7 +218,7 @@ Because a reset token allows changing the user's password, keep it out of unencr
 <a name="testing"></a>
 ## Testing
 
-To test a password reset, [fake mail](mail.md#testing), read the reset token from the queued `ResetPasswordEmail` link, and submit the reset form with it:
+To test a password reset, [fake mail](mail.md#testing), read the `token` from the queued `ResetPasswordEmail`, and submit the reset form with it:
 
 ```rust
 use app::models::User;
@@ -237,18 +237,11 @@ async fn users_can_reset_their_password(app: Application) -> laravel::Result<()>
         .assert_redirect();
 
     let emails = mail.queued::<ResetPasswordEmail>();
-    let link = &emails[0].mailable().url;
-    let token = link
-        .split("/reset-password/")
-        .nth(1)
-        .unwrap()
-        .split('?')
-        .next()
-        .unwrap();
+    let token = &emails[0].mailable().token;
 
     app.post("/reset-password")
         .form([
-            ("token", token),
+            ("token", token.as_str()),
             ("email", user.email.as_str()),
             ("password", "new-password"),
             ("password_confirmation", "new-password"),
