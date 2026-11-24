@@ -78,7 +78,24 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
 If your users use UUIDs as primary keys, define `user_id` with `table.uuid("user_id")` instead. Each row records the signed-in user's ID, IP address, and user agent from the session's most recent request, which makes it possible to display a list of active devices to your users.
 
-By default, the `database` driver uses your default [database connection](database.md#configuration) and a table named `sessions`. To use a different connection or table name, set `SESSION_CONNECTION` or `SESSION_TABLE`. You don't need to schedule a cleanup job, because Laravel automatically deletes expired rows on 2 out of every 100 requests.
+By default, the `database` driver uses your default [database connection](database.md#configuration) and a table named `sessions`. To use a different connection or table name, set `SESSION_CONNECTION` or `SESSION_TABLE`.
+
+You don't need to schedule a cleanup job, because Laravel automatically deletes expired rows on 2 out of every 100 requests using a [lottery](lottery.md). To customize these cleanup odds, set the `lottery` field in `src/config/session.rs`:
+
+```rust
+// src/config/session.rs
+use laravel::config::session::Session;
+use laravel::config::{self, Env};
+use laravel::lottery::Lottery;
+
+#[config::section]
+fn session(env: &Env) -> Session {
+    Session {
+        lottery: Lottery::odds(1, 50),
+        ..Session::from_env(env)
+    }
+}
+```
 
 <a name="redis-sessions"></a>
 ### Redis sessions

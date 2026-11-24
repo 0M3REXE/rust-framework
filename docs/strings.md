@@ -133,7 +133,7 @@ When you show a long post or comment in a list, you'll want a preview that fits.
 | `"taylor@example.com".mask('*', 3..)` | `tay***************` |
 | `"4242424242424242".mask('*', ..12)` | `************4242` |
 | `"  laravel    framework  ".squish()` | `laravel framework` |
-| `"The   Laravel   Framework".deduplicate(' ')` | `The Laravel Framework` |
+| `"/docs//strings///methods".deduplicate('/')` | `/docs/strings/methods` |
 | `"(555) 123-4567".digits()` | `5551234567` |
 
 `mask` takes a range of character positions, counted from the start. To show only the last four digits of a 16-digit card number, mask `..12`. When the string is already as wide as the width you pass, the padding methods return it unchanged.
@@ -157,15 +157,15 @@ For a plain substring, prefix, or suffix, use the standard library's `contains`,
 When generating invitation links, API tokens, or unique identifiers, use the functions in `laravel::str`, which draw from the operating system's cryptographically secure random number generator:
 
 ```rust
-use laravel::str;
+use laravel::str::{self, Ulid, Uuid};
 
-let token = str::random(40);         // 40 letters and digits
-let password = str::password(16);    // letters, digits, and symbols
-let id = str::uuid();                // a version 4 UUID
-let ordered = str::uuid7();          // a version 7 UUID, which sorts by time
-let ulid = str::ulid();              // a ULID, such as 01K7XRWX0E4CMFRGZ8F5T0XFJN
+let token: String = str::random(40);         // 40 letters and digits
+let password: String = str::password(16);    // letters, digits, and symbols
+let id: Uuid = str::uuid();                  // a version 4 UUID
+let ordered: Uuid = str::uuid7();            // a version 7 UUID, which sorts by time
+let ulid: Ulid = str::ulid();                // a ULID, such as 01K7XRWX0E4CMFRGZ8F5T0XFJN
 ```
 
 Because `uuid7` and `ulid` embed a creation timestamp at the start, they sort chronologically and append cleanly to database B-tree indexes, making them a better choice for primary keys than random `uuid` values.
 
-`laravel::str` also re-exports `Uuid` and `Ulid`, both of which work directly in models, queries, and route parameters. Models with a `Uuid` or `Ulid` [primary key](models.md#primary-keys) generate IDs automatically on creation, so call `uuid7` or `ulid` directly only when generating identifiers outside a model key.
+`random` and `password` return a `String`, while `uuid`, `uuid7`, and `ulid` return typed `Uuid` and `Ulid` values (call `.to_string()` when you need a string representation). Both `Uuid` and `Ulid` work directly in models, queries, and route parameters. Models with a `Uuid` or `Ulid` [primary key](models.md#primary-keys) generate IDs automatically on creation, so call `uuid7` or `ulid` directly only when generating identifiers outside a model key.
