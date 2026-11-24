@@ -300,7 +300,39 @@ Social login sets `state`, `scope`, `redirect_uri`, and a few other parameters i
 | `token` | `Token` | The OAuth access token for calling the provider's API on the user's behalf |
 | `raw` | `serde_json::Value` | Raw claims or profile payload returned by the provider |
 
-`Token::access` holds the OAuth access token, `refresh` and `expires_at` are populated when provided, and `scopes` lists the granted scopes. If you need to call the provider's API later, store the `Token` in an encrypted column as covered in [encrypted lists and structs](encryption.md#encrypted-lists-and-structs).
+`Token` holds the OAuth credentials: `access` (`String`), `refresh` (`Option<String>`), `expires_at` (`Option<Timestamp>`), and `scopes` (`Vec<String>`). If you need to call the provider's API later, store the `Token` in an [encrypted column](encryption.md#encrypted-lists-and-structs):
+
+```rust
+// src/models/user.rs
+use laravel::auth::social::Token;
+use laravel::crypt::Encrypted;
+use laravel::model::model;
+
+#[model]
+pub struct User {
+    pub id: i64,
+    // ...
+    #[serde(skip)]
+    pub github_token: Option<Encrypted<Token>>,
+}
+```
+
+Save `profile.token` during your callback, then read `token.access` whenever you need to call the provider's API:
+
+```rust
+use laravel::http::client;
+use laravel::model::update;
+
+// Store the encrypted token in your callback...
+update!(user { github_token: profile.token }).await?;
+
+// Later, read the decrypted token to call the provider's API...
+if let Some(token) = &user.github_token {
+    let repos = client::get("https://api.github.com/user/repos")
+        .token(&token.access)
+        .await?;
+}
+```
 
 For anything else the provider sends, read `raw` in your callback. For Google and Microsoft, `raw` holds the claims of the user's ID token. For GitHub, it holds the response of GitHub's `/user` API, which includes the user's company:
 
