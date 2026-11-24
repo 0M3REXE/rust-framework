@@ -7,7 +7,7 @@
 //! your own middleware, use the [`Middleware`](super::Middleware) trait or the
 //! [`#[middleware]`](macro@super::middleware) attribute in [`laravel::http`](super). To learn more,
 //! check out the
-//! [middleware guide](https://github.com/laravel/rust-framework/blob/1.x/docs/middleware.md).
+//! [middleware guide](https://github.com/laravel/rust-framework/blob/0.x/docs/middleware.md).
 
 pub(crate) use laravel_http::http::middleware::TrustProxies;
 #[doc(inline)]

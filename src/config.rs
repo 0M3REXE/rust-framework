@@ -29,7 +29,7 @@
 //!
 //! When a variable is set to a value that doesn't parse, the field keeps its default and the
 //! application refuses to start. The startup error lists every invalid variable at once. To learn
-//! more, check out the [configuration guide](https://github.com/laravel/rust-framework/blob/1.x/docs/configuration.md).
+//! more, check out the [configuration guide](https://github.com/laravel/rust-framework/blob/0.x/docs/configuration.md).
 
 #[cfg(feature = "database")]
 #[doc(inline)]

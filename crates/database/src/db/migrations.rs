@@ -5,7 +5,7 @@
 //! the same changes in the same order. A migration is a Rust file with a `migrate` function, and
 //! the `migrate` command runs the migrations that haven't run yet. Migrations only run forward, so
 //! to undo a change, add a new migration. The
-//! [migrations guide](https://github.com/laravel/rust-framework/blob/1.x/docs/migrations.md)
+//! [migrations guide](https://github.com/laravel/rust-framework/blob/0.x/docs/migrations.md)
 //! explains how to write and run them.
 //!
 //! [`migrations!`](crate::db::migrations!) compiles a directory of migrations into the binary.

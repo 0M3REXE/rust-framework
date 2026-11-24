@@ -4,7 +4,7 @@
 //! A [`Schedule`] holds the tasks, which may be callbacks, application commands, programs, or
 //! shell commands. Each [`Task`] sets its frequency, constraints, overlap and single-runner locks,
 //! output, and hooks. The
-//! [scheduling guide](https://github.com/laravel/rust-framework/blob/1.x/docs/scheduling.md)
+//! [scheduling guide](https://github.com/laravel/rust-framework/blob/0.x/docs/scheduling.md)
 //! walks through each of these.
 //!
 //! Define tasks in a [`#[schedule::tasks]`](macro@tasks) function,

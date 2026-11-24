@@ -4,7 +4,7 @@
 //! A [`Head`] holds the title, description, canonical URL, robots rules, Open Graph and Twitter
 //! tags, icons, resource hints, alternates, feeds, custom tags, and JSON-LD. [`merge`] adds to the
 //! current request's head, and [`render`] renders it. To learn more, check out the
-//! [head guide](https://github.com/laravel/rust-framework/blob/1.x/docs/head.md).
+//! [head guide](https://github.com/laravel/rust-framework/blob/0.x/docs/head.md).
 //!
 //! The same [`Head`] type describes every layer. The application sets defaults and error
 //! metadata with [`with_head`](crate::foundation::ApplicationBuilder::with_head). A route adds

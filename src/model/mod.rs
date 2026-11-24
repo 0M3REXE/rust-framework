@@ -30,9 +30,9 @@
 //! ```
 //!
 //! To learn how to declare, query, and write models, check out the
-//! [models guide](https://github.com/laravel/rust-framework/blob/1.x/docs/models.md). To learn
+//! [models guide](https://github.com/laravel/rust-framework/blob/0.x/docs/models.md). To learn
 //! about relations, check out the
-//! [relationships guide](https://github.com/laravel/rust-framework/blob/1.x/docs/model-relationships.md).
+//! [relationships guide](https://github.com/laravel/rust-framework/blob/0.x/docs/model-relationships.md).
 
 mod route;
 mod users;

@@ -32,7 +32,7 @@
 //! ```
 //!
 //! To learn how to configure tests, refresh the database between them, and use fakes, check
-//! out the [testing guide](https://github.com/laravel/rust-framework/blob/1.x/docs/testing.md).
+//! out the [testing guide](https://github.com/laravel/rust-framework/blob/0.x/docs/testing.md).
 
 mod console;
 #[cfg(feature = "database")]

@@ -45,7 +45,7 @@
 //! ```
 //!
 //! Each advance of a run is a job on the application's queue, so runs need a queue worker. The
-//! [workflows guide](https://github.com/laravel/rust-framework/blob/1.x/docs/workflows.md) describes
+//! [workflows guide](https://github.com/laravel/rust-framework/blob/0.x/docs/workflows.md) describes
 //! replays, determinism rules, and testing.
 
 pub(crate) use laravel_workflow::workflow::*;

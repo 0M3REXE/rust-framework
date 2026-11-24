@@ -51,7 +51,7 @@
 //! those checks may take the results of [`Lottery::fix`](crate::lottery::Lottery::fix) before
 //! the feature you're testing, so prefer [`fake()`] when one feature's value matters.
 //!
-//! The [feature flags guide](https://github.com/laravel/rust-framework/blob/1.x/docs/feature-flags.md)
+//! The [feature flags guide](https://github.com/laravel/rust-framework/blob/0.x/docs/feature-flags.md)
 //! covers setup, the features table, and rollouts.
 
 pub(crate) use laravel_feature::feature::*;

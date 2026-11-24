@@ -27,7 +27,7 @@
 //! booting.
 //!
 //! To learn about configuration, locks, and testing, check out the
-//! [cache guide](https://github.com/laravel/rust-framework/blob/1.x/docs/cache.md).
+//! [cache guide](https://github.com/laravel/rust-framework/blob/0.x/docs/cache.md).
 
 mod commands;
 #[cfg(feature = "database")]

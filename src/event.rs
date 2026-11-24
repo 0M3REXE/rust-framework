@@ -5,7 +5,7 @@
 //! provides the [`Event`](derive@Event) derive, the [`#[listener]`](macro@listener) attribute, the
 //! [`Dispatcher`] that holds listeners, and the [`dispatch`] and [`dispatch_background`]
 //! functions. To learn more, check out the
-//! [events guide](https://github.com/laravel/rust-framework/blob/1.x/docs/events.md).
+//! [events guide](https://github.com/laravel/rust-framework/blob/0.x/docs/events.md).
 //!
 //! Applications discover the `#[listener]` functions in the `app` crate automatically. Register
 //! other listeners with

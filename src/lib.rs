@@ -38,7 +38,7 @@
 //!
 //! An application starts with [`Application`], and the [`prelude`] imports the types and
 //! traits most handlers use. The
-//! [documentation](https://github.com/laravel/rust-framework/blob/1.x/docs/installation.md)
+//! [documentation](https://github.com/laravel/rust-framework/blob/0.x/docs/installation.md)
 //! has a guide for each feature.
 //!
 //! Laravel is built on [Axum](https://docs.rs/axum). Handlers are Axum handlers, and any

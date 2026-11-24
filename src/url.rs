@@ -20,7 +20,7 @@
 //! ```
 //!
 //! To learn more, check out the
-//! [URL generation guide](https://github.com/laravel/rust-framework/blob/1.x/docs/urls.md).
+//! [URL generation guide](https://github.com/laravel/rust-framework/blob/0.x/docs/urls.md).
 
 #[doc(inline)]
 pub use laravel_http::url::{

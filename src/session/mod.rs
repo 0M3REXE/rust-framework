@@ -4,7 +4,7 @@
 //! A request's [`Session`] holds its data and flash data. [`csrf_token`] and [`csrf_field`] put the
 //! session's CSRF token in forms, and the [`SessionStore`] trait adds drivers of your own. To
 //! learn more, check out the
-//! [session guide](https://github.com/laravel/rust-framework/blob/1.x/docs/session.md).
+//! [session guide](https://github.com/laravel/rust-framework/blob/0.x/docs/session.md).
 //!
 //! The `web` middleware group starts a session for every request with [`StartSession`]. To use
 //! the session, take a [`Session`] as a handler argument:

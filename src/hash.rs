@@ -16,7 +16,7 @@
 //! ```
 //!
 //! Hashes use bcrypt's `$2y$` format, and `check` also verifies `$2a$` and `$2b$` hashes. To learn
-//! more, check out the [hashing guide](https://github.com/laravel/rust-framework/blob/1.x/docs/hashing.md).
+//! more, check out the [hashing guide](https://github.com/laravel/rust-framework/blob/0.x/docs/hashing.md).
 
 pub(crate) use laravel_core::hash::*;
 #[doc(inline)]

@@ -5,7 +5,7 @@
 //! typed route parameters with [`Params`], and load models from them with [`RouteModel`] and
 //! [`Bound`]. To generate a URL to a route from its handler, use the [`url`](crate::url) module.
 //! To learn more, check out the
-//! [routing guide](https://github.com/laravel/rust-framework/blob/1.x/docs/routing.md).
+//! [routing guide](https://github.com/laravel/rust-framework/blob/0.x/docs/routing.md).
 //!
 //! ```
 //! use laravel::routing::{Params, Router};

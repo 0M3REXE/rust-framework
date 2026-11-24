@@ -16,9 +16,9 @@
 //! ```
 //!
 //! To learn more, check out the
-//! [requests](https://github.com/laravel/rust-framework/blob/1.x/docs/requests.md),
-//! [responses](https://github.com/laravel/rust-framework/blob/1.x/docs/responses.md), and
-//! [middleware](https://github.com/laravel/rust-framework/blob/1.x/docs/middleware.md) guides.
+//! [requests](https://github.com/laravel/rust-framework/blob/0.x/docs/requests.md),
+//! [responses](https://github.com/laravel/rust-framework/blob/0.x/docs/responses.md), and
+//! [middleware](https://github.com/laravel/rust-framework/blob/0.x/docs/middleware.md) guides.
 
 pub mod middleware;
 

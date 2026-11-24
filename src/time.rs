@@ -19,7 +19,7 @@
 //! # }
 //! ```
 //!
-//! See [Dates and time](https://github.com/laravel/rust-framework/blob/1.x/docs/time.md).
+//! See [Dates and time](https://github.com/laravel/rust-framework/blob/0.x/docs/time.md).
 
 #[doc(inline)]
 pub use laravel_core::time::{

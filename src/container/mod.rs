@@ -55,7 +55,7 @@
 //! }
 //! ```
 //!
-//! See the [service container guide](https://github.com/laravel/rust-framework/blob/1.x/docs/container.md).
+//! See the [service container guide](https://github.com/laravel/rust-framework/blob/0.x/docs/container.md).
 
 mod registrar;
 

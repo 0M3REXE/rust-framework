@@ -17,7 +17,7 @@
 //! ```
 //!
 //! [`Str`] is in the [prelude](crate::prelude) too, and works on `String`s
-//! through `&str`. See [Strings](https://github.com/laravel/rust-framework/blob/1.x/docs/strings.md).
+//! through `&str`. See [Strings](https://github.com/laravel/rust-framework/blob/0.x/docs/strings.md).
 
 #[doc(inline)]
 pub use laravel_core::str::{Str, Ulid, Uuid, password, random, ulid, uuid, uuid7};

@@ -3,7 +3,7 @@
 //! Some work, such as transcoding an uploaded podcast or sending a thousand emails, takes too long
 //! to do while a request waits. This module lets you push that work to a queue and run it in a
 //! worker process. To learn more, check out the
-//! [queues guide](https://github.com/laravel/rust-framework/blob/1.x/docs/queues.md).
+//! [queues guide](https://github.com/laravel/rust-framework/blob/0.x/docs/queues.md).
 //!
 //! A job is a [`Queueable`](derive@Queueable) struct with [`#[job]`](macro@job) on its `impl`
 //! block. Dispatching the job pushes it to a connection, and the connection keeps the job until a

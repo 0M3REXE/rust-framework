@@ -32,7 +32,7 @@
 //! start requests, with its own settings and shared connections. Both work wherever the
 //! application's other helpers do, and [`fake`] answers requests from both in tests. To learn
 //! more, check out the
-//! [HTTP client guide](https://github.com/laravel/rust-framework/blob/1.x/docs/http-client.md).
+//! [HTTP client guide](https://github.com/laravel/rust-framework/blob/0.x/docs/http-client.md).
 
 mod attachment;
 mod body;

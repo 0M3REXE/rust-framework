@@ -4,8 +4,8 @@
 //! [`view`] returns a [`View`], and the [`data!`] macro builds the data it displays. [`share`] and
 //! [`ViewConfig::share`] give data to every view, [`vite`](vite()) renders Vite's asset tags, and the
 //! [`Engine`] trait adds other template languages. To learn more, check out the
-//! [views guide](https://github.com/laravel/rust-framework/blob/1.x/docs/views.md) and the
-//! [templates guide](https://github.com/laravel/rust-framework/blob/1.x/docs/templates.md).
+//! [views guide](https://github.com/laravel/rust-framework/blob/0.x/docs/views.md) and the
+//! [templates guide](https://github.com/laravel/rust-framework/blob/0.x/docs/templates.md).
 //!
 //! Render a view with [`view`], passing its name and the data it displays. Names use dots for
 //! directories, so `users.index` is `resources/views/users/index.html`.

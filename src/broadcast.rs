@@ -25,7 +25,7 @@
 //! ```
 //!
 //! To learn how to configure broadcasting, authorize channels, and receive broadcasts with Echo,
-//! check out the [broadcasting guide](https://github.com/laravel/rust-framework/blob/1.x/docs/broadcasting.md).
+//! check out the [broadcasting guide](https://github.com/laravel/rust-framework/blob/0.x/docs/broadcasting.md).
 //!
 //! # Delivery
 //!

@@ -4,7 +4,7 @@
 //! [`macro@command`] turns an async function or a clap struct into a [`Command`], which you register
 //! in [`Commands`]. While the command runs, its [`Console`] writes output, prompts for input, shows
 //! progress, and traps signals. To learn more, check out the
-//! [console guide](https://github.com/laravel/rust-framework/blob/1.x/docs/console.md).
+//! [console guide](https://github.com/laravel/rust-framework/blob/0.x/docs/console.md).
 //!
 //! ```
 //! use laravel::console::{Console, clap};

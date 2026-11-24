@@ -11,7 +11,7 @@
 //!
 //! Tests decide the results for their application with [`Lottery::always_win`],
 //! [`Lottery::always_lose`], and [`Lottery::fix`]. See
-//! [Lottery](https://github.com/laravel/rust-framework/blob/1.x/docs/lottery.md).
+//! [Lottery](https://github.com/laravel/rust-framework/blob/0.x/docs/lottery.md).
 
 #[doc(inline)]
 pub use laravel_core::lottery::Lottery;

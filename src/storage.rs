@@ -6,7 +6,7 @@
 //! reads and writes files, streams them to other disks, and serves them as
 //! [downloads](Disk::download) or through [URLs](Disk::url). To learn how to configure disks,
 //! store uploads, and test file storage, check out the
-//! [file storage guide](https://github.com/laravel/rust-framework/blob/1.x/docs/filesystem.md).
+//! [file storage guide](https://github.com/laravel/rust-framework/blob/0.x/docs/filesystem.md).
 //!
 //! ```no_run
 //! # async fn example() -> laravel::Result<()> {

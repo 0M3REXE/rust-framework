@@ -4,7 +4,7 @@
 //! The [`Middleware`] trait shares props with every page and configures pages. Handlers call
 //! [`render`], [`flash`], and [`location`], and build props with helpers such as [`lazy`] and
 //! [`defer`]. [`on`] makes a prop live. To learn more, check out the
-//! [Inertia guide](https://github.com/laravel/rust-framework/blob/1.x/docs/inertia.md).
+//! [Inertia guide](https://github.com/laravel/rust-framework/blob/0.x/docs/inertia.md).
 //!
 //! Add a `HandleInertiaRequests` middleware to the `web` group:
 //!

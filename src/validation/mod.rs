@@ -7,7 +7,7 @@
 //!
 //! [`Rule`] lists the built-in rules, [`ValidationRule`] lets you write your own, and [`Rules`]
 //! builds rules at runtime. The
-//! [validation guide](https://github.com/laravel/rust-framework/blob/1.x/docs/validation.md)
+//! [validation guide](https://github.com/laravel/rust-framework/blob/0.x/docs/validation.md)
 //! walks through each step.
 //!
 //! ```no_run

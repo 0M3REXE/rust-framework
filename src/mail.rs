@@ -43,7 +43,7 @@
 //! `mail.send` span for each mailer it tries. Each successful send also writes a `debug` line under
 //! the `laravel::mail` target, with the mailer, the email's ID, and the provider's message ID.
 //!
-//! [mail guide]: https://github.com/laravel/rust-framework/blob/1.x/docs/mail.md
+//! [mail guide]: https://github.com/laravel/rust-framework/blob/0.x/docs/mail.md
 
 pub(crate) use laravel_notifications::mail::*;
 #[doc(inline)]

@@ -4,7 +4,7 @@
 //! renders it as a response. Requests that expect JSON get a JSON response, and other requests
 //! get an error page. Configure the handler with [`Exceptions`], and give your own error types a
 //! status with the [`Status`] derive. To learn more, check out the
-//! [error handling guide](https://github.com/laravel/rust-framework/blob/1.x/docs/errors.md).
+//! [error handling guide](https://github.com/laravel/rust-framework/blob/0.x/docs/errors.md).
 //!
 //! # Rendering
 //!

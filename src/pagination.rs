@@ -24,7 +24,7 @@
 //! A paginator reads its page number from the current request's `page` query parameter, or its
 //! cursor from the `cursor` parameter. It serializes with its items under `data`, beside its page
 //! numbers and links. To learn how to render the links and paginate for Inertia, read the
-//! [pagination guide](https://github.com/laravel/rust-framework/blob/1.x/docs/pagination.md).
+//! [pagination guide](https://github.com/laravel/rust-framework/blob/0.x/docs/pagination.md).
 
 #[cfg(feature = "database")]
 #[doc(inline)]

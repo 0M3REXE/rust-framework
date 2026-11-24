@@ -4,7 +4,7 @@
 //! migration describes a table once, as a [`Blueprint`], and the module writes the DDL for the
 //! connection's database. Call `schema()` on a connection or on a migration's transaction,
 //! describe the table, and `.await` the change. The
-//! [schema guide](https://github.com/laravel/rust-framework/blob/1.x/docs/schema.md) lists the
+//! [schema guide](https://github.com/laravel/rust-framework/blob/0.x/docs/schema.md) lists the
 //! column types and modifiers.
 //!
 //! ```no_run

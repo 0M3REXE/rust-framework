@@ -7,8 +7,8 @@
 //! package registers services and routes of its own with a [`ServiceProvider`].
 //!
 //! To learn more, check out the
-//! [request lifecycle guide](https://github.com/laravel/rust-framework/blob/1.x/docs/lifecycle.md)
-//! and the [package development guide](https://github.com/laravel/rust-framework/blob/1.x/docs/packages.md).
+//! [request lifecycle guide](https://github.com/laravel/rust-framework/blob/0.x/docs/lifecycle.md)
+//! and the [package development guide](https://github.com/laravel/rust-framework/blob/0.x/docs/packages.md).
 
 mod boot;
 mod commands;
