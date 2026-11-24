@@ -874,3 +874,11 @@ where
         vec![(&self.0).into()]
     }
 }
+
+/// Converts an [`Authenticated`] user into notifiables through the inner user, so that a handler
+/// can write `notification::to(&user)`.
+impl<'a, N> crate::notification::Notifiables<'a, N> for &'a Authenticated<N> {
+    fn into_notifiables(self) -> Vec<&'a N> {
+        vec![&self.0]
+    }
+}

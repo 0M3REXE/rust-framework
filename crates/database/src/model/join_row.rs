@@ -159,6 +159,13 @@ where
     }
 }
 
+/// Converts a joined model into notifiables through the related model.
+impl<'a, N, J> crate::notification::Notifiables<'a, N> for &'a Joined<N, J> {
+    fn into_notifiables(self) -> Vec<&'a N> {
+        vec![&self.model]
+    }
+}
+
 /// The item that a `BelongsToMany` field holds for each related model.
 ///
 /// For `()`, the item is the model alone. For a [`JoinRow`], it's the model with its join row.

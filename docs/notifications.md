@@ -54,7 +54,7 @@ impl InvoicePaid {
 
 Each method's second argument is the notifiable that receives the message, here a `&User`. Every method in one `impl` takes the same notifiable type. To send the notification to teams too, write a second `#[notification]` impl whose methods take `&Team`, as the [Slack example](#slack-messages) does.
 
-Laravel calls these methods once for each notifiable, in the code that sends the notification, even when you queue it. URLs, configuration, and [context values](context.md) come from that code. The methods can't be `async`, so load what they need before you send. A method that can fail, such as one that builds a route URL, may return a `laravel::Result` of its message instead. An error fails the send before any message goes out.
+Channel methods are synchronous, so load any related models or data you need before sending the notification. Because Laravel calls these methods in the handler or job that dispatches the notification, route URLs, configuration, and [context values](context.md) are available directly. If a channel method can fail (such as when generating a route URL), return a `laravel::Result` instead; any error aborts the send before any messages are delivered.
 
 A notification owns its data, as a [mailable](mail.md#writing-mailables) does, so the [fake](#testing) can keep it for your tests. When you still need a value after sending, clone it into the notification, as in `InvoicePaid { invoice: invoice.clone() }`.
 
@@ -157,31 +157,40 @@ To send a notification, specify its recipients with `notification::to`, then cal
 use laravel::notification;
 use laravel::prelude::*;
 
+use crate::models::Invoice;
 use crate::notifications::InvoicePaid;
 
 pub async fn pay(Params(id): Params<i64>) -> laravel::Result<Redirect> {
-    let invoice = Invoice::find_or_fail(id).await?;
-    let customer = User::find_or_fail(invoice.user_id).await?;
+    let invoice = Invoice::query()
+        .with(Invoice::user)
+        .find_or_fail(id)
+        .await?;
 
     // Charge the invoice...
 
-    notification::to(&customer).queue(InvoicePaid { invoice }).await?;
+    notification::to(&invoice.user)
+        .queue(InvoicePaid { invoice: invoice.clone() })
+        .await?;
 
     Ok(Redirect::back())
 }
 ```
 
-`send` delivers messages immediately and waits for each provider to accept them. `to` accepts a reference to a single notifiable, a slice or `Vec` of notifiables, a `Vec` of references, or an [`Authenticated<User>`](authentication.md#retrieving-the-logged-in-user). To notify multiple teams at once:
+`send` delivers messages immediately and waits for each provider to accept them. `to` accepts a reference to a single notifiable, a slice or `Vec` of notifiables, a `Vec` of references, an [`Authenticated<User>`](authentication.md#retrieving-the-logged-in-user), or a loaded [relationship](model-relationships.md#eager-loading) such as `&invoice.user` or `&team.members`. To notify multiple teams at once:
+
+```rust
+let teams = Team::all().await?;
+
+notification::to(&teams).send(WeeklySummary { report }).await?;
+```
+
+When a single notification implements `#[notification]` for more than one notifiable type, Rust can't infer the target type from `&Vec<T>`, `&Authenticated<T>`, or a loaded relationship wrapper. In that case, pass a slice or dereference the wrapper instead:
 
 ```rust
 let teams = Team::all().await?;
 
 notification::to(teams.as_slice()).send(InvoicePaid { invoice }).await?;
 ```
-
-When a notification has impls for more than one notifiable type, as `InvoicePaid` does for users and teams, Rust can't infer the notifiable type from `&teams` or from an `Authenticated<User>`. Pass a slice, as above, or the user inside the `Authenticated`, as in `notification::to(&*user)`. A notification with one notifiable type accepts `&teams` and `&user` directly.
-
-Both `queue` and `send` build every message for every notifiable before they send any, so a template error or an invalid phone number sends nothing. Email goes through the default mailer, and text messages through the default SMS sender. If a provider rejects a message during `send`, the send stops and returns its error, and the messages before it stay sent.
 
 <a name="queueing-notifications"></a>
 ### Queueing notifications

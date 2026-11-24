@@ -30,6 +30,7 @@ const LAYERS: &[(&str, &[&[&str]])] = &[
             &["html"],
             &["http"],
             &["mail"],
+            &["notification"],
             &["tls"],
             &["foundation"],
             &["auth"],

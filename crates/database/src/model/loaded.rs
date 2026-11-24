@@ -508,6 +508,15 @@ macro_rules! single {
             }
         }
 
+        /// Converts the loaded model into notifiables, so callers can write
+        /// `notification::to(&invoice.user)`.
+        impl<'a, T> crate::notification::Notifiables<'a, T> for &'a $name<T> {
+            #[track_caller]
+            fn into_notifiables(self) -> Vec<&'a T> {
+                vec![&**self]
+            }
+        }
+
         /// Gives mutable access to the loaded value, such as to load its own relations.
         ///
         /// # Panics
@@ -731,6 +740,20 @@ macro_rules! list {
             fn into_addresses(self) -> Vec<crate::mail::address::Address> {
                 self.iter()
                     .flat_map(crate::mail::address::Recipients::into_addresses)
+                    .collect()
+            }
+        }
+
+        /// Converts the loaded models into notifiables, so callers can write
+        /// `notification::to(&team.members)`.
+        impl<'a, T $(, $join: JoinItem<T>)?> crate::notification::Notifiables<'a, T> for &'a $name<T $(, $join)?>
+        where
+            &'a list!(@item T $($join)?): crate::notification::Notifiables<'a, T>,
+        {
+            #[track_caller]
+            fn into_notifiables(self) -> Vec<&'a T> {
+                self.iter()
+                    .flat_map(crate::notification::Notifiables::into_notifiables)
                     .collect()
             }
         }

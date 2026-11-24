@@ -35,6 +35,8 @@ pub mod http;
 pub mod lottery;
 #[doc(hidden)]
 pub mod mail;
+#[doc(hidden)]
+pub mod notification;
 pub mod numeric;
 pub mod str;
 pub mod stream;
