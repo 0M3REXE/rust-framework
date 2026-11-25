@@ -81,7 +81,7 @@ use laravel::hash::Password;
 use laravel::model::create;
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct SignUp {
     #[validate(required, max_length = 255)]
@@ -192,7 +192,7 @@ use laravel::auth::EmailVerification;
 use laravel::model::update;
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(authenticated)]
 pub struct UpdateEmail {
     #[validate(required, email)]

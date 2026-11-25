@@ -108,7 +108,7 @@ pub use laravel_http::validation::{
 /// A `String` field accepts only strings, and an `Option` field accepts null. The derive reads
 /// serde's field names and aliases, and a field attribute may name a custom rule expression. A
 /// field whose type implements `Validate`, or a `Vec` of that type, also applies that type's
-/// rules. `#[laravel::form]` derives `Validate` together with `Deserialize`.
+/// rules. `#[laravel::input]` derives `Validate` together with `Deserialize`.
 ///
 /// These attributes go on the struct itself:
 ///

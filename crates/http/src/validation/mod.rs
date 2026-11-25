@@ -61,7 +61,7 @@ pub mod __private {
 
     use super::{Rules, Validate};
 
-    /// The serde crate that `#[laravel::form]` derives `Deserialize` from.
+    /// The serde crate that `#[laravel::input]` derives `Deserialize` from.
     pub use serde;
 
     /// A `contains(..)` argument, as JSON...

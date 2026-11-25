@@ -1,4 +1,4 @@
-//! `#[laravel::form]`: a request input struct, with the derives it needs.
+//! `#[laravel::input]`: a request input struct, with the derives it needs.
 
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -7,12 +7,12 @@ use syn::{Expr, Fields, ItemStruct, Meta, MetaNameValue, Path};
 
 use crate::syntax::{serde_default, sometimes_inner};
 
-/// The form's arguments: the model it fills, if any.
-pub(crate) struct Form {
+/// The input's arguments: the model it fills, if any.
+pub(crate) struct Input {
     fills: Option<Path>,
 }
 
-impl Parse for Form {
+impl Parse for Input {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         if input.is_empty() {
             return Ok(Self { fills: None });
@@ -27,17 +27,17 @@ impl Parse for Form {
             }),
             option => Err(syn::Error::new_spanned(
                 option,
-                "`form` takes `fills = Model`, such as `#[laravel::form(fills = User)]`",
+                "`input` takes `fills = Model`, such as `#[laravel::input(fills = User)]`",
             )),
         }
     }
 }
 
-pub(crate) fn expand(form: Form, mut item: ItemStruct) -> syn::Result<TokenStream> {
+pub(crate) fn expand(input: Input, mut item: ItemStruct) -> syn::Result<TokenStream> {
     let Fields::Named(fields) = &mut item.fields else {
         return Err(syn::Error::new_spanned(
             &item.ident,
-            "`form` requires a struct with named fields",
+            "`input` requires a struct with named fields",
         ));
     };
     // Request extractors decode a missing field as `Missing`, but `serde_json` and others need a serde default...
@@ -48,7 +48,7 @@ pub(crate) fn expand(form: Form, mut item: ItemStruct) -> syn::Result<TokenStrea
             }
         }
     }
-    let fill = form
+    let fill = input
         .fills
         .map(|model| quote!(#[derive(::laravel::model::Fill)] #[fills(#model)]));
 
@@ -69,7 +69,7 @@ mod tests {
     }
 
     #[test]
-    fn a_form_derives_its_traits_and_defaults_its_sometimes_fields() {
+    fn an_input_derives_its_traits_and_defaults_its_sometimes_fields() {
         let expanded = expand_str(
             "fills = User",
             "#[validate(authenticated)] pub struct EditProfile { pub name: String, pub bio: Sometimes<Option<String>>, \
@@ -87,17 +87,17 @@ mod tests {
     }
 
     #[test]
-    fn invalid_forms_have_actionable_errors() {
+    fn invalid_inputs_have_actionable_errors() {
         for (args, item, message) in [
             (
                 "model = User",
                 "struct Edit { name: String }",
-                "`form` takes `fills = Model`",
+                "`input` takes `fills = Model`",
             ),
             (
                 "fills = User, x",
                 "struct Edit { name: String }",
-                "`form` takes `fills = Model`",
+                "`input` takes `fills = Model`",
             ),
             ("", "struct Edit(String);", "requires a struct with named fields"),
         ] {

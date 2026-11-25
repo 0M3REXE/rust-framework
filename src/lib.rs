@@ -203,7 +203,7 @@ pub use laravel_rust_macros::test;
 /// ```
 /// use laravel::validation::{Sometimes, Valid};
 ///
-/// #[laravel::form]
+/// #[laravel::input]
 /// #[validate(anyone)]
 /// pub struct EditProfile {
 ///     #[validate(required, max_length = 255)]
@@ -220,7 +220,7 @@ pub use laravel_rust_macros::test;
 /// assert!(input.name.is_missing());
 /// assert!(input.bio.is_null());
 /// ```
-pub use laravel_rust_http_macros::form;
+pub use laravel_rust_http_macros::input;
 
 /// Make a notification from the `impl` block that holds its `mail` and `sms` methods.
 ///

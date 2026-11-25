@@ -39,7 +39,7 @@ use laravel::hash::{self, Password};
 use laravel::model::create;
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct SignUp {
     #[validate(required, max_length = 255)]

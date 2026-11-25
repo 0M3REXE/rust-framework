@@ -151,7 +151,7 @@ use laravel::prelude::*;
 
 use crate::models::{Post, User};
 
-#[laravel::form(fills = Post)]
+#[laravel::input(fills = Post)]
 #[validate(authenticated)]
 pub struct NewPost {
     #[validate(required, max_length = 255)]

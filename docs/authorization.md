@@ -285,7 +285,7 @@ use laravel::prelude::*;
 use crate::models::Post;
 use crate::policies::post::PostPolicy;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(authorize(PostPolicy::update, route("post")))]
 pub struct UpdatePost {
     #[validate(required, max_length = 255)]

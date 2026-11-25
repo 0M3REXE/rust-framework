@@ -378,7 +378,7 @@ use laravel::prelude::*;
 
 use crate::jobs::ProcessPodcast;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct NewPodcast {
     #[validate(required, max_length = 255)]

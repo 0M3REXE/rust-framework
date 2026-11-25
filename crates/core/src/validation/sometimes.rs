@@ -17,7 +17,7 @@ use serde::de::{self, Deserialize, Deserializer, Visitor};
 /// [`Valid`](super::Valid), [`Json`](crate::http::Json), and
 /// [`Request::parse`](crate::http::Request::parse) decode a field the request leaves out as
 /// `Missing`. Other deserializers, such as `serde_json`, need `#[serde(default)]` on the field.
-/// [`#[laravel::form]`](crate::form) adds that attribute for you.
+/// [`#[laravel::input]`](crate::input) adds that attribute for you.
 ///
 /// ```
 /// use laravel::validation::{Sometimes, Valid, Validate};
