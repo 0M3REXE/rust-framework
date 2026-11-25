@@ -663,7 +663,7 @@ async fn missing_services_point_to_the_application_call() {
                 r#"aria-current="true"><span class="line-number">{line}</span>"#
             ));
 
-        let log = logs.find("error reported");
+        let log = logs.report();
         let location = log["fields"]["location"].as_str().unwrap();
         assert!(location.starts_with(&format!("tests/errors.rs:{line}:")), "{log}");
 
@@ -766,7 +766,7 @@ async fn undefined_database_connections_point_to_the_application_call() {
                 r#"aria-current="true"><span class="line-number">{line}</span>"#
             ));
 
-        let log = logs.find("error reported");
+        let log = logs.report();
         let location = log["fields"]["location"].as_str().unwrap();
         assert!(location.starts_with(&format!("tests/errors.rs:{line}:")), "{log}");
 

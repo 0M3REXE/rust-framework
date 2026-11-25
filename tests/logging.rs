@@ -59,6 +59,14 @@ impl Lines {
             })
             .unwrap_or_else(|| panic!("no line says `{message}`: {:#?}", self.json()))
     }
+
+    /// The line of the first reported error.
+    pub(crate) fn report(&self) -> Value {
+        self.json()
+            .into_iter()
+            .find(|line| line["target"] == "laravel::exceptions")
+            .unwrap_or_else(|| panic!("no error was reported: {:#?}", self.json()))
+    }
 }
 
 impl io::Write for Lines {
@@ -166,10 +174,11 @@ async fn panics_are_reported_with_where_they_happened() {
         .await
         .assert_internal_server_error();
 
-    let report = lines.find("error reported");
-    let error = report["fields"]["error"].as_str().unwrap();
-    assert!(error.starts_with("panic at tests/logging.rs:"), "{error}");
-    assert!(error.ends_with(": the disk is full"), "{error}");
+    let report = lines.report();
+    let message = report["fields"]["message"].as_str().unwrap();
+    assert!(message.starts_with("panic at tests/logging.rs:"), "{message}");
+    assert!(message.ends_with(": the disk is full"), "{message}");
+    assert_eq!(report["fields"]["type"], "laravel::exceptions::panic::Panic");
     assert!(report["fields"].get("location").is_none(), "not the kernel's: {report}");
 }
 
@@ -179,7 +188,8 @@ async fn failures_are_logged_with_where_they_happened() {
 
     app(Env::default()).get("/broken").await.assert_internal_server_error();
 
-    let report = lines.find("error reported");
+    let report = lines.report();
+    assert_eq!(report["fields"]["message"], "No such file or directory (os error 2)");
     let location = report["fields"]["location"].as_str().unwrap();
     assert!(
         location.starts_with("tests/logging.rs:"),
@@ -301,7 +311,7 @@ async fn commands_run_in_a_span_that_holds_their_lines_and_failures() {
     let spans = |line: &Value| line["spans"].clone();
     let command = serde_json::json!([{ "name": "command", "command": "cache:clear", "otel.name": "cache:clear" }]);
     assert_eq!(spans(&lines.find("Cache flushed")), command);
-    assert_eq!(spans(&lines.find("error reported")), command);
+    assert_eq!(spans(&lines.find("cache store `missing-store` isn't defined")), command);
 
     let finished: Vec<_> = lines
         .json()
@@ -590,7 +600,7 @@ fn command_errors_are_reported_without_duplicate_console_logs() {
             layer
                 .json()
                 .iter()
-                .filter(|line| line["fields"]["message"] == "error reported")
+                .filter(|line| line["target"] == "laravel::exceptions")
                 .count(),
             4
         );

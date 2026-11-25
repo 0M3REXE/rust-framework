@@ -31,16 +31,17 @@ pub(crate) fn derived_status(error: &Error) -> Option<(StatusCode, &(dyn StdErro
         .find_map(|status| (status.of)(error))
 }
 
+/// Logs a reported error with its message as the line's message, as Laravel Classic does, and its
+/// type, location, and causes as the line's fields.
 pub(crate) fn log(error: &Error, console_rendered: bool) {
     let causes: Vec<String> = error.chain().skip(1).map(crate::error::message).collect();
     tracing::error!(
         target: "laravel::exceptions",
-        error = %error,
         r#type = error.type_name(),
         location = error.location().map(tracing::field::display),
         ?causes,
         console_rendered,
-        "error reported"
+        "{error}"
     );
 }
 
