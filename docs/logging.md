@@ -42,7 +42,7 @@ Laravel reads these environment variables when configuring logging:
 | `LOG_LEVEL`, or `RUST_LOG` | The [level](#log-levels) of messages to write | `info` |
 | `LOG_FORMAT` | The [format](#formats): `text` or `json` | `text` |
 | `LOG_CHANNEL` | The [channels](#channels) to write to, such as `stderr,daily` | `stderr` |
-| `LOG_DAILY_LEVEL`, `LOG_STDERR_LEVEL`, `LOG_STDOUT_LEVEL`, `LOG_LARAVEL_CLOUD_SOCKET_LEVEL` | A [channel's own level](#channel-levels-and-formats) | `LOG_LEVEL` |
+| `LOG_DAILY_LEVEL`, `LOG_STDERR_LEVEL`, `LOG_STDOUT_LEVEL` | A [channel's own level](#channel-levels-and-formats) | `LOG_LEVEL` |
 | `LOG_DAILY_DAYS` | How many days of files the `daily` channel keeps, or `0` to keep all of them | `14` |
 
 <a name="log-levels"></a>
@@ -67,10 +67,22 @@ The `text` format writes one human-readable line per message, making it easy to 
 LOG_FORMAT=json
 ```
 
-Each JSON line puts the message and its fields at the top level. The fields of the request, command, scheduled task, or job that wrote the line are grouped in an object named after that span, so a query such as `request.path` or `job.queue` finds them:
+Each JSON log entry is written on a single line with the message and structured fields at the top level, while metadata from the active request, command, scheduled task, or job is nested under its own object (such as `request` or `job`) so log aggregators can query paths like `request.path` or `job.queue` (formatted across multiple lines below for readability):
 
 ```json
-{"timestamp":"2026-11-25T15:02:58.476885Z","level":"INFO","target":"app::orders","message":"Order shipped","order.id":42,"request":{"id":"4bf92f…","method":"POST","path":"/orders/42/ship","route":"/orders/{order}/ship"}}
+{
+    "timestamp": "2026-11-25T15:02:58.476885Z",
+    "level": "INFO",
+    "target": "app::orders",
+    "message": "Order shipped",
+    "order.id": 42,
+    "request": {
+        "id": "4bf92f…",
+        "method": "POST",
+        "path": "/orders/42/ship",
+        "route": "/orders/{order}/ship"
+    }
+}
 ```
 
 <a name="channels"></a>
@@ -83,7 +95,6 @@ Channels control where Laravel writes your logs:
 | `stderr` | Standard error, where process managers and containers collect logs. The default. |
 | `stdout` | Standard output. |
 | `daily` | A daily rotating file in `storage/logs`, such as `laravel.2026-10-04.log`. |
-| `laravel-cloud-socket` | [Laravel Cloud](deployment.md#deploying-to-laravel-cloud)'s Logs page. Lines are always JSON, whatever `LOG_FORMAT` says. |
 
 To write to more than one channel at once, separate them with commas, as a new application's `LOG_CHANNEL=stderr,daily` does.
 
