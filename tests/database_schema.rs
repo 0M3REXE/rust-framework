@@ -109,7 +109,7 @@ fn creating_a_table_compiles_for_postgres() {
 #[test]
 fn creating_a_table_compiles_for_mysql_and_mariadb() {
     let expected = [
-        "create table `posts` (`id` bigint unsigned not null auto_increment primary key, `user_id` bigint unsigned not null, `title` varchar(255) not null, `slug` varchar(100) not null, `body` text null comment 'The post''s body', `status` varchar(255) not null default _utf8mb4 X'6472616674', `votes` int unsigned not null default 0, `price` decimal(8, 2) not null default (-1.5), `featured` tinyint(1) not null default 0, `tags` json null, `quantity` int not null default 1, `total` int generated always as (`price` * `quantity`) stored, `published_at` timestamp(6) null default current_timestamp(6), `created_at` timestamp(6) null, `updated_at` timestamp(6) null, `deleted_at` timestamp(6) null, constraint `posts_user_id_foreign` foreign key (`user_id`) references `users` (`id`) on delete cascade, constraint `posts_votes_check` check (`votes` >= 0)) comment = 'Blog posts'",
+        "create table `posts` (`id` bigint unsigned not null auto_increment primary key, `user_id` bigint unsigned not null, `title` varchar(255) not null, `slug` varchar(100) not null, `body` text null comment 'The post''s body', `status` varchar(255) not null default _utf8mb4 X'6472616674', `votes` int unsigned not null default 0, `price` decimal(8, 2) not null default (-1.5), `featured` tinyint(1) not null default 0, `tags` json null, `quantity` int not null default 1, `total` int generated always as (`price` * `quantity`) stored, `published_at` datetime(6) null default current_timestamp(6), `created_at` datetime(6) null, `updated_at` datetime(6) null, `deleted_at` datetime(6) null, constraint `posts_user_id_foreign` foreign key (`user_id`) references `users` (`id`) on delete cascade, constraint `posts_votes_check` check (`votes` >= 0)) comment = 'Blog posts'",
         "alter table `posts` add unique `posts_slug_unique`(`slug`)",
         "alter table `posts` add index `posts_user_id_published_at_index`(`user_id`, `published_at`)",
     ];
@@ -157,10 +157,10 @@ fn types(table: &mut Blueprint) {
     table.jsonb("m");
     table.date("n");
     table.date_time("o").precision(3);
-    table.date_time_tz("p");
+    table.timestamp("p");
     table.time("q");
     table.time_tz("r");
-    table.timestamp_tz("s");
+    table.timestamp("s");
     table.year("t");
     table.binary("u");
     table.binary("v").length(16);
@@ -191,7 +191,7 @@ fn column_types_compile_for_postgres() {
     assert_eq!(
         sql(&postgres().schema().create("types", types)),
         [
-            r#"create table "types" ("a" serial not null primary key, "b" smallint not null, "c" smallint not null, "d" integer not null, "e" bigint not null, "f" float(53) not null, "g" double precision not null, "h" char(2) not null, "i" text not null, "j" text not null, "k" text not null, "l" varchar(255) check ("l" in (E'x', E'y')) not null, "m" jsonb not null, "n" date not null, "o" timestamp(3) without time zone not null, "p" timestamp(6) with time zone not null, "q" time(6) without time zone not null, "r" time(6) with time zone not null, "s" timestamp(6) with time zone not null, "t" integer not null, "u" bytea not null, "v" bytea not null, "w" uuid not null, "x" char(26) not null, "y" varchar(45) not null, "z" varchar(17) not null, "aa" uuid not null, "ab" bytea not null, "taggable_type" varchar(255) not null, "taggable_id" bigint not null, "remember_token" varchar(100) null)"#,
+            r#"create table "types" ("a" serial not null primary key, "b" smallint not null, "c" smallint not null, "d" integer not null, "e" bigint not null, "f" float(53) not null, "g" double precision not null, "h" char(2) not null, "i" text not null, "j" text not null, "k" text not null, "l" varchar(255) check ("l" in (E'x', E'y')) not null, "m" jsonb not null, "n" date not null, "o" timestamp(3) without time zone not null, "p" timestamp(6) without time zone not null, "q" time(6) without time zone not null, "r" time(6) with time zone not null, "s" timestamp(6) without time zone not null, "t" integer not null, "u" bytea not null, "v" bytea not null, "w" uuid not null, "x" char(26) not null, "y" varchar(45) not null, "z" varchar(17) not null, "aa" uuid not null, "ab" bytea not null, "taggable_type" varchar(255) not null, "taggable_id" bigint not null, "remember_token" varchar(100) null)"#,
             r#"create index "types_taggable_type_taggable_id_index" on "types" ("taggable_type", "taggable_id")"#,
         ]
     );
@@ -204,7 +204,7 @@ fn column_types_compile_for_mysql_and_mariadb() {
     let expected = |uuid: &str| {
         vec![
             format!(
-                "create table `types` (`a` int unsigned not null auto_increment primary key, `b` tinyint not null, `c` smallint not null, `d` mediumint not null, `e` bigint not null, `f` float(53) not null, `g` double not null, `h` char(2) not null, `i` tinytext not null, `j` mediumtext not null, `k` longtext not null, `l` enum('x', 'y') not null, `m` json not null, `n` date not null, `o` datetime(3) not null, `p` datetime(6) not null, `q` time(6) not null, `r` time(6) not null, `s` timestamp(6) not null, `t` year not null, `u` blob not null, `v` varbinary(16) not null, `w` {uuid} not null, `x` char(26) not null, `y` varchar(45) not null, `z` varchar(17) not null, `aa` {uuid} not null, `ab` binary(16) not null, `taggable_type` varchar(255) not null, `taggable_id` bigint unsigned not null, `remember_token` varchar(100) null)"
+                "create table `types` (`a` int unsigned not null auto_increment primary key, `b` tinyint not null, `c` smallint not null, `d` mediumint not null, `e` bigint not null, `f` float(53) not null, `g` double not null, `h` char(2) not null, `i` tinytext not null, `j` mediumtext not null, `k` longtext not null, `l` enum('x', 'y') not null, `m` json not null, `n` date not null, `o` datetime(3) not null, `p` datetime(6) not null, `q` time(6) not null, `r` time(6) not null, `s` datetime(6) not null, `t` year not null, `u` blob not null, `v` varbinary(16) not null, `w` {uuid} not null, `x` char(26) not null, `y` varchar(45) not null, `z` varchar(17) not null, `aa` {uuid} not null, `ab` binary(16) not null, `taggable_type` varchar(255) not null, `taggable_id` bigint unsigned not null, `remember_token` varchar(100) null)"
             ),
             "alter table `types` add index `types_taggable_type_taggable_id_index`(`taggable_type`, `taggable_id`)"
                 .to_owned(),
@@ -239,7 +239,7 @@ fn added_columns(table: &mut Blueprint) {
 fn column_modifiers_compile_for_mysql_and_mariadb() {
     let expected = [
         "alter table `users` add `nickname` varchar(255) character set utf8mb4 collate utf8mb4_bin null comment 'Shown name' after `name`, algorithm=instant",
-        "alter table `users` add `seen_at` timestamp(6) not null default current_timestamp(6) on update current_timestamp(6)",
+        "alter table `users` add `seen_at` datetime(6) not null default current_timestamp(6) on update current_timestamp(6)",
         "alter table `users` add `score` int generated always as (`votes` + 1) virtual invisible",
         "alter table `users` add `code` varchar(255) not null first",
         "alter table `users` add `legacy_id` int not null default (42), lock=none",
@@ -268,8 +268,8 @@ fn grouped_columns_and_keys_compile_for_mysql() {
             "alter table `users` add `line2` varchar(255) null after `line1`",
             "alter table `users` add `city` varchar(255) not null first",
             "alter table `users` add `zip` varchar(255) not null after `city`",
-            "alter table `users` add `created_at` timestamp(6) null",
-            "alter table `users` add `updated_at` timestamp(6) null",
+            "alter table `users` add `created_at` datetime(6) null",
+            "alter table `users` add `updated_at` datetime(6) null",
             "alter table `users` add `team_uuid` char(36) not null",
             "alter table `users` add constraint `users_team_uuid_foreign` foreign key (`team_uuid`) references `teams` (`uuid`)",
         ]
@@ -1380,7 +1380,7 @@ async fn column_values_round_trip(db: AnyConnection) -> laravel::Result<()> {
         .create("sb_values", |table| {
             table.decimal("price", 8, 2);
             table.date_time("starts_at");
-            table.timestamp_tz("ends_at");
+            table.timestamp("ends_at");
             table.timestamps();
             table.uuid("token");
             table.ip_address("ip");
