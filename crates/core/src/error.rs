@@ -468,6 +468,9 @@ impl fmt::Display for Error {
     }
 }
 
+/// This file, whose frames start the backtraces of the errors it creates.
+pub(crate) const FILE: &str = file!();
+
 /// Whether a new error or panic records its backtrace: when the debug page shows it, or when
 /// Laravel Cloud receives it. Recording costs microseconds, and only a reported error resolves
 /// its frames.
