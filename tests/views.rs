@@ -1518,6 +1518,10 @@ fn dated(timezone: &str) -> (Application, TempDir) {
                 r#"{{ when|date("%H:%M %Z", tz="Asia/Tokyo") }}"#,
             ),
             ("resources/views/for_humans.html", "{{ when|for_humans }}"),
+            (
+                "resources/views/compact_for_humans.html",
+                "{{ when|compact_for_humans }}",
+            ),
         ],
     );
     let app = Application::configure()
@@ -1613,6 +1617,22 @@ async fn for_humans_is_relative_to_the_applications_time() {
             expected,
             "{date}"
         );
+    }
+}
+
+#[tokio::test]
+async fn compact_for_humans_renders_timestamps_and_calendar_dates() {
+    let (app, _root) = dated("UTC");
+    app.travel_to("2026-10-05T18:00:00Z".parse::<laravel::time::Timestamp>().unwrap());
+
+    for (value, expected) in [
+        (serde_json::json!("2026-10-05T17:55:30Z"), "4m ago"),
+        (serde_json::json!("2026-10-05T20:45:00Z"), "in 2h"),
+        (serde_json::json!("2026-10-05"), "today"),
+        (serde_json::json!("2026-10-20"), "in 2w"),
+        (serde_json::Value::Null, ""),
+    ] {
+        assert_eq!(render_date(&app, "compact_for_humans", value).await.unwrap(), expected);
     }
 }
 

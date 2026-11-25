@@ -646,8 +646,9 @@ These are the filters you'll reach for most often. Check out [MiniJinja's filter
 | --- | --- |
 | `date(format)` | Formats a date in UTC using [strftime syntax](https://docs.rs/jiff/latest/jiff/fmt/strtime/): `created_at\|date` renders `October 5, 2026`, and `created_at\|date("%b %-d, %H:%M")` renders `Oct 5, 14:30`. Pass `tz="America/Chicago"` for another timezone. |
 | `for_humans` | Formats a relative time such as `3 minutes ago` or `in 2 hours`, measured from [`laravel::now()`](time.md#the-current-time). |
+| `compact_for_humans` | Abbreviates the unit in a relative time: `{{ post.created_at\|compact_for_humans }}` renders `3m ago` instead of `3 minutes ago`. |
 
-Both date filters accept ISO date and timestamp strings serialized by your models, such as `2026-10-05T14:30:00Z` and `2026-10-05`.
+These filters accept ISO date and timestamp strings serialized by your models, such as `2026-10-05T14:30:00Z` and `2026-10-05`.
 
 | Maps | Description |
 | --- | --- |

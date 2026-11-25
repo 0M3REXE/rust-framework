@@ -181,11 +181,19 @@ mod dates {
             assert_eq!(now.minus(3.minutes()).for_humans(), "3 minutes ago");
             assert_eq!(now.timestamp().plus(7.days()).for_humans(), "in 1 week");
             assert_eq!(now.timestamp().for_humans(), "just now");
+            assert_eq!(now.minus(4.minutes().seconds(30)).compact_for_humans(), "4m ago");
+            assert_eq!(
+                now.timestamp().plus(2.hours().minutes(45)).compact_for_humans(),
+                "in 2h"
+            );
+            assert_eq!(now.plus(500.milliseconds()).compact_for_humans(), "just now");
 
             let today = laravel::time::today();
             assert_eq!(today.for_humans(), "today");
             assert_eq!(today.minus(1.day()).for_humans(), "1 day ago");
             assert_eq!(today.plus(15.days()).for_humans(), "in 2 weeks");
+            assert_eq!(today.compact_for_humans(), "today");
+            assert_eq!(today.minus(1.month()).compact_for_humans(), "1mo ago");
         })
         .await;
     }
