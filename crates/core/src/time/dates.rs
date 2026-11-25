@@ -20,6 +20,7 @@ use jiff::{Span, Timestamp, Unit, ZonedDateTime};
 /// assert!(expires_at.is_future());
 /// assert_eq!(now.diff_in_days(&expires_at), 7);
 /// assert_eq!(now.minus(3.minutes()).for_humans(), "3 minutes ago");
+/// assert_eq!(now.minus(4.minutes()).compact_for_humans(), "4m ago");
 /// # }).await;
 /// # });
 /// ```
@@ -119,6 +120,15 @@ pub trait Dates: Sized {
     /// `for_humans` template filter returns the same text.
     #[must_use]
     fn for_humans(&self) -> String;
+
+    /// Returns [`for_humans`](Self::for_humans) with an abbreviated unit, such as
+    /// "4m ago" or "in 2h". Keeps "just now" and "today" unchanged.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside the application context.
+    #[must_use]
+    fn compact_for_humans(&self) -> String;
 
     /// Formats the value with strftime directives, so `format("%B %-d, %Y")` returns
     /// `October 5, 2026`.
@@ -224,7 +234,12 @@ impl Dates for ZonedDateTime {
 
     #[track_caller]
     fn for_humans(&self) -> String {
-        relative(self, &crate::now().with_time_zone(self.time_zone().clone()))
+        relative(self, &crate::now().with_time_zone(self.time_zone().clone()), false)
+    }
+
+    #[track_caller]
+    fn compact_for_humans(&self) -> String {
+        relative(self, &crate::now().with_time_zone(self.time_zone().clone()), true)
     }
 
     #[track_caller]
@@ -300,6 +315,11 @@ impl Dates for Timestamp {
     #[track_caller]
     fn for_humans(&self) -> String {
         utc(self).for_humans()
+    }
+
+    #[track_caller]
+    fn compact_for_humans(&self) -> String {
+        utc(self).compact_for_humans()
     }
 
     #[track_caller]
@@ -380,16 +400,12 @@ impl Dates for Date {
 
     #[track_caller]
     fn for_humans(&self) -> String {
-        let today = today();
-        if *self == today {
-            return "today".to_owned();
-        }
+        relative_date(*self, today(), false)
+    }
 
-        let midnight = |date: Date| {
-            date.to_zoned_datetime(TimeZone::UTC)
-                .expect("a date has a midnight in UTC")
-        };
-        relative(&midnight(*self), &midnight(today))
+    #[track_caller]
+    fn compact_for_humans(&self) -> String {
+        relative_date(*self, today(), true)
     }
 
     #[track_caller]
@@ -398,7 +414,19 @@ impl Dates for Date {
     }
 }
 
-fn relative(then: &ZonedDateTime, now: &ZonedDateTime) -> String {
+fn relative_date(date: Date, today: Date, compact: bool) -> String {
+    if date == today {
+        return "today".to_owned();
+    }
+
+    let midnight = |date: Date| {
+        date.to_zoned_datetime(TimeZone::UTC)
+            .expect("a date has a midnight in UTC")
+    };
+    relative(&midnight(date), &midnight(today), compact)
+}
+
+fn relative(then: &ZonedDateTime, now: &ZonedDateTime, compact: bool) -> String {
     let (earlier, later, future) = if then <= now {
         (then, now, false)
     } else {
@@ -408,27 +436,29 @@ fn relative(then: &ZonedDateTime, now: &ZonedDateTime) -> String {
         return String::new();
     };
 
-    let (count, unit) = [
-        (i64::from(span.get_years()), "year"),
-        (i64::from(span.get_months()), "month"),
-        (i64::from(span.get_days() / 7), "week"),
-        (i64::from(span.get_days()), "day"),
-        (i64::from(span.get_hours()), "hour"),
-        (span.get_minutes(), "minute"),
-        (span.get_seconds(), "second"),
+    let Some((count, unit, short)) = [
+        (i64::from(span.get_years()), "year", "y"),
+        (i64::from(span.get_months()), "month", "mo"),
+        (i64::from(span.get_days() / 7), "week", "w"),
+        (i64::from(span.get_days()), "day", "d"),
+        (i64::from(span.get_hours()), "hour", "h"),
+        (span.get_minutes(), "minute", "m"),
+        (span.get_seconds(), "second", "s"),
     ]
     .into_iter()
-    .find(|(count, _)| *count > 0)
-    .unwrap_or((0, ""));
-
-    if count == 0 {
+    .find(|(count, _, _)| *count > 0) else {
         return "just now".to_owned();
-    }
-    let plural = if count == 1 { "" } else { "s" };
-    if future {
-        format!("in {count} {unit}{plural}")
+    };
+
+    let (space, unit, plural) = if compact {
+        ("", short, "")
     } else {
-        format!("{count} {unit}{plural} ago")
+        (" ", unit, if count == 1 { "" } else { "s" })
+    };
+    if future {
+        format!("in {count}{space}{unit}{plural}")
+    } else {
+        format!("{count}{space}{unit}{plural} ago")
     }
 }
 
@@ -471,6 +501,7 @@ mod tests {
     #[test]
     fn relative_times_use_the_largest_whole_unit() {
         let now = at("2026-10-05T12:00:00Z");
+        let relative = |then: &ZonedDateTime, now: &ZonedDateTime| relative(then, now, false);
 
         assert_eq!(relative(&now, &now), "just now");
         assert_eq!(relative(&at("2026-10-05T11:59:59Z"), &now), "1 second ago");

@@ -191,6 +191,12 @@ user.created_at.plus(30.days()).for_humans();   // in 4 weeks
 laravel::time::today().for_humans();            // today
 ```
 
+In a table or activity feed, use `compact_for_humans` to shorten the unit while keeping `ago` or `in`:
+
+```rust
+user.created_at.compact_for_humans();   // 3m ago
+```
+
 <a name="lengths-of-time"></a>
 ## Lengths of time
 

@@ -32,16 +32,25 @@ pub(super) fn date(value: &Value, format: Option<&str>, kwargs: Kwargs) -> Resul
         })
 }
 
-pub(super) fn for_humans(value: &Value) -> Result<Value, Error> {
+pub(super) fn for_humans(value: &Value, compact: bool) -> Result<Value, Error> {
     if let Some(date) = value.as_str().and_then(date_only) {
-        return Ok(Value::from(date.for_humans()));
+        return Ok(Value::from(if compact {
+            date.compact_for_humans()
+        } else {
+            date.for_humans()
+        }));
     }
 
-    let Some(then) = read(value, "for_humans", &TimeZone::UTC)? else {
+    let filter = if compact { "compact_for_humans" } else { "for_humans" };
+    let Some(then) = read(value, filter, &TimeZone::UTC)? else {
         return Ok(Value::from(()));
     };
 
-    Ok(Value::from(then.for_humans()))
+    Ok(Value::from(if compact {
+        then.compact_for_humans()
+    } else {
+        then.for_humans()
+    }))
 }
 
 fn date_only(text: &str) -> Option<Date> {

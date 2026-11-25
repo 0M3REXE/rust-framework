@@ -22,7 +22,7 @@ pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>
 /// the framework's helpers: the functions `vite(..)`, `vite_react_refresh()`, `url(..)`,
 /// `route(..)`, `vendor_asset(..)`, `head()`, `csrf_token()`, `csrf_field()`, `session(name)`,
 /// `old(name)`, `error(name)`, `feature(name)`, and `attributes(..)`, the filters `js`, `date`,
-/// and `for_humans`, and the globals `app_name` and `app_url`. Strings escape HTML special
+/// `for_humans`, and `compact_for_humans`, and the globals `app_name` and `app_url`. Strings escape HTML special
 /// characters without escaping slashes, `None` prints nothing, and printing or looping over
 /// data a view wasn't given is an error.
 ///
@@ -30,6 +30,7 @@ pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>
 /// without a zone, a date such as `2026-10-05`, or a Unix timestamp. They read a value without
 /// an offset as UTC, or in the timezone given as `date(tz=..)`. `for_humans` describes a date
 /// without a time in days, so today's date is `today`. A missing date displays nothing.
+/// `compact_for_humans` takes the same values as `for_humans` and abbreviates the unit.
 ///
 /// Add filters and functions of your own with
 /// [`ViewConfig::minijinja`](super::ViewConfig::minijinja).
@@ -131,7 +132,8 @@ impl MiniJinja {
         environment.add_global("mail_text", template.format() == Format::TextVersion);
 
         environment.add_filter("date", dates::date);
-        environment.add_filter("for_humans", dates::for_humans);
+        environment.add_filter("for_humans", |value: &Value| dates::for_humans(value, false));
+        environment.add_filter("compact_for_humans", |value: &Value| dates::for_humans(value, true));
         environment.add_filter("escape", escape_filter);
         environment.add_filter("e", escape_filter);
         environment.add_filter("js", |value: Value| -> Result<Value, minijinja::Error> {
