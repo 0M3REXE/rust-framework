@@ -69,7 +69,7 @@ use laravel::crypt;
 use laravel::model::update;
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(authenticated)]
 pub struct GitHubToken {
     #[validate(required)]
@@ -180,7 +180,7 @@ A create or update accepts the plain value. For example, this handler stores an 
 use laravel::model::update;
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(authenticated)]
 pub struct GitHubToken {
     #[validate(required)]

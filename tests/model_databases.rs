@@ -104,7 +104,7 @@ pub struct Profile {
     pub bio: Option<String>,
 }
 
-#[laravel::form(fills = Profile)]
+#[laravel::input(fills = Profile)]
 #[validate(anyone)]
 pub struct EditProfile {
     #[validate(required, max_length = 20)]

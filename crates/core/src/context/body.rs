@@ -1,4 +1,3 @@
-use std::panic::{self, AssertUnwindSafe};
 use std::pin::Pin;
 use std::task::{self, Poll};
 
@@ -49,7 +48,7 @@ impl HttpBody for InContext {
         let frame = {
             let _entered = this.span.enter();
             this.context.clone().sync_scope(|| {
-                let polled = panic::catch_unwind(AssertUnwindSafe(|| Pin::new(&mut this.body).poll_frame(cx)));
+                let polled = crate::exceptions::panic::catch_unwind_sync(|| Pin::new(&mut this.body).poll_frame(cx));
 
                 polled.unwrap_or_else(|panicked| {
                     this.body = Body::empty();

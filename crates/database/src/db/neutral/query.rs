@@ -53,6 +53,17 @@ macro_rules! bind_decimal {
     };
 }
 
+/// Binds `$text` on SQLite, which stores dates and times as text that Laravel formats itself, and
+/// `$native` elsewhere.
+macro_rules! bind_temporal {
+    ($query:expr, $method:ident, Sqlite, $native:expr, $text:expr $(, $sql:expr)?) => {
+        $query.$method($($sql,)? $text)
+    };
+    ($query:expr, $method:ident, $driver:ident, $native:expr, $text:expr $(, $sql:expr)?) => {
+        $query.$method($($sql,)? $native)
+    };
+}
+
 macro_rules! bind_value {
     ($query:expr, $method:ident, $value:expr, $driver:ident $(, $sql:expr)?) => {{
         let precision = $query.time_precision();
@@ -66,10 +77,30 @@ macro_rules! bind_value {
             Value::Double(value) => $query.$method($($sql,)? value),
             Value::Text(value) => $query.$method($($sql,)? value.as_deref()),
             Value::Binary(value) => $query.$method($($sql,)? value.as_deref()),
-            Value::Date(value) => $query.$method($($sql,)? value.map(temporal::date)),
-            Value::Time(value) => $query.$method($($sql,)? value.map(|value| temporal::time(value, precision))),
-            Value::DateTime(value) => $query.$method($($sql,)? value.map(|value| temporal::datetime(value, precision))),
-            Value::Timestamp(value) => $query.$method($($sql,)? value.map(|value| temporal::timestamp(value, precision))),
+            Value::Date(value) => bind_temporal!(
+                $query, $method, $driver,
+                value.map(temporal::date),
+                value.map(temporal::sqlite::date)
+                $(, $sql)?
+            ),
+            Value::Time(value) => bind_temporal!(
+                $query, $method, $driver,
+                value.map(|value| temporal::time(value, precision)),
+                value.map(|value| temporal::sqlite::time(value, precision))
+                $(, $sql)?
+            ),
+            Value::DateTime(value) => bind_temporal!(
+                $query, $method, $driver,
+                value.map(|value| temporal::datetime(value, precision)),
+                value.map(|value| temporal::sqlite::datetime(value, precision))
+                $(, $sql)?
+            ),
+            Value::Timestamp(value) => bind_temporal!(
+                $query, $method, $driver,
+                value.map(|value| temporal::timestamp(value, precision)),
+                value.map(|value| temporal::sqlite::timestamp(value, precision))
+                $(, $sql)?
+            ),
             Value::Decimal(value) => bind_decimal!($query, $method, value, $driver $(, $sql)?),
             Value::Json(value) => $query.$method($($sql,)? value.map(sqlx::types::Json)),
             Value::Uuid(value) => bind_uuid!($query, $method, value, $driver $(, $sql)?),

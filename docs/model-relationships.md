@@ -977,7 +977,7 @@ use laravel::prelude::*;
 
 use crate::models::Post;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct PostTags {
     pub tag_ids: Vec<i64>,
@@ -1228,7 +1228,7 @@ To populate join-table columns in `attach`, `sync`, `toggle`, or `update_join_ro
 use laravel::model::joined;
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct GrantRole {
     pub level: String,
@@ -1304,7 +1304,7 @@ For partial updates such as `PATCH` forms, define a [fill struct](models.md#fill
 use laravel::prelude::*;
 use laravel::validation::Sometimes;
 
-#[laravel::form(fills = Membership)]
+#[laravel::input(fills = Membership)]
 #[validate(anyone)]
 pub struct EditMembership {
     pub level: Sometimes<String>,
@@ -1671,7 +1671,7 @@ use laravel::prelude::*;
 
 use crate::models::{Image, Imageable};
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct ImageOwner {
     pub imageable_type: MorphType<Imageable>,

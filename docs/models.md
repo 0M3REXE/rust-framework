@@ -890,7 +890,7 @@ Each field accepts a value of its column's type or a reference to clone from, al
 
 When creating models from request input, a client can submit fields your form never rendered. Allowing arbitrary fields to populate a model would let an attacker send `is_admin=1` and escalate their privileges.
 
-A fill struct explicitly lists the columns a request is allowed to write. Annotate it with `#[laravel::form(fills = Post)]` to target the model and derive `Deserialize`, [`Validate`](validation.md), and `Fill`, then spread `..input` at the end of `create!`:
+A fill struct explicitly lists the columns a request is allowed to write. Annotate it with `#[laravel::input(fills = Post)]` to target the model and derive `Deserialize`, [`Validate`](validation.md), and `Fill`, then spread `..input` at the end of `create!`:
 
 ```rust
 use laravel::model::create;
@@ -898,7 +898,7 @@ use laravel::prelude::*;
 
 use crate::models::{Post, User};
 
-#[laravel::form(fills = Post)]
+#[laravel::input(fills = Post)]
 #[validate(authenticated)]
 pub struct NewPost {
     #[validate(required, max_length = 255)]
@@ -929,7 +929,7 @@ If you need to keep using `input` after creating the model, such as reading a `#
 ```rust
 use crate::models::Tag;
 
-#[laravel::form(fills = Post)]
+#[laravel::input(fills = Post)]
 #[validate(authenticated)]
 pub struct NewPost {
     #[validate(required, max_length = 255)]
@@ -956,7 +956,7 @@ pub async fn store(
 
 When building partial-update endpoints that only submit changed fields, wrap optional form fields in `Sometimes<T>`. To learn more, check out [Updating only the fields a request sends](#updating-only-the-fields-a-request-sends).
 
-To learn more about `#[laravel::form]` structs, validation rules, authorization, and custom error messages, check out the [validation guide](validation.md#validation-quickstart).
+To learn more about `#[laravel::input]` structs, validation rules, authorization, and custom error messages, check out the [validation guide](validation.md#validation-quickstart).
 
 <a name="required-columns"></a>
 ### Required columns
@@ -1188,7 +1188,7 @@ use laravel::prelude::*;
 
 use crate::models::Post;
 
-#[laravel::form(fills = Post)]
+#[laravel::input(fills = Post)]
 #[validate(anyone)]
 pub struct EditPost {
     #[validate(required, max_length = 255)]
@@ -1223,7 +1223,7 @@ use laravel::validation::Sometimes;
 
 use crate::models::User;
 
-#[laravel::form(fills = User)]
+#[laravel::input(fills = User)]
 #[validate(authenticated)]
 pub struct EditProfile {
     #[validate(required, max_length = 255)]

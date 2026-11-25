@@ -21,7 +21,7 @@ use crate::console::{Commands, Console, Invoke, clap, trap_stop};
 use crate::container::Inject;
 use crate::context::{Context, Internals};
 use crate::event;
-use crate::exceptions::panic;
+use crate::exceptions::{cloud, panic};
 
 pub fn register(commands: &mut Commands) {
     commands.add::<Run>().add::<List>().add::<Work>().add::<ClearCache>();
@@ -217,7 +217,22 @@ impl Invocation {
     async fn attempt(self, index: usize) -> Result<(Option<Progress>, bool)> {
         let task = &self.schedule.tasks[index];
         let span = tracing::info_span!(target: crate::foundation::telemetry::SCHEDULE_TARGET, "scheduled_task", task = %task.description, otel.name = %task.description);
-        self.context
+        let cloud = self
+            .context
+            .config()
+            .cloud
+            .exceptions
+            .is_some()
+            .then(|| cloud::ScheduledTask {
+                started_at: Timestamp::now(),
+                name: task.description.clone(),
+                cron: task.fields.join(" "),
+                repeat_seconds: task.repeat_seconds,
+                without_overlapping: task.overlap_expiration.is_some(),
+                on_one_server: task.on_one_runner,
+            });
+        let attempt = self
+            .context
             .of_application()
             .scope(async {
                 crate::context::add("scheduled_task", &task.description);
@@ -259,8 +274,8 @@ impl Invocation {
                     Ok((Some(fail(result).await), true))
                 }
             })
-            .instrument(span)
-            .await
+            .instrument(span);
+        cloud::Execution::scheduled_task(cloud, attempt).await
     }
 
     async fn admit(&self, index: usize) -> Result<Admission> {

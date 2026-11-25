@@ -1524,6 +1524,43 @@ async fn temporal_and_decimal_contract(connection: &AnyConnection) -> laravel::R
         Some(expected)
     );
     if connection.driver() == Driver::Sqlite {
+        // SQLite compares and sorts the text Laravel writes, so rows written earlier depend on it staying the same...
+        let row = connection
+            .query("SELECT day, clock, local, instant FROM neutral_temporal WHERE id = 1")
+            .select_one()
+            .await?
+            .unwrap();
+        assert_eq!(row.try_get::<String>("day")?, "2024-02-29");
+        assert_eq!(row.try_get::<String>("clock")?, "23:17:41.123456");
+        assert_eq!(row.try_get::<String>("local")?, "1999-12-31 23:17:41.123456");
+        assert_eq!(row.try_get::<String>("instant")?, "2024-02-29T17:47:41.654321+00:00");
+        let on_the_second: DateTime = "2024-02-29T10:00:00".parse()?;
+        let half_second: Timestamp = "-000001-03-04T01:02:03.5Z".parse()?;
+        let row = db::query!(connection, "SELECT {on_the_second}, {half_second}")
+            .select_one()
+            .await?
+            .unwrap();
+        assert_eq!(row.try_get::<String>(0_usize)?, "2024-02-29 10:00:00");
+        assert_eq!(row.try_get::<String>(1_usize)?, "-0001-03-04T01:02:03.500+00:00");
+        assert_eq!(row.try_get::<Timestamp>(1_usize)?, half_second);
+        // A timestamp applies an offset, and a datetime keeps the time as written...
+        for (text, timestamp, datetime) in [
+            ("2024-02-29 10:00", "2024-02-29T10:00:00Z", "2024-02-29T10:00:00"),
+            (
+                "2024-02-29T10:00:00.5+05:30",
+                "2024-02-29T04:30:00.5Z",
+                "2024-02-29T10:00:00.5",
+            ),
+            (
+                "2024-02-29 10:00:00-0800",
+                "2024-02-29T18:00:00Z",
+                "2024-02-29T10:00:00",
+            ),
+        ] {
+            let row = db::query!(connection, "SELECT {text}").select_one().await?.unwrap();
+            assert_eq!(row.try_get::<Timestamp>(0_usize)?, timestamp.parse()?);
+            assert_eq!(row.try_get::<DateTime>(0_usize)?, datetime.parse()?);
+        }
         for (julian, expected) in [
             (2440587.5 - 1.0 / 65536.0, "1969-12-31T23:59:58.681640625Z"),
             (2440587.5 + 1.0 / 65536.0, "1970-01-01T00:00:01.318359375Z"),

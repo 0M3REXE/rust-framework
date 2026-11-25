@@ -3,14 +3,14 @@
 //! Use these macros through the `laravel` crate, which re-exports and documents them:
 //!
 //! - `#[laravel::auth::page]` and `laravel::auth::{Authenticatable, MustVerifyEmail, policy}`
-//! - `#[laravel::form]`
+//! - `#[laravel::input]`
 //! - `#[laravel::http::middleware]`
 //! - `laravel::routing::{resource!, debug_handler}`
 
 mod auth_page;
 mod authenticatable;
 mod debug_handler;
-mod form;
+mod input;
 mod middleware;
 mod policy;
 mod resource;
@@ -39,12 +39,12 @@ pub fn auth_page(args: TokenStream, input: TokenStream) -> TokenStream {
 }
 
 #[proc_macro_attribute]
-pub fn form(args: TokenStream, input: TokenStream) -> TokenStream {
+pub fn input(args: TokenStream, input: TokenStream) -> TokenStream {
     attribute(
         args,
         input,
-        "`#[laravel::form]` goes on a struct with named fields",
-        form::expand,
+        "`#[laravel::input]` goes on a struct with named fields",
+        input::expand,
     )
 }
 

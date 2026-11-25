@@ -2053,7 +2053,7 @@ async fn join_row_writes_set_its_timestamps_unless_the_values_do() -> laravel::R
 }
 
 /// A `PATCH` of a membership, which sends only the fields that changed.
-#[laravel::form(fills = Membership)]
+#[laravel::input(fills = Membership)]
 #[validate(anyone)]
 pub struct EditMembership {
     pub level: Sometimes<String>,

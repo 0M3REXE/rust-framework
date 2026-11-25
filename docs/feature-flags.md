@@ -494,7 +494,7 @@ use laravel::prelude::*;
 
 use crate::models::User;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct UpdateFlag {
     #[validate(required)]

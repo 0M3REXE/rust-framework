@@ -5,7 +5,6 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use jiff::civil::{Date, DateTime, Time};
 use sqlx::TypeInfo as _;
-use sqlx::types::chrono;
 use sqlx::{Column as _, Row as _, ValueRef as _};
 use ulid::Ulid;
 use uuid::Uuid;
@@ -577,13 +576,13 @@ impl Decode for Ulid {
 }
 
 macro_rules! temporal {
-    ($type:ty, $native:ty, $convert:ident) => {
+    ($type:ty, $native:ty, $convert:ident, $sqlite:expr) => {
         temporal!(
             $type,
             $native,
             $convert,
             |row: &sqlx::mysql::MySqlRow, index| row.try_get::<$native, _>(index),
-            |row: &sqlx::sqlite::SqliteRow, index| row.try_get::<$native, _>(index)
+            $sqlite
         );
     };
     ($type:ty, $native:ty, $convert:ident, $mysql:expr, $sqlite:expr) => {
@@ -599,65 +598,68 @@ macro_rules! temporal {
     ($type:ty, $native:ty, $convert:ident, $postgres:expr, $mysql:expr, $sqlite:expr) => {
         impl Decode for $type {
             fn decode(row: &AnyRow, index: usize) -> Result<Self> {
-                let value = match row {
+                #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+                let convert = |value: sqlx::Result<$native>| {
+                    temporal::$convert(value.map_err(native)?)
+                        .map_err(|error| anyhow::Error::from_boxed(error.into()).into())
+                };
+
+                match row {
                     #[cfg(feature = "database-postgres")]
                     AnyRow::Postgres(row) => {
                         temporal::guard_postgres(row, index).map_err(native)?;
-                        ($postgres)(row, index)
+                        convert(($postgres)(row, index))
                     }
                     #[cfg(feature = "database-mysql")]
-                    AnyRow::MySql(row) => ($mysql)(row, index),
+                    AnyRow::MySql(row) => convert(($mysql)(row, index)),
                     #[cfg(feature = "database-sqlite")]
-                    AnyRow::Sqlite(row) => ($sqlite)(row, index),
+                    AnyRow::Sqlite(row) => $sqlite(row, index),
                 }
-                .map_err(native)?;
-
-                temporal::$convert(value).map_err(|error| anyhow::Error::from_boxed(error.into()).into())
             }
         }
     };
 }
 
-temporal!(Date, chrono::NaiveDate, from_date);
+temporal!(Date, time::Date, from_date, temporal::sqlite::decode_date);
 temporal!(
     Time,
-    chrono::NaiveTime,
+    time::Time,
     from_time,
     temporal::mysql_time,
-    |row: &sqlx::sqlite::SqliteRow, index| row.try_get::<chrono::NaiveTime, _>(index)
+    temporal::sqlite::decode_time
 );
 // A date and time column with a time zone and one without both decode into `DateTime` and
 // `Timestamp`. SQLx runs every connection in UTC, so a value without a time zone is a UTC time.
 temporal!(
     DateTime,
-    chrono::NaiveDateTime,
+    time::PrimitiveDateTime,
     from_datetime,
     |row: &sqlx::postgres::PgRow, index| match row.try_get_raw(index)?.type_info().name() {
         "TIMESTAMPTZ" => row
-            .try_get::<chrono::DateTime<chrono::Utc>, _>(index)
-            .map(|value| value.naive_utc()),
-        _ => row.try_get::<chrono::NaiveDateTime, _>(index),
+            .try_get::<time::OffsetDateTime, _>(index)
+            .map(|value| time::PrimitiveDateTime::new(value.date(), value.time())),
+        _ => row.try_get::<time::PrimitiveDateTime, _>(index),
     },
     |row: &sqlx::mysql::MySqlRow, index| match row.try_get_raw(index)?.type_info().name() {
         "TIMESTAMP" => row
-            .try_get::<chrono::DateTime<chrono::Utc>, _>(index)
-            .map(|value| value.naive_utc()),
-        _ => row.try_get::<chrono::NaiveDateTime, _>(index),
+            .try_get::<time::OffsetDateTime, _>(index)
+            .map(|value| time::PrimitiveDateTime::new(value.date(), value.time())),
+        _ => row.try_get::<time::PrimitiveDateTime, _>(index),
     },
-    temporal::sqlite_datetime
+    temporal::sqlite::decode_datetime
 );
 temporal!(
     Timestamp,
-    chrono::DateTime<chrono::Utc>,
+    time::OffsetDateTime,
     from_timestamp,
     |row: &sqlx::postgres::PgRow, index| match row.try_get_raw(index)?.type_info().name() {
         "TIMESTAMP" => row
-            .try_get::<chrono::NaiveDateTime, _>(index)
-            .map(|value| value.and_utc()),
-        _ => row.try_get::<chrono::DateTime<chrono::Utc>, _>(index),
+            .try_get::<time::PrimitiveDateTime, _>(index)
+            .map(time::PrimitiveDateTime::assume_utc),
+        _ => row.try_get::<time::OffsetDateTime, _>(index),
     },
-    |row: &sqlx::mysql::MySqlRow, index| row.try_get::<chrono::DateTime<chrono::Utc>, _>(index),
-    temporal::sqlite_timestamp
+    |row: &sqlx::mysql::MySqlRow, index| row.try_get::<time::OffsetDateTime, _>(index),
+    temporal::sqlite::decode_timestamp
 );
 
 impl Decode for Decimal {

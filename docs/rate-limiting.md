@@ -239,7 +239,7 @@ use laravel::prelude::*;
 use laravel::rate_limit::{self, Limit};
 use laravel::validation::ValidRequest;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct Login {
     #[validate(required, email)]

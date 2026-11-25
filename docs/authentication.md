@@ -140,7 +140,7 @@ use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct Login {
     #[validate(required, email)]
@@ -193,7 +193,7 @@ use laravel::hash::Password;
 use laravel::model::create;
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct SignUp {
     #[validate(required, max_length = 255)]
@@ -390,7 +390,7 @@ use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(authenticated)]
 pub struct LogoutOtherDevices {
     #[validate(required, current_password)]
@@ -419,7 +419,7 @@ use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(authenticated)]
 pub struct UpdatePassword {
     #[validate(required, current_password)]

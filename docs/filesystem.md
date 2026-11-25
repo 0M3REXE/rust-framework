@@ -420,7 +420,7 @@ User uploads such as avatars and documents arrive as `UploadedFile` fields on a 
 use laravel::http::UploadedFile;
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(authenticated)]
 pub struct UpdateAvatar {
     #[validate(required, image, max_kilobytes = 2048)]

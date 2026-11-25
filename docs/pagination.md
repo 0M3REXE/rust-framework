@@ -206,7 +206,7 @@ use laravel::inertia::{self, Response, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
-#[laravel::form]
+#[laravel::input]
 #[derive(Serialize)]
 #[validate(anyone, lenient)]
 pub struct Filters {

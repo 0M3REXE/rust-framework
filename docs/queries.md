@@ -298,7 +298,7 @@ A condition is a value, so you may name it, pass it to a function, and build it 
 use laravel::db::{self, Condition, col};
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct UserSearch {
     role: Option<String>,

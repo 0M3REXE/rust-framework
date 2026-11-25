@@ -8,6 +8,7 @@ use axum_core::body::Body;
 use axum_core::response::{IntoResponse, Response};
 use http::StatusCode;
 
+use super::cloud::CloudReporter;
 use super::panic;
 use crate::error::Error;
 
@@ -53,6 +54,7 @@ pub struct Reporter {
     statuses: Vec<(Find, StatusCode)>,
     ignored: Vec<Matches>,
     reporters: Vec<Report>,
+    cloud: Option<CloudReporter>,
 }
 
 impl Reporter {
@@ -61,7 +63,15 @@ impl Reporter {
             statuses,
             ignored,
             reporters,
+            cloud: None,
         }
+    }
+
+    /// Sends reported errors to Laravel Cloud too, when `cloud` is `Some`.
+    #[must_use]
+    pub fn with_cloud(mut self, cloud: Option<CloudReporter>) -> Self {
+        self.cloud = cloud;
+        self
     }
 
     /// The status the error responds with, and the error whose type gave it, when its type did.
@@ -87,11 +97,15 @@ impl Reporter {
 
         for report in &self.reporters {
             // A reporter's panic would escape every error boundary, so log it instead...
-            if let Err(panicked) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| report(error))) {
+            if let Err(panicked) = panic::catch_unwind_sync(|| report(error)) {
                 log(&panic::into_error(&*panicked), false);
             }
         }
-        log(error, console_rendered);
+        // Laravel Cloud takes the place of the log line once it has the error, unless told not to...
+        let sent_to_cloud = self.cloud.as_ref().is_some_and(|cloud| cloud.report(error));
+        if !sent_to_cloud {
+            log(error, console_rendered);
+        }
 
         true
     }
@@ -117,6 +131,7 @@ impl std::fmt::Debug for Reporter {
             .field("statuses", &self.statuses.len())
             .field("ignored", &self.ignored.len())
             .field("reporters", &self.reporters.len())
+            .field("cloud", &self.cloud.is_some())
             .finish()
     }
 }

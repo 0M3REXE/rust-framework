@@ -164,7 +164,7 @@ impl CustomerFactory {
     }
 }
 
-#[laravel::form(fills = Customer)]
+#[laravel::input(fills = Customer)]
 #[validate(anyone)]
 pub struct NewCustomer {
     #[validate(unique(Customer::email))]

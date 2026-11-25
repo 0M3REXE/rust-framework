@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 use super::{Ability, Authenticatable, ErasedGuard, Provider, Registry, ResolveProvider, SESSION_KEY};
+use crate::context::{Context, Internals as _};
 use crate::cookie::{Cookie, EncryptCookies, QueuedCookies, Removal};
 use crate::crypt::{Encrypter, hmac};
 use crate::error::{Error, Result};
@@ -772,10 +773,27 @@ impl<U: Authenticatable> Auth<U> {
     }
 
     fn set_user(&self, user: Loaded<U>) {
+        if let Loaded::User(user) = &user {
+            remember_for_cloud(&user.auth_id());
+        }
         let replaced = std::mem::replace(&mut self.current().user, user);
         // Drop the replaced user after the lock, since the user type's `Drop` is application code...
         drop(replaced);
     }
+}
+
+/// Keeps the user's ID in the context, so errors reported to Laravel Cloud name the user, even
+/// after a logout.
+fn remember_for_cloud(id: &impl Serialize) {
+    let Some(context) = Context::current().filter(|context| context.config().cloud.exceptions.is_some()) else {
+        return;
+    };
+    let id = match serde_json::to_value(id) {
+        Ok(serde_json::Value::String(id)) => id,
+        Ok(id) => id.to_string(),
+        Err(_) => return,
+    };
+    context.sync_scope(|| crate::context::add_hidden(crate::exceptions::cloud::USER_ID, id));
 }
 
 /// A pending login that [`Auth::login`] returns. Await it to log the user in.
