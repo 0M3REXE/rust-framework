@@ -25,7 +25,8 @@ thread_local! {
     static HANDLED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The hidden context value that carries the `Cloud-Request-ID` of the request that dispatched a job.
+/// The hidden context value that carries the trace ID of the request or command that dispatched a
+/// job: the request's `Cloud-Request-ID`, or the command's trace ID.
 pub const TRACE_ID: &str = "laravel_cloud_trace_id";
 /// The hidden context value that carries the logged-in user's ID.
 pub const USER_ID: &str = "laravel_cloud_user_id";
@@ -74,13 +75,31 @@ pub struct Job {
 }
 
 impl Command {
-    /// Records that `context` runs the command `name`, starting now, as `line`.
+    /// Records that `context` runs the command `name`, starting now, as `line`. The jobs the
+    /// command dispatches carry its trace ID, so Laravel Cloud ties their errors to the command.
     pub fn record(context: &Context, name: String, line: String) {
         let _ = context.local::<CurrentCommand>().0.set(Self {
             started_at: jiff::Timestamp::now(),
             name,
             line,
         });
+        if !context.values().hidden().contains_key(TRACE_ID) {
+            let trace_id = command_trace_id(context.config());
+            context
+                .clone()
+                .sync_scope(|| crate::context::add_hidden(TRACE_ID, trace_id));
+        }
+    }
+}
+
+/// The trace ID of the process's command: the `LARAVEL_CLOUD_COMMAND_UUID` Laravel Cloud runs it
+/// with, or a new ID for the process when Laravel Cloud didn't start it.
+fn command_trace_id(config: &Config) -> String {
+    static GENERATED: OnceLock<String> = OnceLock::new();
+
+    match &config.cloud.command_uuid {
+        Some(uuid) => uuid.strip_prefix("comm-").unwrap_or(uuid).to_owned(),
+        None => GENERATED.get_or_init(|| crate::str::uuid7().to_string()).clone(),
     }
 }
 
@@ -155,17 +174,12 @@ pub struct CloudReporter {
     socket: Socket,
     config: Exceptions,
     base_path: PathBuf,
-    command_uuid: OnceLock<String>,
+    command_trace_id: String,
 }
 
 impl CloudReporter {
     /// The reporter for `config`, or `None` when Laravel Cloud doesn't receive errors.
     pub fn new(config: &Config) -> Option<Self> {
-        let command_uuid = OnceLock::new();
-        if let Some(uuid) = &config.cloud.command_uuid {
-            let _ = command_uuid.set(uuid.strip_prefix("comm-").unwrap_or(uuid).to_owned());
-        }
-
         Some(Self {
             socket: Socket::new(&config.cloud.socket),
             config: config.cloud.exceptions.clone()?,
@@ -174,7 +188,7 @@ impl CloudReporter {
                 .base_path
                 .canonicalize()
                 .unwrap_or_else(|_| config.app.base_path.clone()),
-            command_uuid,
+            command_trace_id: command_trace_id(config),
         })
     }
 
@@ -253,7 +267,7 @@ impl CloudReporter {
         }
         if let Some(task) = &execution.task {
             return (
-                Some(self.command_trace_id()),
+                Some(self.command_trace_id.clone()),
                 "scheduled_task",
                 json!({
                     "timestamp": timestamp(task.started_at),
@@ -299,7 +313,7 @@ impl CloudReporter {
         let command = context.map(|context| context.local::<CurrentCommand>());
         let command = command.as_ref().and_then(|command| command.0.get());
         (
-            Some(self.command_trace_id()),
+            Some(self.command_trace_id.clone()),
             "command",
             json!({
                 "timestamp": command.map(|command| timestamp(command.started_at)),
@@ -311,12 +325,6 @@ impl CloudReporter {
                 "command": command.map(|command| &command.line),
             }),
         )
-    }
-
-    fn command_trace_id(&self) -> String {
-        self.command_uuid
-            .get_or_init(|| crate::str::uuid7().to_string())
-            .clone()
     }
 
     /// The request's headers, with each name's values in a list, and the configured headers redacted.
@@ -377,7 +385,7 @@ impl CloudReporter {
     }
 
     /// The frames of the error's backtrace, starting where the error was created, without the
-    /// frames of the backtrace's own capture and of Rust's panic machinery.
+    /// standard library's frames, such as its panic machinery and thread start.
     fn trace(&self, error: &Error) -> Vec<Value> {
         let location = error
             .location()
@@ -399,48 +407,73 @@ impl CloudReporter {
         let symbols = trace.frames().iter().flat_map(backtrace::BacktraceFrame::symbols);
         // Frames without a file are no use on the exceptions page, and an async stack ends in
         // hundreds of the runtime's frames...
+        let mut recording = true;
         let found = symbols.filter_map(|symbol| {
             let function = format!("{:#}", symbol.name()?);
             let (file, line) = (symbol.filename()?, symbol.lineno()?);
-            (!is_machinery(&function, file)).then(|| {
-                json!({
-                    "function": function,
-                    "file": self.relative(&file.to_string_lossy()),
-                    "line": line,
-                })
-            })
+            // The standard library's frames point into its sources under `/rustc/<hash>/`...
+            if file.starts_with("/rustc/") {
+                return None;
+            }
+            let relative = self.relative(&file.to_string_lossy());
+            // Release builds inline these frames under short names, such as `new`, so they're
+            // known by their files...
+            recording = recording && records_the_trace(file, &relative);
+            (!recording).then(|| json!({ "function": function, "file": relative, "line": line }))
         });
         frames.extend(found.take(MAX_FRAMES));
 
         frames
     }
 
-    /// The path relative to the application's base path, when it's inside it.
+    /// The path relative to the application's base path, when it's inside it, or to where Cargo
+    /// keeps the dependency it's in.
     fn relative(&self, file: &str) -> String {
-        Path::new(file).strip_prefix(&self.base_path).map_or_else(
-            |_| file.to_owned(),
+        let path = Path::new(file);
+        path.strip_prefix(&self.base_path).map_or_else(
+            |_| dependency_path(path).unwrap_or_else(|| file.to_owned()),
             |relative| relative.to_string_lossy().replace('\\', "/"),
         )
     }
 }
 
+/// A file's path from the dependency it's in, when Cargo downloaded the dependency: a crate from a
+/// registry starts at its name and version, such as `axum-0.8.9/src/routing/mod.rs`, and a Git
+/// repository at its name, such as `rust-framework/crates/http/src/lib.rs`.
+fn dependency_path(path: &Path) -> Option<String> {
+    let components: Vec<String> = path
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let after = |first: &str, second: &str| {
+        components
+            .windows(2)
+            .rposition(|pair| pair[0] == first && pair[1] == second)
+    };
+
+    let parts: Vec<&str> = if let Some(at) = after("registry", "src") {
+        // `registry/src/<index>/<crate>-<version>/…`...
+        components.get(at + 3..)?.iter().map(String::as_str).collect()
+    } else {
+        // `git/checkouts/<repository>-<hash>/<revision>/…`...
+        let at = after("git", "checkouts")?;
+        let checkout = components.get(at + 2)?;
+        let repository = checkout.rsplit_once('-').map_or(checkout.as_str(), |(name, _)| name);
+        std::iter::once(repository)
+            .chain(components.get(at + 4..)?.iter().map(String::as_str))
+            .collect()
+    };
+
+    (parts.len() > 1).then(|| parts.join("/"))
+}
+
 /// The most frames of a backtrace that Laravel Cloud receives.
 const MAX_FRAMES: usize = 64;
 
-/// Whether a frame belongs to the standard library (such as its panic machinery and thread
-/// start), to capturing the backtrace, or to the framework creating the error, rather than to the
-/// code that failed. The standard library's frames point into its sources under `/rustc/<hash>/`.
-fn is_machinery(function: &str, file: &Path) -> bool {
-    file.starts_with("/rustc/")
-        || [
-            "backtrace::",
-            "<backtrace::",
-            "laravel::exceptions::panic::",
-            "laravel::error::",
-            "<laravel::error::Error",
-        ]
-        .iter()
-        .any(|prefix| function.starts_with(prefix))
+/// Whether a frame at the top of a backtrace records it: the `backtrace` crate's frames, and the
+/// framework's frames that create the error or catch the panic.
+fn records_the_trace(file: &Path, relative: &str) -> bool {
+    relative.starts_with("backtrace-") || file.ends_with(crate::error::FILE) || file.ends_with(super::panic::FILE)
 }
 
 /// A value's length in place of the value, as Laravel Classic redacts it.
@@ -530,6 +563,24 @@ mod tests {
             "laravel_session=[4 bytes redacted]; XSRF-TOKEN=[2 bytes redacted]"
         );
         assert_eq!(redact_cookies("not a cookie"), "[12 bytes redacted]");
+    }
+
+    #[test]
+    fn dependency_frames_start_at_the_dependency() {
+        let path = |path: &str| dependency_path(Path::new(path));
+        assert_eq!(
+            path("/usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/axum-0.8.9/src/handler/mod.rs"),
+            Some("axum-0.8.9/src/handler/mod.rs".to_owned())
+        );
+        assert_eq!(
+            path("/root/.cargo/git/checkouts/rust-framework-3c1f9a2b7d4e5f60/74ec6ce/crates/http/src/lib.rs"),
+            Some("rust-framework/crates/http/src/lib.rs".to_owned())
+        );
+        assert_eq!(path("/srv/app/src/lib.rs"), None);
+        assert_eq!(
+            path("/usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f"),
+            None
+        );
     }
 
     #[test]
