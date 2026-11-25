@@ -86,7 +86,7 @@ pub use laravel_database::model::{
 /// # use laravel::model::model;
 /// # use laravel::hash::PasswordHash;
 /// # #[model] pub struct User { pub id: i64, pub name: String, pub email: String, #[serde(skip)] pub password: PasswordHash }
-/// #[laravel::form(fills = User)]
+/// #[laravel::input(fills = User)]
 /// pub struct Register {
 ///     #[validate(required, max_length = 255)]
 ///     pub name: String,

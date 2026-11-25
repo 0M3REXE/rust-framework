@@ -54,7 +54,7 @@ use laravel::auth::Passwords;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct ForgotPassword {
     #[validate(required, email)]
@@ -90,7 +90,7 @@ use laravel::hash::Password;
 use laravel::inertia::{self, props};
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct ResetPassword {
     #[validate(required)]

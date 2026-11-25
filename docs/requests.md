@@ -32,12 +32,12 @@ For most forms and API endpoints, you won't need the `Request` itself. Instead, 
 <a name="typed-validated-input"></a>
 ## Typed, validated input
 
-To receive a form's input as a type of your own, describe the fields in a struct marked with `#[laravel::form]`, and take a `Valid<T>` argument in your handler. For example, this handler receives a new user's name and email address:
+To receive a form's fields or a JSON body as a type of your own, describe them in a struct marked with `#[laravel::input]`, and take a `Valid<T>` argument in your handler. For example, this handler receives a new user's name and email address:
 
 ```rust
 use laravel::prelude::*;
 
-#[laravel::form]
+#[laravel::input]
 #[validate(anyone)]
 pub struct NewUser {
     #[validate(required, max_length = 100)]

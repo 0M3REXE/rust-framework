@@ -334,7 +334,7 @@ impl<J> fmt::Debug for JoinValues<J> {
 /// ```
 ///
 /// End the literal with `..input` to fill the columns from a [`Fill`](super::Fill) struct for the
-/// join row, such as one that `#[laravel::form(fills = Membership)]` declares. A [`Sometimes`]
+/// join row, such as one that `#[laravel::input(fills = Membership)]` declares. A [`Sometimes`]
 /// field fills its column only when the request sent it, and the columns listed before `..input`
 /// replace its values.
 ///
@@ -352,7 +352,7 @@ impl<J> fmt::Debug for JoinValues<J> {
 /// # async fn example(user: User, role: Role) -> laravel::Result<()> {
 /// use laravel::model::joined;
 ///
-/// #[laravel::form(fills = Membership)]
+/// #[laravel::input(fills = Membership)]
 /// #[validate(anyone)]
 /// pub struct EditMembership {
 ///     pub level: Sometimes<String>,

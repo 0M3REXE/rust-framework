@@ -27,7 +27,7 @@ use laravel::prelude::*;
 
 use crate::models::Post;
 
-#[laravel::form(fills = Post)]
+#[laravel::input(fills = Post)]
 #[validate(authenticated)]
 pub struct NewPost {
     #[validate(required, max_length = 255)]
@@ -123,7 +123,7 @@ use laravel::prelude::*;
 
 use crate::models::User;
 
-#[laravel::form(fills = User)]
+#[laravel::input(fills = User)]
 #[validate(authenticated)]
 pub struct EditProfile {
     #[validate(required, max_length = 255)]
