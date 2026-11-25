@@ -222,7 +222,6 @@ bigdecimal = { version = "0.4", default-features = false, features = ["std", "se
 bytes = "1"
 cap-std = "4"
 cbc = { version = "0.2", features = ["alloc"] }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
 clap = { version = "4.5", features = ["derive", "wrap_help"] }
 cliclack = "0.5"
 comfy-table = { version = "7.2", default-features = false, features = ["tty"] }
@@ -278,13 +277,14 @@ sha1 = "0.11"
 sha2 = "0.11"
 shlex = "2"
 signal-hook = { version = "0.3.18", default-features = false }
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "chrono", "bigdecimal", "uuid", "json"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "time", "bigdecimal", "uuid", "json"] }
 sqlx-core = { version = "0.9", default-features = false }
 subtle = "2"
 syn = { version = "2", default-features = false, features = ["derive", "full", "parsing", "proc-macro", "printing", "visit-mut"] }
 sync_wrapper = "1"
 tempfile = "3"
 thiserror = "2"
+time = { version = "0.3", default-features = false }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["cors", "fs"] }

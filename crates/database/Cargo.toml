@@ -15,9 +15,9 @@ name = "laravel"
 doc = false
 
 [features]
-database = ["dep:async-stream", "dep:sqlx", "dep:sqlx-core", "dep:chrono", "dep:fake", "laravel_core/database"]
-database-mysql = ["database", "sqlx/mysql", "laravel_core/database-mysql"]
-database-postgres = ["database", "sqlx/postgres", "laravel_core/database-postgres"]
+database = ["dep:async-stream", "dep:sqlx", "dep:sqlx-core", "dep:fake", "laravel_core/database"]
+database-mysql = ["database", "dep:time", "sqlx/mysql", "laravel_core/database-mysql"]
+database-postgres = ["database", "dep:time", "sqlx/postgres", "laravel_core/database-postgres"]
 database-sqlite = ["database", "sqlx/sqlite", "laravel_core/database-sqlite"]
 inertia = ["dep:inertia-laravel-rust", "laravel_core/inertia"]
 
@@ -29,7 +29,6 @@ anyhow.workspace = true
 async-stream = { workspace = true, optional = true }
 base64.workspace = true
 bigdecimal.workspace = true
-chrono = { workspace = true, optional = true }
 fake = { workspace = true, optional = true }
 futures-util.workspace = true
 getrandom.workspace = true
@@ -44,6 +43,7 @@ serde_urlencoded.workspace = true
 sqlx = { workspace = true, optional = true }
 sqlx-core = { workspace = true, optional = true }
 thiserror.workspace = true
+time = { workspace = true, optional = true }
 tokio.workspace = true
 tracing.workspace = true
 url.workspace = true
