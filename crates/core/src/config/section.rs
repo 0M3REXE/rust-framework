@@ -177,6 +177,7 @@ builtin! {
     broadcasting: super::broadcasting::Broadcasting,
     session: super::session::Session,
     cache: super::cache::Cache,
+    cloud: super::cloud::Cloud,
     filesystems: super::filesystems::Filesystems,
     #[cfg(feature = "database")]
     database: super::database::Database,
@@ -281,6 +282,7 @@ mod tests {
             broadcasting,
             session,
             cache,
+            cloud,
             filesystems,
             #[cfg(feature = "database")]
             database,
@@ -309,6 +311,7 @@ mod tests {
         broadcasting.__assign(&mut config);
         session.__assign(&mut config);
         cache.__assign(&mut config);
+        cloud.__assign(&mut config);
         filesystems.__assign(&mut config);
         #[cfg(feature = "database")]
         database.__assign(&mut config);

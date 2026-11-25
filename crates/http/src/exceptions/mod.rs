@@ -5,7 +5,7 @@ mod boundary;
 mod input;
 mod page;
 #[doc(hidden)]
-pub use laravel_core::exceptions::{panic, report};
+pub use laravel_core::exceptions::{cloud, panic, report};
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -326,17 +326,18 @@ pub struct ExceptionHandler {
 }
 
 impl ExceptionHandler {
-    pub fn new(mut exceptions: Exceptions, debug: bool) -> Self {
-        let reporter = Arc::new(Reporter::new(
+    pub fn new(mut exceptions: Exceptions, config: &crate::config::Config) -> Self {
+        let reporter = Reporter::new(
             std::mem::take(&mut exceptions.statuses),
             std::mem::take(&mut exceptions.ignored),
             std::mem::take(&mut exceptions.reporters),
-        ));
+        )
+        .with_cloud(crate::exceptions::cloud::CloudReporter::new(config));
 
         Self {
             exceptions,
-            reporter,
-            debug,
+            reporter: Arc::new(reporter),
+            debug: config.app.debug,
         }
     }
 

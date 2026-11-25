@@ -11,6 +11,7 @@ use tracing::Instrument;
 use super::telemetry::REQUEST_TARGET;
 use crate::context::{App, Context, InContext, Internals, RequestState};
 use crate::exceptions::ResponseBoundary;
+use crate::exceptions::cloud;
 use crate::http::RequestId;
 use crate::http::middleware::TrustProxies;
 use crate::http::request::origin;
@@ -88,7 +89,30 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
         let _ = recorded.set(origin.clone());
     }
 
-    let context = Context::new(Arc::clone(&kernel.app), Some(RequestState::new(&request, origin)));
+    let mut state = RequestState::new(&request, origin.clone());
+    if kernel.app.config.cloud.exceptions.is_some() {
+        let query = request
+            .uri()
+            .query()
+            .map(|query| format!("?{query}"))
+            .unwrap_or_default();
+        state = state.with_cloud(cloud::Request {
+            received_at: jiff::Timestamp::now(),
+            method: method.to_string(),
+            url: format!("{origin}{path}{query}"),
+            ip: crate::http::request::client_ip(request.extensions()).to_string(),
+            headers: request.headers().clone(),
+            route: std::sync::OnceLock::new(),
+        });
+    }
+    let cloud_request_id = state.cloud().and(state.cloud_request_id()).map(str::to_owned);
+    let context = Context::new(Arc::clone(&kernel.app), Some(state));
+    // Jobs the request dispatches carry its ID, so Laravel Cloud ties their errors to the request...
+    if let Some(id) = cloud_request_id {
+        context
+            .clone()
+            .sync_scope(|| crate::context::add_hidden(cloud::TRACE_ID, id));
+    }
 
     let is_health_check =
         (method == Method::GET || method == Method::HEAD) && kernel.health.as_deref() == Some(path.as_str());
@@ -138,11 +162,14 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
     let duration_ms = crate::foundation::telemetry::duration_ms(elapsed);
     let elapsed = crate::console::theme::elapsed(elapsed);
 
-    if is_health_check || is_reload_stream {
-        tracing::debug!(target: REQUEST_TARGET, status, duration_ms, "{method} {path} {status} {elapsed}");
-    } else {
-        tracing::info!(target: REQUEST_TARGET, status, duration_ms, "{method} {path} {status} {elapsed}");
-    }
+    // In the request's context, so the line carries its values and Laravel Cloud's request ID...
+    context.clone().sync_scope(|| {
+        if is_health_check || is_reload_stream {
+            tracing::debug!(target: REQUEST_TARGET, status, duration_ms, "{method} {path} {status} {elapsed}");
+        } else {
+            tracing::info!(target: REQUEST_TARGET, status, duration_ms, "{method} {path} {status} {elapsed}");
+        }
+    });
 
     response.map(|body| InContext::wrap(body, context, span.clone()))
 }

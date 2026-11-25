@@ -22,7 +22,7 @@ pub(crate) mod logging;
 pub(crate) mod opentelemetry;
 mod provider;
 mod providers;
-pub(crate) use laravel_core::foundation::{shutdown, telemetry};
+pub(crate) use laravel_core::foundation::{cloud, shutdown, telemetry};
 
 use crate::cache::CacheManagerInternals as _;
 use crate::console::ConsoleInternals as _;
@@ -1087,7 +1087,7 @@ fn assemble(
     let views = views.build(&config);
 
     let encrypter = Encrypter::from_config(&config.app);
-    let handler = Arc::new(ExceptionHandler::new(exceptions, config.app.debug));
+    let handler = Arc::new(ExceptionHandler::new(exceptions, &config));
     let boundary = ResponseBoundary::new(Arc::clone(&handler));
 
     let health_path = routing.health.clone();

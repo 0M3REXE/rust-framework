@@ -7,6 +7,7 @@ use indexmap::IndexMap;
 pub mod app;
 pub mod broadcasting;
 pub mod cache;
+pub mod cloud;
 pub mod cors;
 #[cfg(feature = "database")]
 pub mod database;
@@ -179,6 +180,8 @@ pub struct Config {
     pub session: session::Session,
     /// The named cache stores.
     pub cache: cache::Cache,
+    /// Where the application sends Laravel Cloud its log lines and errors.
+    pub cloud: cloud::Cloud,
     /// The named local, S3, and read-through disks.
     pub filesystems: filesystems::Filesystems,
     /// The named database connections.
@@ -233,6 +236,7 @@ impl Config {
             broadcasting: broadcasting::Broadcasting::from_env(env),
             session: session::Session::from_env(env),
             cache: cache::Cache::from_env(env),
+            cloud: cloud::Cloud::from_env(env),
             filesystems: filesystems::Filesystems::from_env(env),
             #[cfg(feature = "database")]
             database: database::Database::from_env(env),

@@ -3,14 +3,16 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
+use serde_json::{Map, Value};
 use tracing::level_filters::LevelFilter;
 use tracing::{Event, Metadata, Subscriber};
 use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
 use tracing_appender::rolling::{self, Rotation};
-use tracing_log::{AsLog, AsTrace};
+use tracing_log::{AsLog, AsTrace, NormalizeEvent};
 use tracing_subscriber::field::{RecordFields, VisitOutput};
 use tracing_subscriber::filter::{FilterExt, filter_fn};
 use tracing_subscriber::fmt::format::{DefaultVisitor, JsonVisitor, Writer};
+use tracing_subscriber::fmt::time::{FormatTime, SystemTime};
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, FormattedFields};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
@@ -21,6 +23,7 @@ use super::telemetry::{
     CACHE_TARGET, COMMAND_TARGET, DB_TARGET, MAIL_TARGET, REDIS_TARGET, REQUEST_TARGET, SCHEDULE_TARGET, SMS_TARGET,
     TICK_TARGET, UNTRACED_TARGET,
 };
+use crate::config::app::Environment;
 use crate::config::logging::{Destination, LogChannel, LogFormat, Logging};
 use crate::context::{Context, Internals};
 
@@ -181,13 +184,7 @@ impl Application {
 
         for channel in &config.channels {
             let (writer, guard, ansi) = self.writer(channel, config)?;
-            layers.push(channel_layer(
-                channel,
-                config,
-                writer,
-                ansi,
-                self.config().app.env.is_local(),
-            ));
+            layers.push(channel_layer(channel, config, writer, ansi, &self.config().app.env));
             writers.push(guard);
         }
 
@@ -227,6 +224,11 @@ impl Application {
             Destination::Stdout => {
                 let (writer, guard) = tracing_appender::non_blocking(std::io::stdout());
                 (writer, guard, use_ansi(std::io::stdout().is_terminal()))
+            }
+            Destination::LaravelCloudSocket => {
+                let socket = crate::foundation::cloud::Socket::new(&self.config().cloud.socket);
+                let (writer, guard) = tracing_appender::non_blocking(socket);
+                (writer, guard, false)
             }
             Destination::Daily => {
                 let path = self.config().app.base_path.join(&config.path);
@@ -276,7 +278,13 @@ fn use_ansi(is_terminal: bool) -> bool {
     std::env::var_os("FORCE_COLOR").map_or(is_terminal, |value| value != "0")
 }
 
-fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, ansi: bool, local: bool) -> BoxedLayer {
+fn channel_layer(
+    channel: &LogChannel,
+    config: &Logging,
+    writer: NonBlocking,
+    ansi: bool,
+    env: &Environment,
+) -> BoxedLayer {
     // Retain the request, command and task spans at every channel level so warning-only channels keep their fields...
     let filter = channel
         .level
@@ -292,6 +300,18 @@ fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, an
         }))
         .and(filter_fn(|metadata| !is_operation_span(metadata)));
     let layer = tracing_subscriber::fmt::layer().with_writer(writer);
+    let local = env.is_local();
+
+    // Laravel Cloud reads the socket's lines as Laravel Classic's, whatever the format...
+    if channel.destination == Destination::LaravelCloudSocket {
+        return layer
+            .fmt_fields(JsonChannelFields)
+            .event_format(MonologLine {
+                channel: env.to_string(),
+            })
+            .with_filter(filter)
+            .boxed();
+    }
 
     match channel.format.unwrap_or(config.format) {
         LogFormat::Text => {
@@ -308,15 +328,13 @@ fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, an
                 Destination::Stderr => layer.fmt_fields(ChannelFields::<0>).with_filter(filter).boxed(),
                 Destination::Stdout => layer.fmt_fields(ChannelFields::<1>).with_filter(filter).boxed(),
                 Destination::Daily => layer.fmt_fields(ChannelFields::<2>).with_filter(filter).boxed(),
+                Destination::LaravelCloudSocket => unreachable!("the socket's lines are always JSON"),
             }
         }
         LogFormat::Json => layer
             .fmt_fields(JsonChannelFields)
             .event_format(WithContext {
-                format: tracing_subscriber::fmt::format()
-                    .json()
-                    .with_current_span(true)
-                    .with_span_list(true),
+                format: JsonLine,
                 json: true,
                 ansi: false,
                 console: matches!(channel.destination, Destination::Stderr | Destination::Stdout),
@@ -363,7 +381,10 @@ where
             return message.write(writer, self.ansi);
         }
 
-        let values = Context::current().map(|context| context.values());
+        // JSON lines write the context's values themselves...
+        let values = Context::current()
+            .filter(|_| !self.json)
+            .map(|context| context.values());
         let Some(values) = values.filter(|values| !values.logged.is_empty()) else {
             return self.format.format_event(ctx, writer, event);
         };
@@ -371,12 +392,6 @@ where
         let mut line = String::new();
         self.format.format_event(ctx, Writer::new(&mut line), event)?;
         let line = line.strip_suffix('\n').unwrap_or(&line);
-
-        if self.json {
-            let line = line.strip_suffix('}').unwrap_or(line);
-            let values = serde_json::to_string(&values.logged).map_err(|_| fmt::Error)?;
-            return writeln!(writer, r#"{line},"context":{values}}}"#);
-        }
 
         writer.write_str(line)?;
         for (key, value) in &values.logged {
@@ -513,6 +528,193 @@ impl<'writer> FormatFields<'writer> for JsonChannelFields {
     }
 }
 
+/// Writes an event as one JSON object. The event's time, level, target, message, and fields are
+/// at the top level. The fields of each span the event is in sit under the span's name, such as
+/// `"request": {"id": .., "method": ..}`, and the [context's values](crate::context::add) under
+/// `context`. An event field wins over a span with the same name, and an inner span wins over an
+/// outer one.
+struct JsonLine;
+
+impl<S, N> FormatEvent<S, N> for JsonLine
+where
+    S: Subscriber + for<'span> LookupSpan<'span>,
+    N: for<'writer> FormatFields<'writer> + 'static,
+{
+    fn format_event(&self, ctx: &FmtContext<'_, S, N>, mut writer: Writer<'_>, event: &Event<'_>) -> fmt::Result {
+        let mut timestamp = String::new();
+        SystemTime.format_time(&mut Writer::new(&mut timestamp))?;
+        let normalized = event.normalized_metadata();
+        let metadata = normalized.as_ref().unwrap_or_else(|| event.metadata());
+
+        let mut line = Map::new();
+        line.insert("timestamp".into(), timestamp.into());
+        line.insert("level".into(), metadata.level().as_str().into());
+        line.insert("target".into(), metadata.target().into());
+        for (name, value) in event_fields(event) {
+            line.entry(name).or_insert(value);
+        }
+        for (name, fields) in span_fields(ctx) {
+            line.entry(name).or_insert(fields);
+        }
+        if let Some(context) = Context::current() {
+            let values = context.values();
+            if !values.logged.is_empty() {
+                line.entry("context").or_insert_with(|| values.logged.clone().into());
+            }
+        }
+
+        writeln!(writer, "{}", Value::Object(line))
+    }
+}
+
+/// Writes an event as Laravel Classic's Monolog channels do, for Laravel Cloud: the `message`,
+/// the event's other fields as its `context`, `level` and `level_name`, the application's
+/// environment as its `channel`, and `datetime`. The `extra` object holds the event's target, the
+/// fields of each span the event is in by the span's name, and the
+/// [context's values](crate::context::add). A request's line also has its `Cloud-Request-ID`
+/// header as `cloud_request_id`.
+struct MonologLine {
+    channel: String,
+}
+
+impl<S, N> FormatEvent<S, N> for MonologLine
+where
+    S: Subscriber + for<'span> LookupSpan<'span>,
+    N: for<'writer> FormatFields<'writer> + 'static,
+{
+    fn format_event(&self, ctx: &FmtContext<'_, S, N>, mut writer: Writer<'_>, event: &Event<'_>) -> fmt::Result {
+        let normalized = event.normalized_metadata();
+        let metadata = normalized.as_ref().unwrap_or_else(|| event.metadata());
+        let (level, level_name) = match *metadata.level() {
+            tracing::Level::TRACE | tracing::Level::DEBUG => (100, "DEBUG"),
+            tracing::Level::INFO => (200, "INFO"),
+            tracing::Level::WARN => (300, "WARNING"),
+            tracing::Level::ERROR => (400, "ERROR"),
+        };
+
+        let mut fields = event_fields(event);
+        let message = fields.shift_remove("message").unwrap_or_default();
+        let mut extra = Map::new();
+        extra.insert("target".into(), metadata.target().into());
+        for (name, fields) in span_fields(ctx) {
+            extra.entry(name).or_insert(fields);
+        }
+        let context = Context::current();
+        if let Some(context) = &context {
+            for (key, value) in &context.values().logged {
+                extra.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+
+        let mut line = Map::new();
+        line.insert("message".into(), message);
+        line.insert("context".into(), fields.into());
+        line.insert("level".into(), level.into());
+        line.insert("level_name".into(), level_name.into());
+        line.insert("channel".into(), self.channel.clone().into());
+        line.insert(
+            "datetime".into(),
+            jiff::Timestamp::now()
+                .strftime("%Y-%m-%dT%H:%M:%S%.6f+00:00")
+                .to_string()
+                .into(),
+        );
+        line.insert("extra".into(), extra.into());
+        if let Some(id) = context
+            .as_ref()
+            .and_then(|context| context.request()?.cloud_request_id())
+        {
+            line.insert("cloud_request_id".into(), id.into());
+        }
+
+        writeln!(writer, "{}", Value::Object(line))
+    }
+}
+
+/// The event's message and fields, as JSON values.
+fn event_fields(event: &Event<'_>) -> Map<String, Value> {
+    let mut fields = EventFields(Map::new());
+    event.record(&mut fields);
+    fields.0
+}
+
+/// The fields of each span the event is in, by the span's name, from the outermost span in. An
+/// inner span replaces an outer span with the same name.
+fn span_fields<S, N>(ctx: &FmtContext<'_, S, N>) -> Map<String, Value>
+where
+    S: Subscriber + for<'span> LookupSpan<'span>,
+    N: for<'writer> FormatFields<'writer> + 'static,
+{
+    let mut spans = Map::new();
+    for span in ctx.event_scope().into_iter().flat_map(|scope| scope.from_root()) {
+        let fields = span
+            .extensions()
+            .get::<FormattedFields<N>>()
+            .and_then(|fields| serde_json::from_str::<Map<String, Value>>(fields).ok())
+            .unwrap_or_default();
+        spans.insert(span.name().to_owned(), Value::Object(fields));
+    }
+
+    spans
+}
+
+struct EventFields(Map<String, Value>);
+
+impl EventFields {
+    fn insert(&mut self, field: &tracing::field::Field, value: Value) {
+        let name = field.name();
+        // A record from the `log` crate carries its metadata as fields, which the line already has...
+        if name.starts_with("log.") {
+            return;
+        }
+        self.0.insert(name.strip_prefix("r#").unwrap_or(name).to_owned(), value);
+    }
+}
+
+impl tracing::field::Visit for EventFields {
+    fn record_f64(&mut self, field: &tracing::field::Field, value: f64) {
+        self.insert(field, value.into());
+    }
+
+    fn record_i64(&mut self, field: &tracing::field::Field, value: i64) {
+        self.insert(field, value.into());
+    }
+
+    fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+        self.insert(field, value.into());
+    }
+
+    fn record_i128(&mut self, field: &tracing::field::Field, value: i128) {
+        self.insert(
+            field,
+            serde_json::to_value(value).unwrap_or_else(|_| value.to_string().into()),
+        );
+    }
+
+    fn record_u128(&mut self, field: &tracing::field::Field, value: u128) {
+        self.insert(
+            field,
+            serde_json::to_value(value).unwrap_or_else(|_| value.to_string().into()),
+        );
+    }
+
+    fn record_bool(&mut self, field: &tracing::field::Field, value: bool) {
+        self.insert(field, value.into());
+    }
+
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        self.insert(field, value.into());
+    }
+
+    fn record_error(&mut self, field: &tracing::field::Field, value: &(dyn std::error::Error + 'static)) {
+        self.insert(field, value.to_string().into());
+    }
+
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn fmt::Debug) {
+        self.insert(field, format!("{value:?}").into());
+    }
+}
+
 struct WithoutTelemetry<'a, V>(&'a mut V);
 
 impl<V: tracing::field::Visit> tracing::field::Visit for WithoutTelemetry<'_, V> {
@@ -635,7 +837,7 @@ mod tests {
         let lines = Lines::default();
         let (writer, guard) = tracing_appender::non_blocking(lines.clone());
         let channel = LogChannel::stderr().level("warn").format(LogFormat::Json);
-        let layer = channel_layer(&channel, &Logging::default(), writer, false, false);
+        let layer = channel_layer(&channel, &Logging::default(), writer, false, &Environment::Production);
 
         tracing::subscriber::with_default(Registry::default().with(layer), || {
             {
@@ -657,10 +859,10 @@ mod tests {
             .collect();
 
         assert_eq!(lines.len(), 2, "{lines:?}");
-        assert_eq!(lines[0]["fields"]["message"], "the card was declined");
-        assert_eq!(lines[0]["spans"][0]["id"], "abc");
-        assert_eq!(lines[1]["fields"]["message"], "the flush failed");
-        assert_eq!(lines[1]["spans"][0]["tick"], "flush-view-counts");
+        assert_eq!(lines[0]["message"], "the card was declined");
+        assert_eq!(lines[0]["request"]["id"], "abc");
+        assert_eq!(lines[1]["message"], "the flush failed");
+        assert_eq!(lines[1]["tick"]["tick"], "flush-view-counts");
     }
 
     #[test]
@@ -670,8 +872,20 @@ mod tests {
         let (second_writer, second_guard) = tracing_appender::non_blocking(second.clone());
         let config = Logging::default();
         let layers = vec![
-            channel_layer(&LogChannel::stderr(), &config, first_writer, false, false),
-            channel_layer(&LogChannel::daily(), &config, second_writer, false, false),
+            channel_layer(
+                &LogChannel::stderr(),
+                &config,
+                first_writer,
+                false,
+                &Environment::Production,
+            ),
+            channel_layer(
+                &LogChannel::daily(),
+                &config,
+                second_writer,
+                false,
+                &Environment::Production,
+            ),
         ];
 
         tracing::subscriber::with_default(Registry::default().with(layers), || {
@@ -698,7 +912,7 @@ mod tests {
                 &Logging::default(),
                 writer,
                 false,
-                false,
+                &Environment::Production,
             );
 
             tracing::subscriber::with_default(Registry::default().with(layer), || {
@@ -728,16 +942,17 @@ mod tests {
 
         let json: Value = serde_json::from_str(&write(LogFormat::Json)).unwrap();
         assert_eq!(
-            json["spans"],
-            serde_json::json!([{ "name": "request", "method": "GET", "route": "/users" }])
+            json["request"],
+            serde_json::json!({ "method": "GET", "route": "/users" })
         );
+        assert!(json.get("db_query").is_none(), "{json}");
     }
 
     fn lines_in_context(format: LogFormat, ansi: bool) -> String {
         let lines = Lines::default();
         let (writer, guard) = tracing_appender::non_blocking(lines.clone());
         let channel = LogChannel::stderr().format(format);
-        let layer = channel_layer(&channel, &Logging::default(), writer, ansi, false);
+        let layer = channel_layer(&channel, &Logging::default(), writer, ansi, &Environment::Production);
         let app = Application::configure()
             .replace_env(crate::config::Env::default())
             .create();
@@ -788,7 +1003,8 @@ mod tests {
 
         assert_eq!(lines.len(), 3, "{output}");
         assert!(lines[1].get("context").is_none(), "{output}");
-        assert_eq!(lines[2]["fields"]["message"], "charged");
+        assert_eq!(lines[2]["message"], "charged");
+        assert_eq!(lines[2]["cents"], 500);
         assert_eq!(
             lines[2]["context"],
             serde_json::json!({ "user_id": 42, "tenant": "acme\nINFO forged", "odd key": true })

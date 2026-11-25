@@ -444,18 +444,18 @@ fn local_request_lines_are_concise_without_changing_other_logs() {
         let request = json
             .iter()
             .find(|line| {
-                line["fields"]["message"]
+                line["message"]
                     .as_str()
                     .is_some_and(|message| message.starts_with("GET /users/7 200 "))
             })
             .unwrap();
-        assert_eq!(request["span"]["method"], "GET");
-        assert_eq!(request["span"]["path"], "/users/7");
-        assert_eq!(request["span"]["route"], "/users/{user}");
-        assert!(request["fields"]["duration_ms"].is_number());
+        assert_eq!(request["request"]["method"], "GET");
+        assert_eq!(request["request"]["path"], "/users/7");
+        assert_eq!(request["request"]["route"], "/users/{user}");
+        assert!(request["duration_ms"].is_number());
         let warning = json
             .iter()
-            .find(|line| line["fields"]["message"] == "application request warning")
+            .find(|line| line["message"] == "application request warning")
             .unwrap();
         assert_eq!(warning["context"]["tenant"], "acme");
 
@@ -534,10 +534,7 @@ fn piped_logs_respect_color_overrides() {
                 "FORCE_COLOR={force:?}, NO_COLOR={no_color:?}, json={json}: {line:?}"
             );
             if json {
-                assert_eq!(
-                    serde_json::from_str::<Value>(line).unwrap()["fields"]["message"],
-                    "color probe"
-                );
+                assert_eq!(serde_json::from_str::<Value>(line).unwrap()["message"], "color probe");
             }
         }
         let file = daily_log(&root);

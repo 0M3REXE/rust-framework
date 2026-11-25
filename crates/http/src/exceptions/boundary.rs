@@ -2,13 +2,11 @@
 //! the files that the handler responds with.
 
 use std::convert::Infallible;
-use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use axum::body::Body;
 use axum::response::{IntoResponse, Response};
-use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{HeaderMap, HeaderName, StatusCode, header};
 use tower::{Layer, Service};
@@ -82,9 +80,7 @@ where
             let snapshot = parts.clone();
 
             let request = axum::extract::Request::from_parts(parts, body);
-            let handled = AssertUnwindSafe(async move { inner.call(request).await })
-                .catch_unwind()
-                .await;
+            let handled = panic::catch_unwind(async move { inner.call(request).await }).await;
             let response = match handled {
                 Ok(response) => response?,
                 Err(panic) => panic::into_error(&*panic).into_response(),
@@ -102,7 +98,7 @@ where
 
             let request = Request::from_http(axum::extract::Request::from_parts(snapshot.clone(), Body::empty()));
             // Renderers and responders are application code, and nothing outside this boundary catches their panics...
-            let mut rendered = std::panic::catch_unwind(AssertUnwindSafe(|| handler.respond(error, &request)))
+            let mut rendered = panic::catch_unwind_sync(|| handler.respond(error, &request))
                 .unwrap_or_else(|panic| handler.render_panic(panic::into_error(&*panic), &request));
             keep_headers(response.headers(), rendered.headers_mut());
 

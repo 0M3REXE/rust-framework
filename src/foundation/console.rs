@@ -911,7 +911,10 @@ mod tests {
 
         async fn request(address: SocketAddr) -> tokio::net::TcpStream {
             let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-            stream.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+            stream
+                .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                .await
+                .unwrap();
             stream
         }
 

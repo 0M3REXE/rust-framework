@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
-use std::sync::Once;
+use std::sync::{Arc, Once};
 
 use futures_util::FutureExt;
 use http::StatusCode;
@@ -11,18 +11,19 @@ use http::StatusCode;
 use crate::error::{Error, ErrorInternals as _, Result};
 
 thread_local! {
-    /// The latest panic on this thread: where it happened, and its message.
-    /// Catching a panic hands over its message but not its location, which
-    /// only the panic hook sees.
+    /// The latest panic on this thread: where it happened, its message, and its backtrace.
+    /// Catching a panic hands over its message but not its location or backtrace, which only the
+    /// panic hook sees.
     static LATEST: RefCell<Option<Panicked>> = const { RefCell::new(None) };
 
-    /// Whether this thread is inside [`catch_quietly`].
+    /// Whether this thread is running code whose panics the framework catches and reports.
     static QUIET: Cell<bool> = const { Cell::new(false) };
 }
 
 struct Panicked {
     location: PanicLocation,
     message: Option<String>,
+    trace: Option<Arc<backtrace::Backtrace>>,
 }
 
 pub fn capture_locations() {
@@ -40,9 +41,11 @@ pub fn capture_locations() {
                         column: location.column(),
                     },
                     message: info.payload_as_str().map(str::to_owned),
+                    trace: crate::error::wants_trace().then(|| Arc::new(backtrace::Backtrace::new_unresolved())),
                 };
                 LATEST.with(|latest| *latest.borrow_mut() = Some(panicked));
             }
+            // A caught panic is reported as an error, which says where it happened and keeps its backtrace...
             if !QUIET.get() {
                 previous(info);
             }
@@ -50,18 +53,44 @@ pub fn capture_locations() {
     });
 }
 
-/// Runs `fallible`, which reports a failure by panicking, and returns the panic's message.
-///
-/// The panic isn't printed, because the caller reports the message. The hook is process-wide, but
-/// only this thread goes quiet. A panic on another thread in the meantime is still printed.
-pub fn catch_quietly(fallible: impl FnOnce()) -> Result<(), String> {
+/// Runs `function` with this thread's panic hook quiet, since the caller catches and reports any
+/// panic. The hook is process-wide, but only this thread goes quiet, so a panic on another thread
+/// in the meantime is still printed.
+fn quietly<R>(function: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            QUIET.set(self.0);
+        }
+    }
+
+    let _restore = Restore(QUIET.replace(true));
+    function()
+}
+
+/// Runs `function`, catching a panic without printing it, for a caller that reports the panic.
+pub fn catch_unwind_sync<R>(function: impl FnOnce() -> R) -> std::thread::Result<R> {
     capture_locations();
 
-    QUIET.set(true);
-    let result = std::panic::catch_unwind(AssertUnwindSafe(fallible));
-    QUIET.set(false);
+    quietly(|| std::panic::catch_unwind(AssertUnwindSafe(function)))
+}
 
-    result.map_err(|panic| message(&*panic).unwrap_or("it panicked").to_owned())
+/// Runs `future`, catching a panic without printing it, for a caller that reports the panic.
+///
+/// The future may move between threads, so each poll goes quiet on the thread that polls it.
+pub async fn catch_unwind<F: Future>(future: F) -> std::thread::Result<F::Output> {
+    capture_locations();
+
+    let mut caught = std::pin::pin!(AssertUnwindSafe(future).catch_unwind());
+    std::future::poll_fn(|cx| quietly(|| caught.as_mut().poll(cx))).await
+}
+
+/// Runs `fallible`, which reports a failure by panicking, and returns the panic's message.
+///
+/// The panic isn't printed, because the caller reports the message.
+pub fn catch_quietly(fallible: impl FnOnce()) -> Result<(), String> {
+    catch_unwind_sync(fallible).map_err(|panic| message(&*panic).unwrap_or("it panicked").to_owned())
 }
 
 fn message(panic: &(dyn Any + Send)) -> Option<&str> {
@@ -73,8 +102,7 @@ fn message(panic: &(dyn Any + Send)) -> Option<&str> {
 
 /// Runs `future`, turning a panic into an error that points to where it panicked.
 pub async fn catch<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
-    AssertUnwindSafe(future)
-        .catch_unwind()
+    catch_unwind(future)
         .await
         .unwrap_or_else(|panic| Err(into_error(&*panic)))
 }
@@ -83,17 +111,19 @@ pub fn into_error(panic: &(dyn Any + Send)) -> Error {
     let message = message(panic);
 
     // Match messages to avoid taking a stale location when resume_unwind bypasses the panic hook...
-    let location = LATEST
+    let latest = LATEST
         .with(|latest| latest.borrow_mut().take())
-        .filter(|latest| latest.message.as_deref() == message)
-        .map(|latest| latest.location);
+        .filter(|latest| latest.message.as_deref() == message);
+    let (location, trace) = latest.map_or((None, None), |latest| (Some(latest.location), latest.trace));
 
     let panic = Panic {
         message: message.unwrap_or("it panicked").to_owned(),
         location,
     };
 
-    Error::new(StatusCode::INTERNAL_SERVER_ERROR, panic).without_location()
+    let mut error = Error::new(StatusCode::INTERNAL_SERVER_ERROR, panic).without_location();
+    error.set_trace(trace);
+    error
 }
 
 #[derive(Debug)]
@@ -159,6 +189,19 @@ mod tests {
                 panic!("while catching");
             });
             assert_eq!(caught, Err("while catching".to_owned()));
+            let caught = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap()
+                .block_on(catch(async {
+                    tokio::task::yield_now().await;
+                    if CHILD.is_empty() {
+                        return Ok(());
+                    }
+                    panic!("while catching a future")
+                }));
+            let error = caught.unwrap_err().to_string();
+            assert!(error.starts_with(&format!("panic at {}:", file!())), "{error}");
+            assert!(error.ends_with(": while catching a future"), "{error}");
 
             let _ = panic::catch_unwind(|| panic!("after catching"));
             return;

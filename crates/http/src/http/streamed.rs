@@ -1,5 +1,4 @@
 use std::fmt;
-use std::panic::AssertUnwindSafe;
 
 use crate::http::{IntoResponse, Response};
 use axum::body::{Body, Bytes};
@@ -80,7 +79,7 @@ impl Streamed {
         let produced = produce(Sender(sender));
 
         let producer = async move {
-            let error = match AssertUnwindSafe(produced).catch_unwind().await {
+            let error = match panic::catch_unwind(produced).await {
                 Ok(Ok(())) => return,
                 Ok(Err(error)) if error.is::<ClientGone>() => return,
                 Ok(Err(error)) => error,
