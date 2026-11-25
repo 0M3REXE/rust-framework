@@ -81,7 +81,10 @@ pub async fn send_reset_link(
 ) -> laravel::Result<Redirect> {
     passwords.send_reset_link(&form.email).await?;
 
-    Ok(Redirect::back().with("status", "If that email has an account, we've sent it a reset link."))
+    Ok(
+        Redirect::back()
+            .with("status", "If that email has an account, we've sent it a reset link."),
+    )
 }
 ```
 
@@ -203,13 +206,19 @@ pub async fn send_reset_link(
 ) -> laravel::Result<Redirect> {
     passwords
         .send_reset_link_with(&form.email, async |user, token| {
-            let url = laravel::url::route(show_reset_password, [("token", &token), ("email", &form.email)])?;
+            let url = laravel::url::route(
+                show_reset_password,
+                [("token", &token), ("email", &form.email)],
+            )?;
 
             mail::to(&user).queue(ResetYourPassword { name: user.name.clone(), url }).await
         })
         .await?;
 
-    Ok(Redirect::back().with("status", "If that email has an account, we've sent it a reset link."))
+    Ok(
+        Redirect::back()
+            .with("status", "If that email has an account, we've sent it a reset link."),
+    )
 }
 ```
 

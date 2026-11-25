@@ -159,7 +159,9 @@ use laravel::db::{self, col, values};
 use laravel::stream::TryStreamExt;
 
 let mut archived = 0;
-let mut pages = db::table("users").filter(col("active").eq(false)).chunk_by_id::<User>(100, "id");
+let mut pages = db::table("users")
+    .filter(col("active").eq(false))
+    .chunk_by_id::<User>(100, "id");
 
 while let Some(users) = pages.try_next().await? {
     let ids: Vec<i64> = users.iter().map(|user| user.id).collect();
@@ -276,11 +278,16 @@ let since: Timestamp = "2026-10-01T00:00:00Z".parse()?;
 
 let posts = db::table("posts")
     .filter(col("published").eq(true))
-    .filter(col("status").eq("featured") | (col("votes").ge(50) & col("created_at").gt(since)));
+    .filter(
+        col("status").eq("featured")
+            | (col("votes").ge(50) & col("created_at").gt(since)),
+    );
 ```
 
 ```sql
-select * from "posts" where "published" = $1 and ("status" = $2 or ("votes" >= $3 and "created_at" > $4))
+select * from "posts"
+where "published" = $1
+  and ("status" = $2 or ("votes" >= $3 and "created_at" > $4))
 ```
 
 Multiple `filter` calls are combined with `and`, and each call is wrapped in its own parentheses in the generated SQL. Because each call is isolated this way, an `or` (`|`) inside one `filter` call will never bypass constraints added by another `filter` call.
@@ -347,17 +354,23 @@ You may pass another query directly into `is_in` to filter against a subquery's 
 ```rust
 let user_id = 42;
 
-let following = db::table("follows").select(["followed_id"]).filter(col("follower_id").eq(user_id));
+let following = db::table("follows")
+    .select(["followed_id"])
+    .filter(col("follower_id").eq(user_id));
+
 let feed = db::table("posts").filter(col("user_id").is_in(following));
 
 let largest = db::table("orders").select([col("total").max()]);
+
 let biggest_orders = db::table("orders").filter(col("total").eq(largest));
 ```
 
 When you want to put a subquery or a plain value on the left side of a comparison, wrap it in `db::expr`. For example, this query retrieves all users whose plan is named `"Pro"`:
 
 ```rust
-let plan = db::table("plans").select(["name"]).filter(col("plans.id").eq(col("users.plan_id")));
+let plan = db::table("plans")
+    .select(["name"])
+    .filter(col("plans.id").eq(col("users.plan_id")));
 
 let pro_users = db::table("users").filter(db::expr(plan).eq("Pro"));
 ```
@@ -365,7 +378,9 @@ let pro_users = db::table("users").filter(db::expr(plan).eq("Pro"));
 To select a subquery's value as a column, give it a name with `alias`. For example, this query selects each user's name along with their total number of posts as `posts_count`:
 
 ```rust
-let posts = db::table("posts").select([col("*").count()]).filter(col("posts.user_id").eq(col("users.id")));
+let posts = db::table("posts")
+    .select([col("*").count()])
+    .filter(col("posts.user_id").eq(col("users.id")));
 
 let users = db::table("users").select(("name", posts.alias("posts_count")));
 ```
@@ -625,7 +640,10 @@ You may join other tables to your query using `join`, `left_join`, and `right_jo
 ```rust
 let lines = db::table("orders as o")
     .join("users as u", col("u.id").eq(col("o.user_id")))
-    .left_join("refunds as r", col("r.order_id").eq(col("o.id")) & col("r.status").eq("approved"))
+    .left_join(
+        "refunds as r",
+        col("r.order_id").eq(col("o.id")) & col("r.status").eq("approved"),
+    )
     .select(["o.id", "u.email", "r.amount as refunded"]);
 ```
 
@@ -709,7 +727,9 @@ use laravel::db::sqlx::AssertSqlSafe;
 let latest = true;
 let function = if latest { "max" } else { "min" };
 
-db::table("posts").select([db::raw!(AssertSqlSafe(format!("{function}(created_at)"))).alias("at")]);
+db::table("posts").select([
+    db::raw!(AssertSqlSafe(format!("{function}(created_at)"))).alias("at"),
+]);
 ```
 
 <a name="inserts"></a>
@@ -722,7 +742,13 @@ Use `insert` with the `db::values!` macro to insert a new row into a table. Writ
 ```rust
 use laravel::db::{self, values};
 
-db::table("users").insert(values! { name: "Taylor", email: "taylor@example.com", votes: 0 }).await?;
+db::table("users")
+    .insert(values! {
+        name: "Taylor",
+        email: "taylor@example.com",
+        votes: 0,
+    })
+    .await?;
 ```
 
 To insert multiple rows in a single statement, pass an array or `Vec` of `values!` rows that all specify the same columns. The `insert` method returns the number of inserted rows:

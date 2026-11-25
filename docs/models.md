@@ -347,7 +347,11 @@ use laravel::model::{create, update};
 
 let usd = |amount| Money { amount, currency: "USD".into() };
 
-let mut order = create!(Order { total: usd(1500), refunded: (Money { amount: 0, currency: "USD".into() }) }).await?;
+let mut order = create!(Order {
+    total: usd(1500),
+    refunded: (Money { amount: 0, currency: "USD".into() }),
+})
+.await?;
 
 update!(order { refunded: usd(500) }).await?;
 ```
@@ -770,7 +774,8 @@ Laravel matches the parameter against the model's primary key or configured `rou
 You may also pass a model directly to `url::route` and `Redirect::route` in place of its raw key:
 
 ```rust
-Ok(Redirect::route(posts::show, &post)) // "/posts/42", or "/posts/hello-world" with route_key = "slug"
+// "/posts/42", or "/posts/hello-world" with route_key = "slug"
+Ok(Redirect::route(posts::show, &post))
 ```
 
 When a route binds two parameters of the same model type, such as `/users/{user}/friends/{friend}`, extract one as `user: User` and resolve the other with `request.model::<User>("friend").await?`.
@@ -935,7 +940,10 @@ pub struct NewPost {
     pub tag_ids: Vec<i64>,
 }
 
-pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<NewPost>) -> laravel::Result<Redirect> {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<NewPost>,
+) -> laravel::Result<Redirect> {
     let post = create!(Post { user: &user, ..&input }).await?;
 
     post.tags().attach(&input.tag_ids).await?;
@@ -981,7 +989,11 @@ let post = create!(Post {
 To insert multiple models of the same type at once, pass a bracketed list to `create!`, which returns a `Vec` of the created models in order:
 
 ```rust
-let posts = create!([Post { title: "One", user: &user }, Post { title: "Two", user: &user }]).await?;
+let posts = create!([
+    Post { title: "One", user: &user },
+    Post { title: "Two", user: &user },
+])
+.await?;
 ```
 
 Both forms wrap all inserts in a single transaction so any failure rolls everything back. The returned models already have their newly created relationships hydrated in memory, so reading `post.user` above requires no extra query, and child models created alongside a parent already hold that parent in their `#[belongs_to]` or `#[morph_to]` field.
@@ -1022,7 +1034,11 @@ use laravel::model::create;
 
 use crate::models::User;
 
-let user = User::first_or_create(User::email.eq(email), create!(User { name, password, .. })).await?;
+let user = User::first_or_create(
+    User::email.eq(email),
+    create!(User { name, password, .. }),
+)
+.await?;
 ```
 
 When inserting a new row, Laravel automatically copies any `eq` values combined with `&` from the lookup condition, so you do not need to repeat `email` inside `create!` (the trailing `..` tells `create!` that the condition supplies it). Non-equality clauses such as `gt` or `|` are used only for the lookup.
@@ -1179,7 +1195,10 @@ pub struct EditPost {
     pub title: String,
 }
 
-pub async fn update(mut post: Post, Valid(input): Valid<EditPost>) -> laravel::Result<Redirect> {
+pub async fn update(
+    mut post: Post,
+    Valid(input): Valid<EditPost>,
+) -> laravel::Result<Redirect> {
     update!(post { published_at: laravel::now(), ..input }).await?;
 
     Ok(Redirect::route(posts::show, &post))
@@ -1271,7 +1290,9 @@ use laravel::prelude::*;
 
 use crate::models::{Post, User};
 
-pub async fn publish_drafts(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+pub async fn publish_drafts(
+    Authenticated(user): Authenticated<User>,
+) -> laravel::Result<Redirect> {
     update!(user.posts().filter(Post::published_at.is_null()) {
         published_at: laravel::now(),
     })
@@ -1377,7 +1398,11 @@ let deleted = Post::query().oldest(Post::created_at).limit(1000).delete().await?
 [Bulk updates](#updating-many-rows) support `order_by` and `limit` as well. For example, this query publishes the ten oldest drafts:
 
 ```rust
-let drafts = Post::query().filter(Post::published_at.is_null()).oldest(Post::created_at).limit(10);
+let drafts = Post::query()
+    .filter(Post::published_at.is_null())
+    .oldest(Post::created_at)
+    .limit(10);
+
 update!(drafts { published_at: laravel::now() }).await?;
 ```
 

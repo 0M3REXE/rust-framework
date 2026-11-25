@@ -1015,7 +1015,10 @@ pub struct UpdateTeam {
 }
 
 // PUT /teams/{team}
-pub async fn update(mut team: Team, Valid(input): Valid<UpdateTeam>) -> laravel::Result<Redirect> {
+pub async fn update(
+    mut team: Team,
+    Valid(input): Valid<UpdateTeam>,
+) -> laravel::Result<Redirect> {
     update!(team { ..input }).await?;
 
     Ok(Redirect::back())
@@ -1056,12 +1059,18 @@ pub struct StoreIssue {
     #[validate(required, max_length = 255)]
     title: String,
     #[serde(default)]
-    #[validate(max_items = 10, each(exists(Label::id, filter = Label::project_id.eq(route::<Project>("project")))))]
+    #[validate(
+        max_items = 10,
+        each(exists(Label::id, filter = Label::project_id.eq(route::<Project>("project")))),
+    )]
     label_ids: Vec<i64>,
 }
 
 // POST /projects/{project}/issues
-pub async fn store(project: Project, Valid(input): Valid<StoreIssue>) -> laravel::Result<Redirect> {
+pub async fn store(
+    project: Project,
+    Valid(input): Valid<StoreIssue>,
+) -> laravel::Result<Redirect> {
     // Create the issue...
 
     Ok(Redirect::back())
@@ -1089,7 +1098,10 @@ pub struct StoreInvitation {
 pub async fn store(Params(team): Params<i64>, request: Request) -> laravel::Result<Redirect> {
     let invitation: StoreInvitation = request
         .validate_with(|rules| {
-            rules.field("email", [Rule::unique(Member::email).filter(Member::team_id.eq(team))])
+            rules.field(
+                "email",
+                [Rule::unique(Member::email).filter(Member::team_id.eq(team))],
+            )
         })
         .await?;
 
@@ -1458,7 +1470,8 @@ To add placeholders of your own, build a `Message` and give each placeholder a v
 use laravel::validation::Message;
 
 return Err(field.reject(
-    Message::new("The :attribute doesn't match the format for :country.").with("country", country),
+    Message::new("The :attribute doesn't match the format for :country.")
+        .with("country", country),
 ));
 ```
 
@@ -1487,7 +1500,10 @@ pub struct AllowedEmailDomain;
 
 impl ValidationRule for AllowedEmailDomain {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
-        let Some((_, domain)) = field.value.and_then(|value| value.as_str()?.rsplit_once('@')) else {
+        let Some((_, domain)) = field
+            .value
+            .and_then(|value| value.as_str()?.rsplit_once('@'))
+        else {
             return Ok(());
         };
 

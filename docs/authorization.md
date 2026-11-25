@@ -275,13 +275,19 @@ use laravel::prelude::*;
 use crate::models::{Post, User};
 use crate::policies::post::PostPolicy;
 
-pub async fn edit(user: Authenticated<User>, post: Post) -> laravel::Result<inertia::Response> {
+pub async fn edit(
+    user: Authenticated<User>,
+    post: Post,
+) -> laravel::Result<inertia::Response> {
     user.authorize(PostPolicy::update, &post).await?;
 
     inertia::render("Posts/Edit", props! { "post" => &post })
 }
 
-pub async fn show(user: Authenticated<User>, post: Post) -> laravel::Result<inertia::Response> {
+pub async fn show(
+    user: Authenticated<User>,
+    post: Post,
+) -> laravel::Result<inertia::Response> {
     let can_delete = user.can(PostPolicy::delete, &post).await?;
 
     inertia::render("Posts/Show", props! { "post" => &post, "canDelete" => can_delete })
@@ -469,7 +475,10 @@ use serde_json::json;
 use crate::models::{Post, User};
 use crate::policies::post::PostPolicy;
 
-pub async fn show(user: Authenticated<User>, post: Post) -> laravel::Result<inertia::Response> {
+pub async fn show(
+    user: Authenticated<User>,
+    post: Post,
+) -> laravel::Result<inertia::Response> {
     let can = json!({
         "update": user.can(PostPolicy::update, &post).await?,
         "delete": user.can(PostPolicy::delete, &post).await?,
@@ -518,8 +527,20 @@ use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn only_the_author_may_update_a_post(app: Application) -> laravel::Result<()> {
-    let author = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
-    let other = create!(User { name: "Abigail", email: "abigail@laravel.com", password: "password" }).await?;
+    let author = create!(User {
+        name: "Taylor",
+        email: "taylor@laravel.com",
+        password: "password",
+    })
+    .await?;
+
+    let other = create!(User {
+        name: "Abigail",
+        email: "abigail@laravel.com",
+        password: "password",
+    })
+    .await?;
+
     let post = create!(Post { user_id: author.id, title: "Hello", published: true }).await?;
 
     app.put(format!("/posts/{}", post.id))

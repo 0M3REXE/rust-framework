@@ -130,7 +130,9 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
         Driver::Postgres | Driver::Sqlite => {
             "CREATE INDEX posts_published_at_index ON posts (published_at) WHERE published_at IS NOT NULL"
         }
-        Driver::MySql | Driver::MariaDb => "CREATE INDEX posts_published_at_index ON posts (published_at)",
+        Driver::MySql | Driver::MariaDb => {
+            "CREATE INDEX posts_published_at_index ON posts (published_at)"
+        }
     };
 
     tx.query(sql).statement().await?;

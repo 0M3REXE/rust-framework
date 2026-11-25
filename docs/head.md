@@ -179,7 +179,11 @@ pub async fn show(product: Product) -> laravel::Result<View> {
         Head::new()
             .title(&product.name)
             .og_type(OgType::Website)
-            .og_image(OgImage::new(&product.image_url).alt(&product.image_alt).size(1200, 630)),
+            .og_image(
+                OgImage::new(&product.image_url)
+                    .alt(&product.image_alt)
+                    .size(1200, 630),
+            ),
     );
 
     if product.published_at.is_none() {

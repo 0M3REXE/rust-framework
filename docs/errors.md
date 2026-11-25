@@ -223,7 +223,10 @@ use laravel::view::View;
 
 use crate::models::{Post, User};
 
-pub async fn edit(user: Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<View> {
+pub async fn edit(
+    user: Authenticated<User>,
+    Params(id): Params<i64>,
+) -> laravel::Result<View> {
     let post = Post::find_or_fail(id).await?;
 
     laravel::abort_if(post.user_id != user.id, 403)?;
@@ -292,7 +295,9 @@ use crate::models::Product;
 pub async fn show(Params(id): Params<i64>) -> laravel::Result<View> {
     let product = Product::find_or_fail(id).await?;
 
-    let recommendations = client::get(format!("https://recommendations.example.com/products/{id}"))
+    let recommendations = client::get(format!(
+        "https://recommendations.example.com/products/{id}",
+    ))
         .ensure_successful()
         .await
         .and_then(|response| response.json::<Vec<serde_json::Value>>())
@@ -499,7 +504,8 @@ async fn a_declined_card_is_a_payment_error(app: Application) {
 async fn products_show_without_recommendations(app: Application) -> laravel::Result<()> {
     let product = create!(Product { name: "Desk lamp" }).await?;
 
-    let _http = client::fake().with("recommendations.example.com/*", client::failed_connection());
+    let _http = client::fake()
+        .with("recommendations.example.com/*", client::failed_connection());
 
     app.get(format!("/products/{}", product.id))
         .await

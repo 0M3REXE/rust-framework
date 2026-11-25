@@ -107,7 +107,8 @@ use crate::models::Post;
 pub async fn show(post: Post) -> laravel::Result<Json<Value>> {
     Ok(Json(json!({
         "title": post.title,
-        "comments_url": url::route(comments::index, &post)?, // "http://example.com/posts/42/comments"
+        // "http://example.com/posts/42/comments"
+        "comments_url": url::route(comments::index, &post)?,
     })))
 }
 ```

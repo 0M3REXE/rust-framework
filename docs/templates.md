@@ -421,7 +421,13 @@ Calling `merge` sets default attributes for the component: `class` and `style` v
 <!-- resources/views/components/button.html -->
 
 {% macro button(variant="primary", attrs={}) -%}
-    <button {{ attributes(attrs).merge(type="button", class=["btn", {"btn-primary": variant == "primary", "btn-ghost": variant == "ghost"}]) }}>
+    <button {{ attributes(attrs).merge(
+        type="button",
+        class=[
+            "btn",
+            {"btn-primary": variant == "primary", "btn-ghost": variant == "ghost"}
+        ]
+    ) }}>
         {{ caller() }}
     </button>
 {%- endmacro %}
@@ -563,7 +569,11 @@ Because HTML forms only support `GET` and `POST`, include a hidden `_method` fie
 When a form fails [validation](validation.md#validating-in-a-handler), Laravel redirects back and makes the validation errors and old input available to the view. Call `error(..)` to display a field's first error message (it returns nothing when the field has no errors, so it works in `if` checks too), and call `old(..)` to repopulate what the user typed (falling back to its second argument):
 
 ```html
-<input name="email" value="{{ old("email", user.email) }}" class="{{ "invalid" if error("email") }}">
+<input
+    name="email"
+    value="{{ old("email", user.email) }}"
+    class="{{ "invalid" if error("email") }}"
+>
 
 {% if error("email") %}
     <p class="error">{{ error("email") }}</p>
@@ -664,7 +674,10 @@ use laravel::prelude::*;
 Application::configure()
     .with_views(|views, _| {
         views.minijinja(|environment| {
-            environment.add_filter("money", |cents: i64| format!("${}.{:02}", cents / 100, cents % 100));
+            environment.add_filter("money", |cents: i64| {
+                format!("${}.{:02}", cents / 100, cents % 100)
+            });
+
             environment.add_function("year", || laravel::now().year());
         });
     })

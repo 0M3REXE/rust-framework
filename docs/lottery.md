@@ -40,7 +40,12 @@ use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn the_dashboard_asks_for_feedback(app: Application) -> laravel::Result<()> {
-    let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+    let user = create!(User {
+        name: "Taylor",
+        email: "taylor@laravel.com",
+        password: "password",
+    })
+    .await?;
 
     Lottery::always_win();
 

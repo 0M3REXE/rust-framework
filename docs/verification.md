@@ -109,7 +109,12 @@ pub async fn sign_up(
     verification: EmailVerification<User>,
     Valid(form): Valid<SignUp>,
 ) -> laravel::Result<Redirect> {
-    let user = create!(User { name: &form.name, email: &form.email, password: &form.password }).await?;
+    let user = create!(User {
+        name: &form.name,
+        email: &form.email,
+        password: &form.password,
+    })
+    .await?;
 
     auth.login(&user).await?;
 
@@ -137,7 +142,10 @@ pub async fn notice(user: Authenticated<User>) -> laravel::Result<Response> {
     Ok(inertia::render("auth/VerifyEmail", props! { "email" => &user.email })?.into_response())
 }
 
-pub async fn resend(user: Authenticated<User>, verification: EmailVerification<User>) -> laravel::Result<Redirect> {
+pub async fn resend(
+    user: Authenticated<User>,
+    verification: EmailVerification<User>,
+) -> laravel::Result<Redirect> {
     if user.has_verified_email() {
         return Ok(Redirect::intended(dashboard::show, ()));
     }
@@ -279,7 +287,10 @@ pub struct VerifyYourEmail {
     pub url: String,
 }
 
-pub async fn resend(user: Authenticated<User>, verification: EmailVerification<User>) -> laravel::Result<Redirect> {
+pub async fn resend(
+    user: Authenticated<User>,
+    verification: EmailVerification<User>,
+) -> laravel::Result<Redirect> {
     if user.has_verified_email() {
         return Ok(Redirect::intended(dashboard::show, ()));
     }

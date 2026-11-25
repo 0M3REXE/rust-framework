@@ -458,7 +458,9 @@ use laravel::prelude::*;
 
 use crate::models::{Post, User};
 
-pub async fn drafts(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Vec<Post>>> {
+pub async fn drafts(
+    Authenticated(user): Authenticated<User>,
+) -> laravel::Result<Json<Vec<Post>>> {
     let drafts = user
         .posts()
         .filter(Post::published_at.is_null())
@@ -535,7 +537,10 @@ let commented = User::query()
 
 ```rust
 let users = User::query()
-    .filter(User::posts.exists_where(Post::votes.gt(10)) | User::email.ends_with("@laravel.com"))
+    .filter(
+        User::posts.exists_where(Post::votes.gt(10))
+            | User::email.ends_with("@laravel.com"),
+    )
     .get()
     .await?;
 ```
@@ -874,7 +879,10 @@ use laravel::prelude::*;
 
 use crate::models::{Post, User};
 
-pub async fn store(post: Post, Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+pub async fn store(
+    post: Post,
+    Authenticated(user): Authenticated<User>,
+) -> laravel::Result<Redirect> {
     create!(post.comments() { body: "First!", user: &user }).await?;
 
     Ok(Redirect::back())
@@ -1253,7 +1261,13 @@ Pass an array of pairs to `sync`, or pass the related model and `joined!` values
 user.roles()
     .sync([
         (1, joined!(Membership { level: "owner", expires_at: None })),
-        (2, joined!(Membership { level: "member", expires_at: laravel::now().plus(7.days()) })),
+        (
+            2,
+            joined!(Membership {
+                level: "member",
+                expires_at: laravel::now().plus(7.days()),
+            }),
+        ),
     ])
     .await?;
 
@@ -1664,8 +1678,13 @@ pub struct ImageOwner {
     pub imageable_id: i64,
 }
 
-pub async fn update(mut image: Image, Valid(input): Valid<ImageOwner>) -> laravel::Result<Redirect> {
-    let owner = Imageable::find(input.imageable_type, input.imageable_id).await?.or_abort(404)?;
+pub async fn update(
+    mut image: Image,
+    Valid(input): Valid<ImageOwner>,
+) -> laravel::Result<Redirect> {
+    let owner = Imageable::find(input.imageable_type, input.imageable_id)
+        .await?
+        .or_abort(404)?;
 
     update!(image { imageable: &owner }).await?;
 

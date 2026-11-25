@@ -118,7 +118,8 @@ If your application runs behind a load balancer, `ip`, `host`, and `is_secure` d
 Sometimes you'll want to link to the current page with a different query string, such as for sorting a list or moving between pages. Use `full_url_with_query` to add or replace query parameters, and `full_url_without_query` to remove them. For example, on `https://example.com/users?page=2`:
 
 ```rust
-request.full_url_with_query([("sort", "name")]); // "https://example.com/users?page=2&sort=name"
+// "https://example.com/users?page=2&sort=name"
+request.full_url_with_query([("sort", "name")]);
 request.full_url_without_query(["page"]);        // "https://example.com/users"
 ```
 
@@ -138,7 +139,11 @@ Sometimes you'll need every header the client sent, such as to log what a webhoo
 
 ```rust
 for (name, value) in request.headers() {
-    tracing::info!(header = %name, value = value.to_str().unwrap_or("(not text)"), "Webhook header");
+    tracing::info!(
+        header = %name,
+        value = value.to_str().unwrap_or("(not text)"),
+        "Webhook header",
+    );
 }
 ```
 
@@ -173,7 +178,9 @@ pub async fn show(request: Request) -> Response {
     let markdown = "# Installation\n\nRun `cargo install laravel-rust-cli`.";
 
     match request.prefers(&["text/html", "text/markdown"]) {
-        Some("text/markdown") => ([(header::CONTENT_TYPE, "text/markdown")], markdown).into_response(),
+        Some("text/markdown") => {
+            ([(header::CONTENT_TYPE, "text/markdown")], markdown).into_response()
+        }
         _ => view("docs.page", data! { markdown }).into_response(),
     }
 }
@@ -504,7 +511,10 @@ To learn more about storing uploads, such as validating an upload first, check o
 use laravel::http::{Next, Request, Response, middleware};
 
 #[middleware]
-pub async fn log_login_attempts(mut request: Request, next: Next) -> laravel::Result<Response> {
+pub async fn log_login_attempts(
+    mut request: Request,
+    next: Next,
+) -> laravel::Result<Response> {
     request.load_input().await?;
 
     tracing::info!(email = request.string("email"), "Login attempt");

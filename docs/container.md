@@ -411,7 +411,10 @@ use laravel::prelude::*;
 use crate::models::User;
 use crate::services::checkout::Checkout;
 
-pub async fn store(user: Authenticated<User>, checkout: Inject<Checkout>) -> laravel::Result<Redirect> {
+pub async fn store(
+    user: Authenticated<User>,
+    checkout: Inject<Checkout>,
+) -> laravel::Result<Redirect> {
     checkout.pay(&user, 2_000).await?;
 
     Ok(Redirect::back())

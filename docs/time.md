@@ -274,7 +274,9 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn the_dashboard_redirects_to_billing_after_the_trial(app: Application) -> laravel::Result<()> {
+async fn the_dashboard_redirects_to_billing_after_the_trial(
+    app: Application,
+) -> laravel::Result<()> {
     let user = create!(User {
         name: "Taylor Otwell",
         email: "taylor@laravel.com",

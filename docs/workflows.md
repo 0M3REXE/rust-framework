@@ -553,7 +553,9 @@ impl ApproveExpense {
 
         match decision {
             Decision::Approved => run.step("pay out", self.pay_out()).await,
-            Decision::Rejected { reason } => run.step("notify the employee", self.reject(&reason)).await,
+            Decision::Rejected { reason } => {
+                run.step("notify the employee", self.reject(&reason)).await
+            }
         }
     }
 }
@@ -932,8 +934,14 @@ impl Store for DynamoStore {
         Ok(true)
     }
 
-    async fn wait(&self, id: RunId, token: &str, number: u32) -> laravel::Result<Option<String>> {
-        // Register the run's wait for `token` at sequence `number`, returning the value if already present...
+    async fn wait(
+        &self,
+        id: RunId,
+        token: &str,
+        number: u32,
+    ) -> laravel::Result<Option<String>> {
+        // Register the run's wait for `token` at sequence `number`, returning
+        // the value if already present...
         Ok(None)
     }
 
@@ -952,7 +960,11 @@ impl Store for DynamoStore {
         Ok(Vec::new())
     }
 
-    async fn set_attributes(&self, id: RunId, attributes: BTreeMap<String, String>) -> laravel::Result<()> {
+    async fn set_attributes(
+        &self,
+        id: RunId,
+        attributes: BTreeMap<String, String>,
+    ) -> laravel::Result<()> {
         // Replace the run's stored attributes...
         Ok(())
     }
@@ -962,7 +974,12 @@ impl Store for DynamoStore {
         Ok(true)
     }
 
-    async fn release(&self, id: RunId, outcome: Outcome, now: Timestamp) -> laravel::Result<bool> {
+    async fn release(
+        &self,
+        id: RunId,
+        outcome: Outcome,
+        now: Timestamp,
+    ) -> laravel::Result<bool> {
         // Apply `outcome` via `RunRecord::end` and release the lease...
         Ok(true)
     }
@@ -982,7 +999,12 @@ impl Store for DynamoStore {
         Ok(Vec::new())
     }
 
-    async fn cancel(&self, id: RunId, reason: Option<String>, now: Timestamp) -> laravel::Result<bool> {
+    async fn cancel(
+        &self,
+        id: RunId,
+        reason: Option<String>,
+        now: Timestamp,
+    ) -> laravel::Result<bool> {
         // Mark an unfinished run cancelled via `RunRecord::cancel` and release its unique key...
         Ok(false)
     }
@@ -1086,7 +1108,9 @@ use laravel::mail;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
-async fn onboarding_sends_tips_when_user_has_no_projects(app: Application) -> laravel::Result<()> {
+async fn onboarding_sends_tips_when_user_has_no_projects(
+    app: Application,
+) -> laravel::Result<()> {
     let mail = mail::fake();
     let user = User::factory().create().await?;
 

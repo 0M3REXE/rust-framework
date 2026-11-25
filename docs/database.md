@@ -440,9 +440,11 @@ let user = db::query!("UPDATE users SET name = {name} WHERE id = {id} RETURNING 
 Each method also has a raw variant without the `_as` suffix, such as `insert_returning` or `update_returning_all`, which returns `AnyRow` values you can read with `try_get`:
 
 ```rust
-if let Some(row) = db::query!("UPDATE users SET name = {name} WHERE id = {id} RETURNING id, name")
-    .update_returning()
-    .await?
+if let Some(row) = db::query!(
+    "UPDATE users SET name = {name} WHERE id = {id} RETURNING id, name"
+)
+.update_returning()
+.await?
 {
     let updated_name: String = row.try_get("name")?;
 }
@@ -729,7 +731,10 @@ The closure may borrow your variables and return a value, which `db::transaction
 
 ```rust
 let order_id: i64 = db::transaction(async |tx| {
-    let order_id = db::query!(tx, "INSERT INTO orders (user_id, total) VALUES ({user_id}, {total}) RETURNING id")
+    let order_id = db::query!(
+        tx,
+        "INSERT INTO orders (user_id, total) VALUES ({user_id}, {total}) RETURNING id"
+    )
         .insert_returning_id()
         .await?
         .expect("inserted order ID");
@@ -846,9 +851,12 @@ use laravel::db;
 let reporting = db::connection("reporting")?;
 let month = "2026-10";
 
-let totals = db::query!(reporting, "SELECT region, SUM(total) FROM sales WHERE month = {month} GROUP BY region")
-    .select()
-    .await?;
+let totals = db::query!(
+    reporting,
+    "SELECT region, SUM(total) FROM sales WHERE month = {month} GROUP BY region"
+)
+.select()
+.await?;
 ```
 
 `db::default_connection()` returns the default connection. Connection handles are cheap to clone and do not open a pool until the first query runs. Because Laravel does not translate raw SQL across database engines, you can match on `connection.driver()` when writing database-specific SQL:
@@ -859,9 +867,15 @@ use laravel::db::{self, Driver};
 let connection = db::default_connection()?;
 
 let version = match connection.driver() {
-    Driver::Postgres => db::query!(connection, "SELECT version()").scalar::<String>().await?,
-    Driver::MySql | Driver::MariaDb => db::query!(connection, "SELECT VERSION()").scalar::<String>().await?,
-    Driver::Sqlite => db::query!(connection, "SELECT sqlite_version()").scalar::<String>().await?,
+    Driver::Postgres => db::query!(connection, "SELECT version()")
+        .scalar::<String>()
+        .await?,
+    Driver::MySql | Driver::MariaDb => db::query!(connection, "SELECT VERSION()")
+        .scalar::<String>()
+        .await?,
+    Driver::Sqlite => db::query!(connection, "SELECT sqlite_version()")
+        .scalar::<String>()
+        .await?,
 };
 ```
 
@@ -911,7 +925,10 @@ use laravel::config::database::ConnectionConfig;
 use laravel::container::Inject;
 use laravel::db::{self, DatabaseManager};
 
-pub async fn import_from(database: Inject<DatabaseManager>, url: String) -> laravel::Result<i64> {
+pub async fn import_from(
+    database: Inject<DatabaseManager>,
+    url: String,
+) -> laravel::Result<i64> {
     let external = database.connect(ConnectionConfig::new(url))?;
 
     let count = db::query!(external, "SELECT COUNT(*) FROM customers")
@@ -970,7 +987,11 @@ use laravel::time::ToSpan;
 .booted(async |_| {
     db::listen(|query| {
         if query.elapsed > 500.milliseconds() {
-            let types: Vec<_> = query.bindings.iter().map(|binding| binding.type_name).collect();
+            let types: Vec<_> = query
+                .bindings
+                .iter()
+                .map(|binding| binding.type_name)
+                .collect();
 
             tracing::warn!(
                 connection = %query.connection,

@@ -42,7 +42,10 @@ pub struct Subscriber {
 }
 
 pub async fn index() -> laravel::Result<Json<Paginator<Subscriber>>> {
-    let subscribers = db::table("subscribers").order_by("email").paginate::<Subscriber>(15).await?;
+    let subscribers = db::table("subscribers")
+        .order_by("email")
+        .paginate::<Subscriber>(15)
+        .await?;
 
     Ok(Json(subscribers))
 }
@@ -65,7 +68,10 @@ let next_url = subscribers.next_page_url();
 Because `paginate` computes total page counts, it executes a second query to count all matching rows. If your UI only needs "Previous" and "Next" links, use `simple_paginate` instead. It skips the count query on large tables and returns a `SimplePaginator`:
 
 ```rust
-let subscribers = db::table("subscribers").order_by("id").simple_paginate::<Subscriber>(15).await?;
+let subscribers = db::table("subscribers")
+    .order_by("id")
+    .simple_paginate::<Subscriber>(15)
+    .await?;
 ```
 
 <a name="paginating-models"></a>
@@ -286,11 +292,16 @@ pub async fn index() -> laravel::Result<Json<Paginator<Subscriber>>> {
 
     let offset = (page - 1) * 15;
 
-    let subscribers = db::query!("SELECT id, email FROM subscribers ORDER BY id LIMIT 15 OFFSET {offset}")
+    let subscribers = db::query!(
+        "SELECT id, email FROM subscribers ORDER BY id LIMIT 15 OFFSET {offset}"
+    )
         .select_as::<Subscriber>()
         .await?;
 
-    let total = db::query!("SELECT COUNT(*) FROM subscribers").scalar::<i64>().await?.unwrap_or(0);
+    let total = db::query!("SELECT COUNT(*) FROM subscribers")
+        .scalar::<i64>()
+        .await?
+        .unwrap_or(0);
 
     Ok(Json(Paginator::new(subscribers, total as u64, 15, page)))
 }
@@ -367,7 +378,10 @@ In a [view](views.md), pass the paginator in your template data, such as `data! 
 <nav>
     {% for link in users.links %}
         {% if link.url %}
-            <a href="{{ link.url }}" {% if link.active %}aria-current="page"{% endif %}>{{ link.label | safe }}</a>
+            <a
+                href="{{ link.url }}"
+                {% if link.active %}aria-current="page"{% endif %}
+            >{{ link.label | safe }}</a>
         {% else %}
             <span>{{ link.label | safe }}</span>
         {% endif %}
@@ -384,7 +398,10 @@ When multiple views render pagination links, you can extract this markup into a 
     <nav>
         {% for link in paginator.links %}
             {% if link.url %}
-                <a href="{{ link.url }}" {% if link.active %}aria-current="page"{% endif %}>{{ link.label | safe }}</a>
+                <a
+                    href="{{ link.url }}"
+                    {% if link.active %}aria-current="page"{% endif %}
+                >{{ link.label | safe }}</a>
             {% else %}
                 <span>{{ link.label | safe }}</span>
             {% endif %}
@@ -414,7 +431,12 @@ export default function Index({ users }) {
         <nav>
             {users.links.map((link, index) =>
                 link.url ? (
-                    <Link key={index} href={link.url} className={link.active ? 'font-bold' : ''} dangerouslySetInnerHTML={{ __html: link.label }} />
+                    <Link
+                        key={index}
+                        href={link.url}
+                        className={link.active ? 'font-bold' : ''}
+                        dangerouslySetInnerHTML={{ __html: link.label }}
+                    />
                 ) : (
                     <span key={index} dangerouslySetInnerHTML={{ __html: link.label }} />
                 ),

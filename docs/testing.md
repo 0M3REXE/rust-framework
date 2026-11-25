@@ -326,7 +326,12 @@ use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn users_see_their_dashboard(app: Application) -> laravel::Result<()> {
-    let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+    let user = create!(User {
+        name: "Taylor",
+        email: "taylor@laravel.com",
+        password: "password",
+    })
+    .await?;
 
     app.get("/dashboard").acting_as(&user).await.assert_ok();
 

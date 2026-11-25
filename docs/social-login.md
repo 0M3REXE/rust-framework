@@ -184,11 +184,17 @@ use laravel::prelude::*;
 use crate::http::handlers::{dashboard, login};
 use crate::models::User;
 
-pub async fn callback(Params(provider): Params<Provider>, auth: Auth<User>) -> laravel::Result<Redirect> {
+pub async fn callback(
+    Params(provider): Params<Provider>,
+    auth: Auth<User>,
+) -> laravel::Result<Redirect> {
     let profile = social::user(provider).await?;
 
     let Some(user) = find_or_create_user(&profile).await? else {
-        return Ok(Redirect::route(login::show, ()).with("status", "We couldn't confirm your email address."));
+        return Ok(
+            Redirect::route(login::show, ())
+                .with("status", "We couldn't confirm your email address."),
+        );
     };
 
     auth.login(&user).remember(true).await?;
@@ -197,7 +203,10 @@ pub async fn callback(Params(provider): Params<Provider>, auth: Auth<User>) -> l
 }
 
 async fn find_or_create_user(profile: &social::User) -> laravel::Result<Option<User>> {
-    let linked = User::first_where(User::provider.eq(profile.provider) & User::provider_id.eq(&profile.id)).await?;
+    let linked = User::first_where(
+        User::provider.eq(profile.provider) & User::provider_id.eq(&profile.id),
+    )
+    .await?;
 
     if linked.is_some() {
         return Ok(linked);
@@ -368,7 +377,9 @@ use laravel::testing::prelude::*;
 async fn people_can_sign_up_with_google(app: Application) {
     let social = social::fake().with(
         Provider::Google,
-        social::User::fake("google-123").name("Taylor Otwell").verified_email("taylor@laravel.com"),
+        social::User::fake("google-123")
+            .name("Taylor Otwell")
+            .verified_email("taylor@laravel.com"),
     );
 
     app.get("/auth/google/redirect").await.assert_redirect();
@@ -381,8 +392,10 @@ async fn people_can_sign_up_with_google(app: Application) {
 
     app.get("/dashboard").with_cookies_from(&response).await.assert_ok();
 
-    app.assert_database_has("users", json!({ "email": "taylor@laravel.com", "provider_id": "google-123" }))
-        .await;
+    app.assert_database_has(
+        "users",
+        json!({ "email": "taylor@laravel.com", "provider_id": "google-123" }),
+    ).await;
 }
 ```
 

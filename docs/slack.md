@@ -39,7 +39,11 @@ impl Deployed {
     fn slack(&self, _team: &Team) -> Message {
         Message::new(format!("{} was deployed", self.site))
             .header("Deployment finished")
-            .section(Section::new(slack::markdown!("Deployed `{}` to *{}*.", self.commit, self.site)))
+            .section(Section::new(slack::markdown!(
+                "Deployed `{}` to *{}*.",
+                self.commit,
+                self.site,
+            )))
             .actions([Button::link("View deployment", &self.url).primary()])
     }
 }
@@ -472,7 +476,10 @@ When you want a compact "⋯" button instead of a full dropdown, use `Overflow` 
 use laravel::slack::{Overflow, Section};
 
 let menu = Overflow::new()
-    .option("Acknowledge", ManageIncident { incident_id: 7, action: IncidentAction::Acknowledge })
+    .option(
+        "Acknowledge",
+        ManageIncident { incident_id: 7, action: IncidentAction::Acknowledge },
+    )
     .option("Close", ManageIncident { incident_id: 7, action: IncidentAction::Close });
 
 Section::new("Incident *#7*: API latency spike").accessory(menu)

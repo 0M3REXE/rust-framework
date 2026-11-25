@@ -103,7 +103,10 @@ pub async fn sync(user: Authenticated<User>) -> laravel::Result<Redirect> {
     };
 
     let Ok(token) = crypt::decrypt_string(encrypted) else {
-        return Ok(Redirect::to("/settings").with("status", "Please connect your GitHub account again."));
+        return Ok(
+            Redirect::to("/settings")
+                .with("status", "Please connect your GitHub account again."),
+        );
     };
 
     // Call GitHub with the token...
@@ -125,7 +128,9 @@ use laravel::crypt;
 use laravel::model::update;
 use laravel::prelude::*;
 
-pub async fn github_callback(Authenticated(mut user): Authenticated<User>) -> laravel::Result<Redirect> {
+pub async fn github_callback(
+    Authenticated(mut user): Authenticated<User>,
+) -> laravel::Result<Redirect> {
     let token = social::user(Provider::GitHub).await?.token;
 
     let github_token = crypt::encrypt(token)?;

@@ -331,7 +331,10 @@ impl Discord {
 
     fn check(message: &DiscordMessage) -> laravel::Result<()> {
         if message.content.chars().count() > 2000 {
-            return Err(laravel::abort_with(500, "a Discord message holds at most 2,000 characters"));
+            return Err(laravel::abort_with(
+                500,
+                "a Discord message holds at most 2,000 characters",
+            ));
         }
 
         Ok(())
@@ -368,7 +371,13 @@ use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn paying_an_invoice_notifies_the_customer(app: Application) -> laravel::Result<()> {
-    let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+    let user = create!(User {
+        name: "Taylor",
+        email: "taylor@laravel.com",
+        password: "password",
+    })
+    .await?;
+
     let invoice = create!(Invoice { user_id: user.id, total: 120_000 }).await?;
 
     let notifications = notification::fake();
@@ -388,7 +397,9 @@ Every `SentNotification` passed to a predicate exposes the original notification
 ```rust
 notifications.assert_sent_to_where::<InvoicePaid>(&user, |sent| {
     sent.queued()
-        && sent.mail().is_some_and(|email| email.subject() == format!("Invoice #{} is paid", invoice.id))
+        && sent
+            .mail()
+            .is_some_and(|email| email.subject() == format!("Invoice #{} is paid", invoice.id))
         && sent.mailable::<InvoicePaidEmail>().is_some_and(|mail| mail.name == user.name)
 });
 ```

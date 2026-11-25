@@ -300,8 +300,14 @@ Mail views are standard [views](views.md) stored in `resources/views`. Extending
 
 {% block content %}
     <h1>Your order shipped</h1>
-    <p>Thanks for shopping with us! We've packed up order #{{ order.id }} and handed it to the carrier.</p>
-    <p>Use the tracking link below for the latest updates. It may take a few hours for the first scan to appear.</p>
+    <p>
+        Thanks for shopping with us! We've packed up order #{{ order.id }} and handed it
+        to the carrier.
+    </p>
+    <p>
+        Use the tracking link below for the latest updates. It may take a few hours for
+        the first scan to appear.
+    </p>
 
     {% call mail.panel() %}
         <strong>Estimated delivery</strong><br>
@@ -321,7 +327,7 @@ To show your logo in the header, set `MAIL_LOGO_URL` to a public URL. Use a PNG 
 
 ![An order-shipped email with an estimated delivery date range and a Track your order button](images/mail-order-shipped.webp)
 
-`laravel::mail.components` holds [macro components](templates.md#components-with-macros) for the parts most emails share. Import them in each view that uses them, as above:
+Laravel's built-in mail components give your emails a clean, modern design that looks great out of the box and works well for most applications, saving you from wrestling with email HTML and inline styles. Import the [macro components](templates.md#components-with-macros) from `laravel::mail.components` in each view that uses them, as shown above:
 
 | Component | Shows |
 | --- | --- |
@@ -806,7 +812,13 @@ use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn shipping_an_order_emails_the_customer(app: Application) -> laravel::Result<()> {
-    let user = create!(User { name: "Taylor", email: "taylor@laravel.com", password: "password" }).await?;
+    let user = create!(User {
+        name: "Taylor",
+        email: "taylor@laravel.com",
+        password: "password",
+    })
+    .await?;
+
     let order = create!(Order { user_id: user.id, total: 2500 }).await?;
 
     let mail = mail::fake();

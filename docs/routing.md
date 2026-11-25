@@ -342,7 +342,8 @@ let redirect = Redirect::route(posts::show, &post);
 For a route with several parameters, pass them as a tuple, in the order the URI names them. Models work inside the tuple too:
 
 ```rust
-let url = url::route(comments::show, (&post, &comment))?; // http://localhost/posts/42/comments/7
+// http://localhost/posts/42/comments/7
+let url = url::route(comments::show, (&post, &comment))?;
 ```
 
 Because your links point at handlers rather than URIs, you may change a route's URI without touching any code that links to it. If you rename or remove a handler, the compiler shows you every `url::route` and `Redirect::route` call that still uses it.
@@ -613,7 +614,10 @@ use laravel::routing::{Action, resource};
 
 route.middleware(Authenticate).group(|route| {
     resource!(photos)
-        .middleware_for([Action::Store, Action::Update, Action::Destroy], EnsureEmailIsVerified)
+        .middleware_for(
+            [Action::Store, Action::Update, Action::Destroy],
+            EnsureEmailIsVerified,
+        )
         .without_middleware_for::<Authenticate>([Action::Index, Action::Show]);
 });
 ```

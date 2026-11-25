@@ -63,7 +63,11 @@ use laravel::auth::Auth;
 use laravel::http::{Next, Request, Response, middleware};
 
 #[middleware]
-pub async fn log_user(auth: Auth<User>, request: Request, next: Next) -> laravel::Result<Response> {
+pub async fn log_user(
+    auth: Auth<User>,
+    request: Request,
+    next: Next,
+) -> laravel::Result<Response> {
     if let Some(user) = auth.user().await? {
         tracing::info!(user.id = user.id, path = request.path(), "Handling request");
     }
@@ -234,7 +238,12 @@ pub enum Role {
 }
 
 #[middleware]
-pub async fn ensure_role(auth: Auth<User>, request: Request, next: Next, role: Role) -> laravel::Result<Response> {
+pub async fn ensure_role(
+    auth: Auth<User>,
+    request: Request,
+    next: Next,
+    role: Role,
+) -> laravel::Result<Response> {
     let user = auth.user().await?;
 
     laravel::abort_unless(user.is_some_and(|user| user.role == role), 403)?;

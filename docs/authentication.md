@@ -204,8 +204,16 @@ pub struct SignUp {
     password: Password,
 }
 
-pub async fn sign_up(auth: Auth<User>, Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
-    let user = create!(User { name: &form.name, email: &form.email, password: &form.password }).await?;
+pub async fn sign_up(
+    auth: Auth<User>,
+    Valid(form): Valid<SignUp>,
+) -> laravel::Result<Redirect> {
+    let user = create!(User {
+        name: &form.name,
+        email: &form.email,
+        password: &form.password,
+    })
+    .await?;
 
     auth.login(&user).await?;
 
@@ -389,7 +397,10 @@ pub struct LogoutOtherDevices {
     password: Password,
 }
 
-pub async fn logout_other_devices(auth: Auth<User>, Valid(form): Valid<LogoutOtherDevices>) -> laravel::Result<Redirect> {
+pub async fn logout_other_devices(
+    auth: Auth<User>,
+    Valid(form): Valid<LogoutOtherDevices>,
+) -> laravel::Result<Redirect> {
     auth.update_password(&form.password).await?;
 
     Ok(Redirect::back().with("status", "You're logged out on your other devices."))
@@ -417,7 +428,10 @@ pub struct UpdatePassword {
     password: Password,
 }
 
-pub async fn update(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -> laravel::Result<Redirect> {
+pub async fn update(
+    auth: Auth<User>,
+    Valid(form): Valid<UpdatePassword>,
+) -> laravel::Result<Redirect> {
     auth.update_password(&form.password).await?;
 
     Ok(Redirect::back().with("status", "Password updated."))

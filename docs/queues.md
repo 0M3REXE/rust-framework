@@ -1016,7 +1016,12 @@ use laravel::queue::Batch;
 
 #[callback]
 async fn log_import(import_id: i64, batch: &Batch) {
-    tracing::info!(import_id, jobs = batch.total_jobs(), failed = batch.failed_jobs(), "import finished");
+    tracing::info!(
+        import_id,
+        jobs = batch.total_jobs(),
+        failed = batch.failed_jobs(),
+        "import finished",
+    );
 }
 
 queue::batch(jobs).finally(log_import(import_id)).await?;
@@ -1029,8 +1034,10 @@ A batch may contain [job chains](#job-chains). Each chain runs its jobs sequenti
 
 ```rust
 queue::batch((
-    queue::chain(ReleasePodcast { podcast_id: 1 }).then(SendReleaseNotification { podcast_id: 1 }),
-    queue::chain(ReleasePodcast { podcast_id: 2 }).then(SendReleaseNotification { podcast_id: 2 }),
+    queue::chain(ReleasePodcast { podcast_id: 1 })
+        .then(SendReleaseNotification { podcast_id: 1 }),
+    queue::chain(ReleasePodcast { podcast_id: 2 })
+        .then(SendReleaseNotification { podcast_id: 2 }),
 ))
 .then(ReleaseFinished)
 .await?;
@@ -1041,7 +1048,10 @@ A batch can also be a step inside a chain. The chain advances once every job in 
 ```rust
 queue::chain(FlushPodcastCache)
     .then(queue::batch([ReleasePodcast { podcast_id: 1 }, ReleasePodcast { podcast_id: 2 }]))
-    .then(queue::batch([SendReleaseNotification { podcast_id: 1 }, SendReleaseNotification { podcast_id: 2 }]))
+    .then(queue::batch([
+        SendReleaseNotification { podcast_id: 1 },
+        SendReleaseNotification { podcast_id: 2 },
+    ]))
     .await?;
 ```
 
@@ -1256,7 +1266,12 @@ To monitor queue depth, call `sizes` on the queue manager, such as from a schedu
 use laravel::queue;
 
 if let Some(sizes) = queue::manager().sizes("database", "emails").await? {
-    tracing::info!(pending = sizes.pending, running = sizes.reserved, total = sizes.total(), "emails");
+    tracing::info!(
+        pending = sizes.pending,
+        running = sizes.reserved,
+        total = sizes.total(),
+        "emails",
+    );
 }
 ```
 
@@ -1441,7 +1456,12 @@ struct AckResult {
 impl Driver for CloudflareDriver {
     type Job = CloudflareJob;
 
-    async fn push(&self, queue: &str, payload: String, delay: Duration) -> laravel::Result<()> {
+    async fn push(
+        &self,
+        queue: &str,
+        payload: String,
+        delay: Duration,
+    ) -> laravel::Result<()> {
         self.queue_api(queue)
             .post("/messages")
             .json(json!({
@@ -1715,7 +1735,12 @@ let result = app.job(ImportCsv { rows: 1..=100 }).in_batch().await;
 result.assert_succeeded();
 
 assert_eq!(result.added_to_batch().len(), 1);
-assert!(result.added_to_batch().get::<ImportCsv>(0).is_some_and(|job| job.rows == (101..=200)));
+assert!(
+    result
+        .added_to_batch()
+        .get::<ImportCsv>(0)
+        .is_some_and(|job| job.rows == (101..=200))
+);
 
 app.job(ImportCsv { rows: 1..=0 })
     .in_batch()

@@ -58,7 +58,10 @@ use laravel::config::{self, Env};
 fn redis(env: &Env) -> Redis {
     let mut redis = Redis::from_env(env);
 
-    redis.add_connection("reports", ConnectionConfig::new("redis://reports.internal:6379").database(2));
+    redis.add_connection(
+        "reports",
+        ConnectionConfig::new("redis://reports.internal:6379").database(2),
+    );
 
     redis
 }
@@ -139,7 +142,10 @@ pub struct Preferences {
     pub theme: String,
 }
 
-pub async fn update(Params(id): Params<i64>, Json(preferences): Json<Preferences>) -> laravel::Result<()> {
+pub async fn update(
+    Params(id): Params<i64>,
+    Json(preferences): Json<Preferences>,
+) -> laravel::Result<()> {
     let json = serde_json::to_string(&preferences)?;
 
     redis::set(format!("user:{id}:preferences"), json).await?;
