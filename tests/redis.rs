@@ -228,7 +228,7 @@ async fn a_write_after_the_server_closed_an_idle_connection_runs_on_a_new_one() 
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     tokio::time::pause();
-    tokio::time::advance(Duration::from_secs(61)).await;
+    tokio::time::advance(Duration::from_secs(11)).await;
     tokio::time::resume();
     let visits = connection.incr("visits", 1).await;
 

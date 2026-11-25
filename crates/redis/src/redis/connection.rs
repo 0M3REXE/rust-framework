@@ -28,8 +28,8 @@ use crate::config::redis::{ConnectionConfig, Source};
 /// looks the host up again and selects the same database. A command that the demoted primary refused never ran, so
 /// it runs once more on the new connection instead of failing. After a closed socket, the command may have run, so
 /// only reads, such as `GET` and `HGETALL`, run again, and writes fail. Pipelines and transactions never run again.
-/// Servers and proxies may close a connection that sits idle, so when the server hasn't answered for over a minute,
-/// the next command first sends `PING`, and runs on a new connection when the `PING` finds the old one lost.
+/// If the server hasn't answered for over five seconds, the next command sends `PING` first. If the check finds
+/// that the connection is lost, the command runs on a new connection.
 /// When Redis is unreachable, opening the connection tries three more times, waiting up to a second between
 /// attempts, before the command fails.
 ///
@@ -506,7 +506,8 @@ impl SharedConnection {
 }
 
 /// How long the shared connection may go without an answer before it's pinged ahead of the next command.
-const PING_IDLE_AFTER: Duration = Duration::from_mins(1);
+/// Keep this below the ten-second idle timeout of hibernating Valkey caches on Laravel Cloud.
+const PING_IDLE_AFTER: Duration = Duration::from_secs(5);
 
 impl Server {
     fn new(url: &str, config: &ConnectionConfig) -> RedisResult<Self> {
