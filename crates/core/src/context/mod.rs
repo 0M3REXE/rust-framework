@@ -83,6 +83,8 @@ pub struct RequestState {
     query: String,
     referer: Option<String>,
     broadcast_socket: Option<String>,
+    cloud_request_id: Option<String>,
+    cloud: Option<crate::exceptions::cloud::Request>,
     /// Whether the request has the `X-Inertia` header.
     inertia_visit: bool,
     input: Mutex<Option<Arc<serde_json::Map<String, serde_json::Value>>>>,
@@ -112,6 +114,11 @@ impl RequestState {
             broadcast_socket: headers
                 .get("x-socket-id")
                 .map(|value| value.to_str().unwrap_or_default().to_owned()),
+            cloud_request_id: headers
+                .get("cloud-request-id")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned),
+            cloud: None,
             inertia_visit: headers.contains_key("x-inertia"),
             input: Mutex::default(),
             reports: request.extensions().get::<RecordReports>().cloned(),
@@ -141,6 +148,23 @@ impl RequestState {
     /// The `X-Socket-ID` header, which names the browser's broadcast connection.
     pub fn broadcast_socket(&self) -> Option<&str> {
         self.broadcast_socket.as_deref()
+    }
+
+    /// The `Cloud-Request-ID` header, which Laravel Cloud's load balancer sets on each request.
+    pub fn cloud_request_id(&self) -> Option<&str> {
+        self.cloud_request_id.as_deref()
+    }
+
+    /// What Laravel Cloud receives about the request with each error it reports.
+    #[must_use]
+    pub fn with_cloud(mut self, cloud: crate::exceptions::cloud::Request) -> Self {
+        self.cloud = Some(cloud);
+        self
+    }
+
+    /// What Laravel Cloud receives about the request, when the application reports errors to it.
+    pub const fn cloud(&self) -> Option<&crate::exceptions::cloud::Request> {
+        self.cloud.as_ref()
     }
 
     /// Whether the request is an Inertia visit, which fetches responses in the background.

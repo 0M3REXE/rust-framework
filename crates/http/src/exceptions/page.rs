@@ -48,7 +48,10 @@ pub(super) fn debug(error: &Error, status: StatusCode, request: &Request) -> Str
 fn diagnostics(error: &Error, base_path: &Path) -> String {
     let mut diagnostics = String::new();
 
-    let frame = application_frame(error, base_path)
+    // A panic's own location is where it happened, which its backtrace only leads to...
+    let frame = (!error.is::<Panic>())
+        .then(|| application_frame(error, base_path))
+        .flatten()
         .map(|(path, line, source)| ("Application frame", path.display().to_string(), line, Some(source)))
         .or_else(|| {
             let (file, line) = super::origin(error)?;

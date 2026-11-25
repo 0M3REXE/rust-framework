@@ -624,13 +624,17 @@ impl Task {
                     .chain(self.arguments.iter().cloned())
                     .collect();
                 let code = (invoke.0)(arguments, &mut captured).await;
+                let (stdout, stderr) = captured.into_output();
                 if let Some(mut file) = file {
                     use tokio::io::AsyncWriteExt;
 
-                    let (stdout, stderr) = captured.into_output();
                     file.write_all(stdout.as_bytes()).await?;
                     file.write_all(stderr.as_bytes()).await?;
                     file.flush().await?;
+                } else if crate::config().app.laravel_cloud {
+                    // Laravel Cloud's Logs page shows what a task writes, as it does for Laravel Classic...
+                    let socket = crate::foundation::cloud::Socket::new(&crate::config().cloud.socket);
+                    let _ = socket.send(format!("{stdout}{stderr}").as_bytes());
                 }
                 return Ok(Some(i32::from(code)));
             }
@@ -651,6 +655,10 @@ impl Task {
         if let Some((path, mode)) = &self.output {
             let file = output_file(&base_path.join(path), *mode).await?.into_std().await;
             command.stderr(file.try_clone()?).stdout(file);
+        } else if let Some(stream) = cloud_output() {
+            command
+                .stderr(stream.try_clone()?.into_stdio()?)
+                .stdout(stream.into_stdio()?);
         } else {
             command.stdout(Stdio::null()).stderr(Stdio::null());
         }
@@ -660,6 +668,19 @@ impl Task {
         })?;
         Ok(status.code())
     }
+}
+
+/// On Laravel Cloud, a stream to its socket, where a task's process writes what it outputs for
+/// the Logs page. When the socket can't be reached, the output is discarded.
+fn cloud_output() -> Option<crate::foundation::cloud::Stream> {
+    let config = crate::config();
+    if !config.app.laravel_cloud {
+        return None;
+    }
+
+    crate::foundation::cloud::Socket::new(&config.cloud.socket)
+        .connect()
+        .ok()
 }
 
 struct Window {

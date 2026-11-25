@@ -9,9 +9,15 @@
 //! - A `scheduled_task` span, with the task's description.
 //! - A `job` span, with the job's ID, name, connection, queue, and attempt.
 //!
-//! In the `json` format, that span is the first object in the line's `spans` list. When the line
-//! isn't inside a span that the application created, the span is also the line's `span` object.
-//! Values added with [`context::add`](crate::context::add) appear in the line's `context` object.
+//! In the `json` format, the line's message and fields are at the top level, and each span's fields
+//! are in an object named after the span, such as `request` or `job`. A field of the line wins over
+//! a span of the same name. Values added with [`context::add`](crate::context::add) appear in the
+//! line's `context` object.
+//!
+//! The `laravel-cloud-socket` channel always writes JSON in the shape Laravel Cloud's Logs page
+//! reads: `message`, `context` (the line's fields), `level`, `level_name`, `channel` (the
+//! application's environment), `datetime`, and `extra` (the target, each span's fields, and the
+//! context's values). A request's lines also have its `Cloud-Request-ID` as `cloud_request_id`.
 //!
 //! When a command fails, the `stdout` and `stderr` channels leave out the reported error, because
 //! the command already displays it. With `APP_ENV=local`, text lines on those channels show a
@@ -43,8 +49,8 @@ use super::{Env, Section, UnknownValue};
 /// | --- | --- | --- |
 /// | `level` | `RUST_LOG`, or `LOG_LEVEL` when `RUST_LOG` isn't set | `info` |
 /// | `format` | `LOG_FORMAT` | `text` |
-/// | `channels` | `LOG_CHANNEL`, such as `daily,stderr` | `stderr` |
-/// | A channel's `level` | `LOG_DAILY_LEVEL`, `LOG_STDERR_LEVEL`, or `LOG_STDOUT_LEVEL` | `level` |
+/// | `channels` | `LOG_CHANNEL`, such as `daily,stderr` or `stderr,laravel-cloud-socket` | `stderr` |
+/// | A channel's `level` | `LOG_DAILY_LEVEL`, `LOG_STDERR_LEVEL`, `LOG_STDOUT_LEVEL`, or `LOG_LARAVEL_CLOUD_SOCKET_LEVEL` | `level` |
 /// | `path` | | `storage/logs` |
 /// | `days` | `LOG_DAILY_DAYS` | `14` |
 ///
@@ -242,6 +248,9 @@ pub enum Destination {
     Stdout,
     /// Writes one file per day in [`Logging::path`], and keeps [`Logging::days`] of them.
     Daily,
+    /// Writes to [Laravel Cloud](https://cloud.laravel.com)'s socket, which the
+    /// [`cloud`](super::cloud::Cloud) section names, for Laravel Cloud's Logs page.
+    LaravelCloudSocket,
 }
 
 impl Destination {
@@ -252,6 +261,7 @@ impl Destination {
             Self::Stderr => "stderr",
             Self::Stdout => "stdout",
             Self::Daily => "daily",
+            Self::LaravelCloudSocket => "laravel-cloud-socket",
         }
     }
 }
@@ -274,8 +284,18 @@ impl LogChannel {
         Self::to(Destination::Daily)
     }
 
+    /// Returns a channel that writes to [Laravel Cloud](https://cloud.laravel.com)'s socket, for
+    /// Laravel Cloud's Logs page. Its lines are always JSON, with the keys of Laravel Classic's
+    /// Monolog lines, whatever the channel's format.
+    pub const fn laravel_cloud_socket() -> Self {
+        Self::to(Destination::LaravelCloudSocket)
+    }
+
     fn with_env_level(mut self, env: &Env) -> Self {
-        let key = format!("LOG_{}_LEVEL", self.destination.name().to_ascii_uppercase());
+        let key = format!(
+            "LOG_{}_LEVEL",
+            self.destination.name().replace('-', "_").to_ascii_uppercase()
+        );
         self.level = env.get(&key).or(self.level);
 
         self
@@ -324,7 +344,8 @@ impl FromStr for LogChannel {
             "stderr" => Ok(Self::stderr()),
             "stdout" => Ok(Self::stdout()),
             "daily" => Ok(Self::daily()),
-            _ => Err(UnknownValue::new(value, "stderr, stdout, daily")),
+            "laravel-cloud-socket" => Ok(Self::laravel_cloud_socket()),
+            _ => Err(UnknownValue::new(value, "stderr, stdout, daily, laravel-cloud-socket")),
         }
     }
 }
@@ -412,7 +433,7 @@ mod tests {
             env.validate()
                 .unwrap_err()
                 .to_string()
-                .ends_with("which is invalid: `slack` isn't one of: stderr, stdout, daily")
+                .ends_with("which is invalid: `slack` isn't one of: stderr, stdout, daily, laravel-cloud-socket")
         );
     }
 
@@ -427,6 +448,19 @@ mod tests {
         assert_eq!(
             Logging::from_env(&env).channels,
             [LogChannel::stderr(), LogChannel::daily().level("warn")]
+        );
+    }
+
+    #[test]
+    fn laravel_clouds_channel_reads_a_level_of_its_own() {
+        let env = Env::from_iter([
+            ("LOG_CHANNEL", "stderr,laravel-cloud-socket"),
+            ("LOG_LARAVEL_CLOUD_SOCKET_LEVEL", "debug"),
+        ]);
+
+        assert_eq!(
+            Logging::from_env(&env).channels,
+            [LogChannel::stderr(), LogChannel::laravel_cloud_socket().level("debug")]
         );
     }
 
