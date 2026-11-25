@@ -8,6 +8,7 @@ use laravel::container::Inject;
 use laravel::db;
 use laravel::event::{Event, listener};
 use laravel::model::{Created, HasMany, Updated, create, model, update};
+use laravel::queue::events::JobProcessed;
 use laravel::queue::{self, Batch, Queueable, callback, job};
 use laravel::testing::{MakesConsoleRequests, RunsJobs, TestCommandResult};
 use serde_json::{Value, json};
@@ -42,7 +43,7 @@ struct SendDigest {
     note: String,
 }
 
-#[job(name = "models.digest", tries = 3)]
+#[job(name = "models.digest", tries = 3, fail_when_missing_models)]
 impl SendDigest {
     async fn handle(self, records: Inject<Records>) {
         let titles: Vec<&str> = self.posts.iter().map(|post| post.title.as_str()).collect();
@@ -66,7 +67,7 @@ struct Forget {
     posts: Vec<Post>,
 }
 
-#[job(name = "models.forget", delete_when_missing_models)]
+#[job(name = "models.forget")]
 impl Forget {
     async fn handle(self, records: Inject<Records>) {
         records.push(format!("forgot {} posts", self.posts.len()));
@@ -169,17 +170,38 @@ async fn reverify(event: Event<Updated<User>>, records: Inject<Records>) {
     ));
 }
 
-#[listener(queued, name = "models.audit")]
+#[listener(queued, name = "models.audit", fail_when_missing_models)]
 async fn audit(event: Event<Updated<User>>, records: Inject<Records>) {
     records.push(format!("audit {}", event.changes.old(User::email)));
+}
+
+#[derive(Queueable)]
+struct Mourn {
+    user: User,
+}
+
+#[callback(name = "models.mourn", fail_when_missing_models)]
+impl Mourn {
+    async fn then(self, _batch: &Batch, records: Inject<Records>) {
+        records.push(format!("mourn {}", self.user.name));
+    }
 }
 
 #[derive(Default)]
 struct Queries(Arc<Mutex<Vec<String>>>);
 
+/// The errors the application reported.
+#[derive(Clone, Default)]
+struct Reported(Arc<Mutex<Vec<String>>>);
+
+/// Each processed job's name and outcome.
+#[derive(Default)]
+struct Processed(Mutex<Vec<String>>);
+
 async fn application(name: &str) -> (TempDir, Application) {
     let directory = TempDir::new(name);
     let url = format!("sqlite://{}?mode=rwc", directory.join("models.sqlite").display());
+    let reported = Reported::default();
     let app = Application::configure()
         .replace_env(Env::default())
         .with_config(move |config, _| {
@@ -190,14 +212,26 @@ async fn application(name: &str) -> (TempDir, Application) {
                 .connections
                 .insert("primary".into(), ConnectionConfig::new(url));
         })
-        .with_services(|services| {
-            services.instance(Records::default());
-            services.instance(Queries::default());
+        .with_services({
+            let reported = reported.clone();
+            move |services| {
+                services.instance(Records::default());
+                services.instance(Queries::default());
+                services.instance(reported);
+                services.instance(Processed::default());
+            }
+        })
+        .with_exceptions(move |exceptions, _| {
+            exceptions.report_all(move |error| reported.0.lock().unwrap().push(error.to_string()));
         })
         .with_events(|events, _| {
             events.listen(welcome);
             events.listen(reverify);
             events.listen(audit);
+            events.listen(|event: Event<JobProcessed>, processed: Inject<Processed>| async move {
+                let line = format!("{} {}", event.job.name, event.outcome);
+                processed.0.lock().unwrap().push(line);
+            });
         })
         .create();
     app.scope(async || {
@@ -249,6 +283,14 @@ async fn queued(app: &Application) -> Vec<Value> {
     })
     .await
     .unwrap()
+}
+
+async fn processed(app: &Application) -> Vec<String> {
+    app.resolve::<Processed>().await.0.lock().unwrap().clone()
+}
+
+async fn reported(app: &Application) -> Vec<String> {
+    app.resolve::<Reported>().await.0.lock().unwrap().clone()
 }
 
 async fn failed_errors(app: &Application) -> Vec<String> {
@@ -355,7 +397,7 @@ async fn model_fields_are_stored_as_keys_and_read_again_before_the_job_runs() {
 }
 
 #[tokio::test]
-async fn a_missing_row_fails_the_job_for_good_naming_the_model_and_keys() {
+async fn fail_when_missing_models_fails_the_job_for_good_naming_the_model_and_keys() {
     let (_directory, app) = application("queue-models-missing").await;
     let (taylor, _, posts) = seed(&app).await;
     app.scope(async || {
@@ -388,7 +430,7 @@ async fn a_missing_row_fails_the_job_for_good_naming_the_model_and_keys() {
 }
 
 #[tokio::test]
-async fn delete_when_missing_models_deletes_the_job_instead() {
+async fn a_missing_row_deletes_the_job_by_default() {
     let (_directory, app) = application("queue-models-delete").await;
     let (_, _, posts) = seed(&app).await;
     let forget = || Forget {
@@ -403,6 +445,7 @@ async fn delete_when_missing_models_deletes_the_job_instead() {
     assert_eq!(records(&app).await, Vec::<String>::new());
     assert_eq!(queued(&app).await, Vec::<Value>::new());
     assert_eq!(failed_errors(&app).await, Vec::<String>::new());
+    assert_eq!(processed(&app).await, ["models.forget missing models"]);
     app.job(forget()).await.assert_deleted();
 }
 
@@ -525,6 +568,33 @@ async fn model_events_queue_their_keys_and_updated_keeps_only_the_changed_column
         ),
         "{errors:?}"
     );
+}
+
+#[tokio::test]
+async fn queued_listeners_whose_row_is_gone_are_deleted_unless_they_ask_to_fail() {
+    let (_directory, app) = application("queue-models-listeners").await;
+    app.scope(async || {
+        let mut user = create!(User {
+            name: "Taylor",
+            email: "old@laravel.com"
+        })
+        .await?;
+        update!(user {
+            email: "new@laravel.com"
+        })
+        .await?;
+        Ok::<_, laravel::Error>(())
+    })
+    .await
+    .unwrap();
+    statement(&app, "DELETE FROM users WHERE id = 1").await;
+
+    work(&app).await.assert_successful();
+
+    assert_eq!(records(&app).await, Vec::<String>::new());
+    let errors = failed_errors(&app).await;
+    assert_eq!(errors.len(), 1, "only `audit` fails: {errors:?}");
+    assert!(errors[0].contains("no `User` has the key `1` any more"), "{errors:?}");
 }
 
 /// Field names that the derive's own generated code also uses.
@@ -708,12 +778,46 @@ async fn a_list_leaves_out_models_whose_rows_are_gone() {
 }
 
 #[tokio::test]
-async fn a_missing_row_a_list_shares_with_a_single_model_fails_the_job() {
+async fn a_missing_row_a_list_shares_with_a_single_model_deletes_the_job() {
     let (_directory, app) = application("queue-models-shared").await;
 
     let (records, errors) = announce(&app, "Abigail", &["Abigail", "Jess"]).await;
 
     assert_eq!(records, Vec::<String>::new());
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].contains("no `User` has the key `2` any more"), "{errors:?}");
+    assert_eq!(errors, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_callback_whose_row_is_gone_is_skipped_unless_it_asks_to_fail() {
+    let (_directory, app) = application("queue-models-callbacks").await;
+    let (taylor, abigail, _) = seed(&app).await;
+    app.scope(async || {
+        let connection = db::default_connection()?;
+        for table in create_batch_tables(connection.driver()) {
+            connection.query(table).statement().await?;
+        }
+        let announce = Announce {
+            author: taylor.clone(),
+            readers: Vec::new(),
+        };
+
+        queue::batch([announce])
+            .then(Celebrate { user: abigail.clone() })
+            .then(Mourn { user: abigail })
+            .then(Celebrate { user: taylor })
+            .await
+    })
+    .await
+    .unwrap();
+    statement(&app, "DELETE FROM users WHERE name = 'Abigail'").await;
+
+    work(&app).await.assert_successful();
+
+    assert_eq!(records(&app).await, ["Taylor announced to []", "celebrate Taylor"]);
+    let reported = reported(&app).await;
+    assert_eq!(reported.len(), 1, "only `Mourn` reports: {reported:?}");
+    assert!(
+        reported[0].contains("no `User` has the key `2` any more"),
+        "{reported:?}"
+    );
 }
