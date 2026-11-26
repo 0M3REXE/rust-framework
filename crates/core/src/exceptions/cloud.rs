@@ -135,37 +135,91 @@ pub fn handled<R>(report: impl FnOnce() -> R) -> R {
     reported
 }
 
-/// What Laravel Cloud receives about the request an error happened in, which the kernel records
-/// when the application reports errors to Laravel Cloud.
+/// What Laravel Cloud receives about the request an error happened in.
 #[derive(Debug)]
 pub struct Request {
-    pub received_at: jiff::Timestamp,
-    pub method: String,
-    pub url: String,
-    pub ip: String,
-    pub headers: HeaderMap,
-    pub route: OnceLock<Route>,
+    received_at: jiff::Timestamp,
+    method: String,
+    url: String,
+    ip: String,
+    headers: HeaderMap,
+    route: OnceLock<Route>,
 }
 
+/// The request a request's context serves, as Laravel Cloud receives it.
+#[derive(Debug, Default)]
+struct CurrentRequest(OnceLock<Request>);
+
 impl Request {
-    /// Records the route that matched the request: its methods, domain, URI pattern, and handler.
-    pub fn record_route(&self, methods: &[String], domain: Option<&str>, path: &str, action: &str) {
-        let _ = self.route.set(Route {
-            methods: methods.to_vec(),
-            domain: domain.map(str::to_owned),
-            path: path.to_owned(),
-            action: action.to_owned(),
+    /// Records the request that `context` serves, from the client at `ip`, when the application
+    /// reports errors to Laravel Cloud. The jobs the request dispatches carry its
+    /// `Cloud-Request-ID`, so Laravel Cloud ties their errors to the request.
+    pub fn record<B>(context: &Context, request: &http::Request<B>, ip: std::net::IpAddr) {
+        let Some(state) = context
+            .request()
+            .filter(|_| context.config().cloud.exceptions.is_some())
+        else {
+            return;
+        };
+        let query = match state.query() {
+            "" => String::new(),
+            query => format!("?{query}"),
+        };
+        let _ = state.local::<CurrentRequest>().0.set(Self {
+            received_at: jiff::Timestamp::now(),
+            method: request.method().to_string(),
+            url: format!("{}{}{query}", state.origin(), state.path()),
+            ip: ip.to_string(),
+            headers: request.headers().clone(),
+            route: OnceLock::new(),
         });
+        if let Some(id) = state.cloud_request_id() {
+            let id = id.to_owned();
+            context.clone().sync_scope(|| crate::context::add_hidden(TRACE_ID, id));
+        }
+    }
+
+    /// Records the route that matched the request `context` serves: its methods, domain, URI
+    /// pattern, and handler.
+    pub fn record_route(context: &Context, methods: &[String], domain: Option<&str>, path: &str, action: &str) {
+        let Some(state) = context
+            .request()
+            .filter(|_| context.config().cloud.exceptions.is_some())
+        else {
+            return;
+        };
+        if let Some(request) = state.local::<CurrentRequest>().0.get() {
+            let _ = request.route.set(Route {
+                methods: methods.to_vec(),
+                domain: domain.map(str::to_owned),
+                path: path.to_owned(),
+                action: action.to_owned(),
+            });
+        }
     }
 }
 
 /// The route that matched the request.
 #[derive(Debug)]
-pub struct Route {
-    pub methods: Vec<String>,
-    pub domain: Option<String>,
-    pub path: String,
-    pub action: String,
+struct Route {
+    methods: Vec<String>,
+    domain: Option<String>,
+    path: String,
+    action: String,
+}
+
+/// Keeps the logged-in user's ID in the current context, so errors reported to Laravel Cloud name
+/// the user, even after a logout.
+pub fn remember_user(id: &impl serde::Serialize) {
+    let Some(context) = Context::current().filter(|context| context.config().cloud.exceptions.is_some()) else {
+        return;
+    };
+    let id = match serde_json::to_value(id) {
+        Ok(Value::String(id)) => id,
+        Ok(id) => id.to_string(),
+        Err(_) => return,
+    };
+    context.sync_scope(|| crate::context::add_hidden(USER_ID, id));
 }
 
 /// Sends reported errors to Laravel Cloud's socket.
@@ -284,7 +338,8 @@ impl CloudReporter {
             );
         }
         if let Some(request) = context.and_then(Internals::request) {
-            let details = request.cloud();
+            let current = request.local::<CurrentRequest>();
+            let details = current.0.get();
             return (
                 request.cloud_request_id().map(str::to_owned),
                 "request",

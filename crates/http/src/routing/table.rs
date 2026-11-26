@@ -23,7 +23,7 @@ use super::model::__Parameter;
 use super::pattern::{Placeholder, Segment, encode_text};
 use super::router::{ANY, Route, ScopedBindings, Target, method_filter};
 use super::url::{Params, encode_segment};
-use crate::context::{Context, Internals as _};
+use crate::context::Context;
 use crate::error::{Error, Result, abort};
 use crate::head::Head;
 use crate::http::middleware::limits::{self, Limits, RouteLimits};
@@ -115,6 +115,11 @@ impl CurrentRoute {
     #[must_use]
     pub fn params(&self) -> &[(String, String)] {
         &self.params
+    }
+
+    /// The methods the route answers, such as `["GET", "HEAD"]`.
+    pub(crate) fn methods(&self) -> &[String] {
+        &self.route.methods
     }
 
     pub(crate) fn group(&self) -> Option<Group> {
@@ -768,12 +773,6 @@ async fn with_current_route(
     // Before the route's middleware run, so pages and errors they render see the route's metadata...
     if let (Some(head), Some(context)) = (&route.head, Context::current()) {
         crate::head::change(&context, |request| request.route = Some(Arc::clone(head)));
-    }
-    if let Some(cloud) = Context::current()
-        .as_ref()
-        .and_then(|context| context.request()?.cloud())
-    {
-        cloud.record_route(&route.methods, route.domain.as_deref(), &route.uri, &route.handler_name);
     }
     parts.extensions.insert(crate::container::RouteLocation(route.location));
     parts.extensions.insert(CurrentRoute { route, params });
