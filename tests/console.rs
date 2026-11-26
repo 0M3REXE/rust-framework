@@ -253,30 +253,33 @@ impl CloudTraceId {
 
 #[tokio::test]
 async fn commands_give_the_jobs_they_dispatch_their_laravel_cloud_trace_id() {
-    let app = |env: &[(&str, &str)]| {
-        let mut builder = Application::configure().replace_env(Env::default());
-        for (key, value) in env {
-            builder = builder.with_env(*key, *value);
-        }
-        builder
+    let app = |reports_to_cloud: bool| {
+        Application::configure()
+            .replace_env(Env::from_iter([
+                ("LARAVEL_CLOUD_EXCEPTIONS", "{}"),
+                (
+                    "LARAVEL_CLOUD_COMMAND_UUID",
+                    "comm-0197d1b0-7e5c-7a1f-9c43-2b6f0e8d4a11",
+                ),
+            ]))
+            .with_config(move |config, _| {
+                if reports_to_cloud {
+                    config.cloud.exceptions = Some(Default::default());
+                }
+            })
             .with_commands(|commands, _| {
                 commands.add::<CloudTraceId>();
             })
             .create()
     };
 
-    app(&[
-        ("LARAVEL_CLOUD_EXCEPTIONS", "{}"),
-        (
-            "LARAVEL_CLOUD_COMMAND_UUID",
-            "comm-0197d1b0-7e5c-7a1f-9c43-2b6f0e8d4a11",
-        ),
-    ])
-    .command("cloud:trace-id")
-    .await
-    .assert_successful()
-    .assert_error_output_contains(r#"trace_id=Some("0197d1b0-7e5c-7a1f-9c43-2b6f0e8d4a11")"#);
-    app(&[])
+    app(true)
+        .command("cloud:trace-id")
+        .await
+        .assert_successful()
+        .assert_error_output_contains(r#"trace_id=Some("0197d1b0-7e5c-7a1f-9c43-2b6f0e8d4a11")"#);
+    // Laravel Cloud's exceptions page doesn't support Laravel Rust yet, so its variable changes nothing...
+    app(false)
         .command("cloud:trace-id")
         .await
         .assert_successful()

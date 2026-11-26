@@ -13,12 +13,12 @@ use super::Section;
 /// | Field | Variable | Default |
 /// | --- | --- | --- |
 /// | `socket` | `LARAVEL_CLOUD_LOG_SOCKET` | `unix:///tmp/cloud-init.sock` |
-/// | `exceptions` | `LARAVEL_CLOUD_EXCEPTIONS`, as JSON | None |
 /// | `command_uuid` | `LARAVEL_CLOUD_COMMAND_UUID` | None |
 ///
 /// The [`laravel-cloud-socket`](super::logging::LogChannel::laravel_cloud_socket) log channel
 /// writes to the socket. With `exceptions` set, the application also sends each error it
-/// reports there.
+/// reports there. Laravel Cloud's exceptions page doesn't support Laravel Rust yet, so
+/// `LARAVEL_CLOUD_EXCEPTIONS` isn't read, and reported errors reach Laravel Cloud as log lines.
 #[derive(Debug, Clone, PartialEq, Eq, Section)]
 pub struct Cloud {
     /// The socket where Laravel Cloud receives log lines and events, such as
@@ -27,7 +27,6 @@ pub struct Cloud {
     pub socket: String,
     /// How the application reports errors to Laravel Cloud, or `None` to keep them out of
     /// Laravel Cloud's exceptions page.
-    #[env("LARAVEL_CLOUD_EXCEPTIONS")]
     pub exceptions: Option<Exceptions>,
     /// The ID of the command that Laravel Cloud runs, such as one from its Commands page, which
     /// ties the command's errors to its run.
@@ -96,12 +95,9 @@ mod tests {
 
     #[test]
     fn laravel_clouds_settings_replace_only_the_defaults_they_name() {
-        let env = Env::from_iter([(
-            "LARAVEL_CLOUD_EXCEPTIONS",
-            r#"{"capture_request_payload":true,"redact_headers":["X-Api-Key"]}"#,
-        )]);
-
-        let exceptions = Cloud::from_env(&env).exceptions.unwrap();
+        let exceptions: Exceptions = r#"{"capture_request_payload":true,"redact_headers":["X-Api-Key"]}"#
+            .parse()
+            .unwrap();
 
         assert!(exceptions.capture_request_payload);
         assert_eq!(exceptions.redact_headers, ["X-Api-Key"]);
@@ -113,8 +109,8 @@ mod tests {
     }
 
     #[test]
-    fn errors_go_to_laravel_cloud_only_when_it_says_how() {
-        let cloud = Cloud::from_env(&Env::default());
+    fn errors_stay_off_laravel_clouds_exceptions_page_until_it_supports_laravel_rust() {
+        let cloud = Cloud::from_env(&Env::from_iter([("LARAVEL_CLOUD_EXCEPTIONS", "{}")]));
 
         assert_eq!(cloud.exceptions, None);
         assert_eq!(cloud.socket, "unix:///tmp/cloud-init.sock");

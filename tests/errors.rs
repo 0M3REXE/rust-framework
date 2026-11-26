@@ -1510,10 +1510,8 @@ async fn errors_reach_laravel_cloud_with_their_request_instead_of_the_logs() {
     });
     let (lines, _guard) = crate::logging::Lines::capture();
     let app = Application::configure()
-        .replace_env(Env::from_iter([
-            ("LARAVEL_CLOUD_LOG_SOCKET", socket.as_str()),
-            ("LARAVEL_CLOUD_EXCEPTIONS", "{}"),
-        ]))
+        .replace_env(Env::from_iter([("LARAVEL_CLOUD_LOG_SOCKET", socket.as_str())]))
+        .with_config(|config, _| config.cloud.exceptions = Some(Default::default()))
         .with_routing(|routing, _| {
             routing.routes(|route: &mut Router| {
                 route.post("/orders/{order}", checkout);
