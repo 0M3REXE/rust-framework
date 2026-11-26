@@ -1,63 +1,36 @@
-# Laravel for Rust
+<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
 
-A full-stack Rust web framework inspired by Laravel. This repository holds the `laravel-rust` framework crate; new applications start from the [application skeleton](../rust).
+## About Laravel
 
-Laravel for Rust is built on [Axum](https://docs.rs/axum) and [Tokio](https://tokio.rs), giving it a fast, fully asynchronous foundation. On top of that foundation, Laravel provides routing, sessions, validation, models, queues, mail, notifications, broadcasting, and testing out of the box.
+> **Note:** This repository contains the core code of the Laravel for Rust framework. If you want to build an application using Laravel for Rust, visit the main [Laravel for Rust repository](https://github.com/laravel/rust).
 
-```rust
-use laravel::prelude::*;
+Laravel for Rust is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable, creative experience to be truly fulfilling. Laravel attempts to take the pain out of development by easing common tasks used in the majority of web projects, such as:
 
-pub fn routes(route: &mut Router) {
-    route.get("/", home);
-    route.post("/users", store);
-}
+- [Simple, fast routing engine](docs/routing.md).
+- [Powerful dependency injection container](docs/container.md).
+- Multiple back-ends for [session](docs/session.md) and [cache](docs/cache.md) storage.
+- Database agnostic [schema migrations](docs/migrations.md).
+- [Robust background job processing](docs/queues.md).
+- [Real-time event broadcasting](docs/broadcasting.md).
 
-async fn home() -> &'static str {
-    "Welcome to Laravel for Rust"
-}
+Laravel is accessible, yet powerful, providing tools needed for large, robust applications. A superb combination of simplicity, elegance, and innovation gives you a complete toolset required to build any application with which you are tasked.
 
-async fn store(request: Request) -> laravel::Result<Redirect> {
-    let name = request.string("name").or_abort(422)?;
-    // ...
+## Learning Laravel
 
-    Ok(Redirect::route(home, ()))
-}
-```
+Laravel for Rust has extensive and thorough [documentation](docs/documentation.md), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](docs/installation.md).
 
-```rust
-use laravel::Application;
-use laravel::testing::MakesHttpRequests;
-use serde_json::json;
+## Contributing
 
-#[laravel::test]
-async fn users_can_be_created(app: Application) {
-    app.post("/users")
-        .json(json!({ "name": "Taylor" }))
-        .await
-        .assert_redirect_to_route(home, ());
-}
-```
+Thank you for considering contributing to the Laravel for Rust framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
 
-## Documentation
+## Code of Conduct
 
-The [documentation](docs/installation.md) covers the framework from [installation](docs/installation.md) and [routing](docs/routing.md) to [models](docs/models.md), [Inertia](docs/inertia.md), [queues](docs/queues.md), and [testing](docs/testing.md).
+In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
 
-## Development
+## Security Vulnerabilities
 
-The framework is organized as a Cargo workspace so independent subsystems compile in parallel. Applications depend only on the root `laravel-rust` crate, which re-exports the internal crates in `crates/` and procedural macros in `macros/` under the `laravel::` namespace. Crate boundaries, feature forwarding, and internal module layering are enforced by `tests/workspace_layout.rs` and `tests/module_layers.rs`.
+Please review [our security policy](https://github.com/laravel/rust-framework/security/policy) on how to report security vulnerabilities.
 
-Run the test suite and linter from the repository root:
+## License
 
-```bash
-cargo test --workspace --all-features
-cargo test --no-default-features
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-```
-
-Integration tests that require an `Application` live in the root crate (`tests/` for public API tests and `src/tests/` for internal unit tests).
-
-Database integration tests against PostgreSQL and MySQL/MariaDB are ignored by default. To run them, point `LARAVEL_TEST_POSTGRES_URL` and `LARAVEL_TEST_MYSQL_URL` at dedicated, disposable databases (PostgreSQL cancellation tests require a non-TLS TCP endpoint):
-
-```bash
-cargo test --all-features --test integration database -- --include-ignored
-```
+The Laravel for Rust framework is open-sourced software licensed under the [MIT license](LICENSE.md).
