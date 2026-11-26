@@ -16,7 +16,6 @@ use super::AnyConnection;
 pub use self::compile::Sql;
 pub(crate) use self::compile::{Fragment, Parameters, render, search_language, sql_name};
 pub use self::execute::{IntoRows, IntoUpdates, MultipleRecordsFound, RecordNotFound};
-pub(crate) use self::expr::union_alias;
 pub use self::expr::{
     Condition, Direction, Expr, InOrderOfColumn, IntoColumn, IntoCondition, IntoExpr, IntoList, IntoSelections, Order,
     OrderColumn, Raw, Search, Selection, Source, Values, Vector, all, any, col, excluded, exists, expr, random, search,
@@ -329,17 +328,11 @@ impl Builder {
         let columns = columns.into_selections();
         // A subquery is a column added to a row, so the row keeps the columns `*` selected.
         if self.select.columns.is_empty() && columns.iter().any(|item| matches!(item.expr.0, ExprKind::Subquery(_))) {
-            let all = match &self.select.from.0 {
-                SourceKind::Table { alias: Some(alias), .. } | SourceKind::Subquery { alias, .. } => {
-                    format!("{alias}.*")
-                }
-                SourceKind::Table { name, alias: None } => match &name.schema {
-                    Some(schema) => format!("{schema}.{}.*", name.name),
-                    None => format!("{}.*", name.name),
-                },
-                SourceKind::Union { queries, .. } => format!("{}.*", union_alias(queries)),
-                SourceKind::Raw(_) => "*".into(),
-            };
+            let all = self
+                .select
+                .from
+                .qualifier()
+                .map_or_else(|| "*".into(), |table| format!("{table}.*"));
             self.select.columns.push(col(all).into());
         }
         self.select.columns.extend(columns);
