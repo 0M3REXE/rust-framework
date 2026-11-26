@@ -10,8 +10,6 @@ use tokio::time::Instant;
 use super::sqs::{Opened, Reserved, Sqs, SqsDriver, SqsJob, released_for};
 use super::{Driver, Failed, QueueSizes, Reservation, ReservedJob};
 use crate::config::queue::CloudQueue;
-use crate::context::Internals as _;
-use crate::error::ErrorInternals as _;
 use crate::{Error, Result};
 
 #[cfg(feature = "database")]
@@ -258,9 +256,6 @@ impl ReservedJob for CloudJob {
                 "exception_preview": preview(error).chars().take(1001).collect::<String>(),
                 "job_name": job_name,
                 "exception": describe(error),
-                "exception_id": crate::context::Context::current()
-                    .filter(|context| context.config().cloud.exceptions.is_some())
-                    .map(|_| error.report_id().to_string()),
             }))
             .await;
         self.finished("failed", failed_at).await;
