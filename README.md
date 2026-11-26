@@ -4,7 +4,7 @@
 
 > **Note:** This repository contains the core code of the Laravel for Rust framework. If you want to build an application using Laravel for Rust, visit the main [Laravel for Rust repository](https://github.com/laravel/rust).
 
-Laravel for Rust is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable, creative experience to be truly fulfilling. Laravel attempts to take the pain out of development by easing common tasks used in the majority of web projects, such as:
+Laravel for Rust is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
 
 - [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
 - Expressive [request validation](https://laravel.com/rust/docs/validation).
