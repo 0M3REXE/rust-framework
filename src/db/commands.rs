@@ -262,17 +262,17 @@ impl Status {
             .into_keys()
             .map(|name| {
                 let status = if latest.is_some_and(|latest| latest > name) {
-                    "Pending, out of order"
+                    "pending, out of order"
                 } else {
-                    "Pending"
+                    "pending"
                 };
                 (name, (String::new(), status))
             })
             .collect();
         for ran in &ran {
             let status = match rows.contains_key(ran.name.as_str()) {
-                true => "Ran",
-                false => "Ran, not registered",
+                true => "ran",
+                false => "ran, not registered",
             };
             rows.insert(&ran.name, (ran.batch.to_string(), status));
         }
@@ -285,7 +285,7 @@ impl Status {
         console.listing(
             vec!["Migration", "Batch", "Status"],
             rows.into_iter().map(|(name, (batch, status))| {
-                let tone = if status == "Ran" { Tone::Success } else { Tone::Warning };
+                let tone = if status == "ran" { Tone::Success } else { Tone::Warning };
                 vec![
                     Cell::new(name),
                     Cell::new(batch),
@@ -313,13 +313,13 @@ async fn create_missing_database(
     if !force {
         if console.no_interaction {
             return Err(crate::error::fail(format!(
-                "database `{}` doesn't exist on the `{}` connection; use `--force` to create it",
+                "database `{}` doesn't exist on connection `{}`; use `--force` to create it",
                 missing.name,
                 migrator.connection.name()
             )));
         }
         console.warn(format!(
-            "The database `{}` doesn't exist on the `{}` connection.",
+            "Database `{}` doesn't exist on connection `{}`.",
             missing.name,
             migrator.connection.name()
         ));
