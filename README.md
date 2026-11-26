@@ -6,22 +6,22 @@
 
 Laravel for Rust is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable, creative experience to be truly fulfilling. Laravel attempts to take the pain out of development by easing common tasks used in the majority of web projects, such as:
 
-- [Simple, fast routing engine](docs/routing.md).
-- [Powerful dependency injection container](docs/container.md).
-- Multiple back-ends for [session](docs/session.md) and [cache](docs/cache.md) storage.
-- Database agnostic [schema migrations](docs/migrations.md).
-- [Robust background job processing](docs/queues.md).
-- [Real-time event broadcasting](docs/broadcasting.md).
+- [Simple, fast routing engine](https://laravel.com/rust/docs/routing).
+- Expressive [request validation](https://laravel.com/rust/docs/validation).
+- Multiple back-ends for [session](https://laravel.com/rust/docs/session) and [cache](https://laravel.com/rust/docs/cache) storage.
+- Expressive, intuitive [database ORM](https://laravel.com/rust/docs/models).
+- Database agnostic [schema migrations](https://laravel.com/rust/docs/migrations).
+- [Robust background job processing](https://laravel.com/rust/docs/queues).
+- [Concurrent task management](https://laravel.com/rust/docs/tasks).
+- [Durable, fault-tolerant workflows](https://laravel.com/rust/docs/workflows).
+- [Real-time event broadcasting](https://laravel.com/rust/docs/broadcasting).
+- Modern full-stack frontend integration with [Inertia](https://laravel.com/rust/docs/inertia).
 
 Laravel is accessible, yet powerful, providing tools needed for large, robust applications. A superb combination of simplicity, elegance, and innovation gives you a complete toolset required to build any application with which you are tasked.
 
 ## Learning Laravel
 
-Laravel for Rust has extensive and thorough [documentation](docs/documentation.md), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](docs/installation.md).
-
-## Contributing
-
-Thank you for considering contributing to the Laravel for Rust framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Laravel for Rust has extensive and thorough [documentation](https://laravel.com/rust/docs), making it a breeze to get started with the framework. If you're new to Laravel for Rust, start with the [installation guide](https://laravel.com/rust/docs/installation).
 
 ## Code of Conduct
 
