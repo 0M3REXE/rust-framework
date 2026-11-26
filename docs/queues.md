@@ -1190,7 +1190,7 @@ laravel queue:work --queue=high,default
 
 Before exiting, the worker finishes any jobs currently in flight.
 
-Each worker also runs your application's [ticks](tasks.md#ticks), as the server does. If a tick only makes sense in the server, such as one that flushes counters that requests buffer, limit it with `when(|host| host.is_server())`.
+Queue workers also run your application's [ticks](tasks.md#ticks) alongside the HTTP server. If a tick only applies to web requests (such as flushing counters buffered by HTTP handlers), restrict it with `.when(|host| host.is_server())`.
 
 <a name="worker-concurrency"></a>
 ### Worker concurrency

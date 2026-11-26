@@ -227,7 +227,7 @@ Ticks run in the HTTP server (`serve`) and in every [queue worker](queues.md#run
 <a name="choosing-where-ticks-run"></a>
 ### Choosing where ticks run
 
-Some ticks only make sense in one kind of process. For example, only requests add to buffered view counts, so a queue worker has nothing to flush. A tick's `when` closure receives the process's `Host`, and Laravel runs the tick only when the closure returns `true`. The closure runs before each tick, so it may also check a config value:
+Some ticks only apply to a specific type of process. For example, if only HTTP requests increment your buffered view counts, queue workers have nothing to flush. Pass a closure to `when` to inspect the current `Host` and return `true` when the tick should run (Laravel evaluates the closure before each tick, so you may also check configuration values):
 
 ```rust
 use laravel::foundation::Host;
@@ -252,9 +252,9 @@ Application::configure()
     })
 ```
 
-`Host::Server` is the HTTP server, and `Host::Worker` is a queue worker, with the connection and queues it processes. Your own long-running commands may run ticks too, by adding the `with_ticks` option to [`#[command]`](console.md), as in `#[command("feeds:watch", with_ticks)]`. Laravel gives those ticks `Host::Command` with the command's name.
+`Host::Server` represents the HTTP server, while `Host::Worker` represents a queue worker and carries the connection and queue names it processes. To run ticks inside your own [long-running console commands](console.md#long-running-commands), add `with_ticks` to `#[command]` (such as `#[command("feeds:watch", long_running, with_ticks)]`), which sets the host to `Host::Command` containing the command's name.
 
-You may also check the host anywhere else in your application, such as in a job or a service, with `foundation::host`. It returns `None` in one-off console commands and in tests:
+You may also inspect the current process host anywhere in your application, such as inside a job or service, by calling `foundation::host()`. It returns `None` in one-off console commands and tests:
 
 ```rust
 use laravel::foundation;
@@ -265,12 +265,12 @@ if foundation::host().is_some_and(|host| host.is_worker()) {
 ```
 
 > [!NOTE]
-> Every server process and every queue worker runs every tick its `when` closure allows. For work that should run once across your entire fleet or at a specific time of day, use the [scheduler](scheduling.md) instead.
+> Every server process and queue worker runs its matching ticks independently. For work that should run once across your entire fleet or at a specific time of day, use the [scheduler](scheduling.md) instead.
 
 <a name="testing-ticks"></a>
 ### Testing ticks
 
-Tests do not run ticks on a timer. To execute a named tick inside a test, call `app.tick` and assert on its effects. `app.tick` runs the tick without checking its `when` closure:
+Tests do not run ticks on a timer. To execute a named tick inside a test, call `app.tick` (which invokes the tick directly without evaluating its `when` closure) and assert on its effects:
 
 ```rust
 use laravel::testing::prelude::*;
