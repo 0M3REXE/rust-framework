@@ -207,7 +207,7 @@ During local development, you may want to rebuild your database from scratch. Th
 laravel migrate:fresh
 ```
 
-`migrate:fresh` drops all tables in the database, including tables created outside Laravel migrations, so avoid running it against a database shared with another application. On PostgreSQL, it also drops the functions, procedures, types such as enums, domains, and sequences in the schemas on your search path. Extensions you've installed, such as `citext`, stay, along with the types and functions they provide.
+`migrate:fresh` drops all tables in the database, including tables created outside Laravel migrations, so avoid running it against a database shared with another application. On PostgreSQL, it also drops functions, procedures, custom types (including enums), domains, and sequences in the schemas on your search path while leaving installed extensions (such as `citext`) and their objects intact.
 
 To seed the database immediately after rebuilding it, pass `--seed` to run your [default seeder](seeding.md), or pass `--seeder=posts` to run a specific seeder:
 
@@ -288,7 +288,7 @@ The path is relative to the package's `Cargo.toml`, and the package needs a `bui
 <a name="squashing-migrations"></a>
 ## Squashing migrations
 
-As you build your application, you may accumulate more and more migrations over time. This can lead to your `database/migrations` directory holding hundreds of migrations, and every new database, including each of your test databases, runs all of them. If you'd like, you may "squash" your migrations into a single SQL file. To get started, run the `schema:dump` command:
+As you build your application, you may accumulate more and more migrations over time. This can lead to your `database/migrations` directory holding hundreds of migrations, which every new database (including your test databases) has to run. If you'd like, you may "squash" your migrations into a single SQL file. To get started, run the `schema:dump` command:
 
 ```shell
 laravel schema:dump
@@ -297,22 +297,17 @@ laravel schema:dump
 laravel schema:dump --prune
 ```
 
-When you run this command, Laravel writes a schema file to your application's `database/schema` directory, named after the database connection, such as `database/schema/postgres-schema.sql`. The file holds your database's tables, indexes, and other objects, followed by the rows of its `migrations` table. Pass `--without-migration-data` to leave out those rows, or `--path` to write the file somewhere else.
+When you run this command, Laravel writes a schema file to your application's `database/schema` directory named after the database connection, such as `database/schema/postgres-schema.sql`. The file contains your database's tables, indexes, and other objects, followed by the recorded rows from your `migrations` table. Pass `--path` to write the file to a different location, or `--without-migration-data` if you only want the schema without the `migrations` table rows.
 
-`--prune` deletes the `.rs` files in `database/migrations` but keeps the directory itself. It adds a `.gitkeep` file so Git keeps the empty directory, `migrations!` still compiles, and new migrations have a place to go. It leaves your packages' migrations alone. The command reports where it wrote the dump and how many migrations it deleted:
+Passing `--prune` deletes the `.rs` migration files in `database/migrations` while leaving package migrations untouched.
 
-```text
-◆ Database schema dumped to `database/schema/postgres-schema.sql`.
-◆ 42 migrations pruned.
-```
-
-Now, when you migrate a database and no migration has run on it yet, Laravel first runs the SQL statements in the schema file of the connection you're using. After that, Laravel runs any remaining migrations that weren't part of the schema dump. `migrate:fresh` does the same after it drops your tables. You may pass `--schema-path` to load a different file, or `--schema-only` to load the schema file without running any migrations:
+When you migrate a database with no recorded migrations yet, Laravel first executes the SQL statements in your connection's schema file and then runs any remaining migrations added since the dump. `migrate:fresh` does the same after dropping your tables. You may pass `--schema-path` to load a different file, or `--schema-only` to load the schema without running pending migrations:
 
 ```shell
 laravel migrate:fresh --schema-path=database/schema/archive-schema.sql
 ```
 
-New applications compile the schema files into the binary, as they do migrations, so a server that has only your binary can still build a new database after you prune. The dumps are registered next to your migrations in `src/app.rs`, and `build.rs` watches the directory, so adding the first dump rebuilds your application:
+New applications embed `database/schema` into the compiled binary alongside your migrations so a server running only your binary can still build a new database after pruning. Both directories are registered in `src/app.rs` and watched in `build.rs`:
 
 ```rust
 // src/app.rs
@@ -330,19 +325,19 @@ fn main() {
 }
 ```
 
-If a connection has no schema file compiled in, Laravel reads `database/schema/<connection>-schema.sql` from disk instead.
+If no embedded schema file exists for a connection, Laravel reads `database/schema/<connection>-schema.sql` from disk instead.
 
-If your application's tests use a different database connection than the one you use during local development, dump a schema file for that connection too, so your tests can build their database from it. You may want to do this after dumping the connection you use locally:
+If your application's tests use a different database connection than local development, dump a schema file for that connection too so your tests can build their database from it:
 
 ```shell
 laravel schema:dump
 laravel schema:dump --database=testing --prune
 ```
 
-You should commit your schema files to source control, so other developers on your team can quickly create your application's initial database structure.
+You should commit your schema files to source control so other developers on your team can quickly create your application's initial database structure.
 
 > [!WARNING]
-> Migration squashing is available for PostgreSQL, MySQL, MariaDB, and SQLite, and uses the database's command-line client: `pg_dump` and `psql` for PostgreSQL, `mysqldump` and `mysql` for MySQL and MariaDB, and `sqlite3` for SQLite. Install the client on every machine that dumps or loads a schema, including the one that runs your tests. Tests on an in-memory SQLite database load the schema file without one.
+> Migration squashing supports PostgreSQL, MySQL, MariaDB, and SQLite, and uses the database's command-line client (`pg_dump` and `psql`, `mysqldump` and `mysql`, or `sqlite3`). Install the client on any machine that dumps or loads a schema, including CI and production servers. In-memory SQLite test databases load the schema file directly without the client.
 
 <a name="testing"></a>
 ## Testing
