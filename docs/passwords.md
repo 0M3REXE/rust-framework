@@ -130,7 +130,7 @@ pub async fn reset_password(
 ) -> laravel::Result<Redirect> {
     passwords.reset(&form.email, &form.token, &form.password).await?;
 
-    Ok(Redirect::route(auth::show_login, ()).with("status", "Your password has been reset."))
+    Ok(redirect!(auth::show_login).with("status", "Your password has been reset."))
 }
 ```
 
@@ -156,7 +156,7 @@ pub async fn reset_password(
 
     auth.login(&user).await?;
 
-    Ok(Redirect::route(dashboard::show, ()))
+    Ok(redirect!(dashboard::show))
 }
 ```
 
@@ -206,10 +206,7 @@ pub async fn send_reset_link(
 ) -> laravel::Result<Redirect> {
     passwords
         .send_reset_link_with(&form.email, async |user, token| {
-            let url = laravel::url::route(
-                show_reset_password,
-                [("token", &token), ("email", &form.email)],
-            )?;
+            let url = route!(show_reset_password, token = &token, email = &form.email)?;
 
             mail::to(&user).queue(ResetYourPassword { name: user.name.clone(), url }).await
         })
@@ -256,7 +253,7 @@ async fn users_can_reset_their_password(app: Application) -> laravel::Result<()>
             ("password_confirmation", "new-password"),
         ])
         .await
-        .assert_redirect_to_route(auth::show_login, ());
+        .assert_redirect_to(route!(auth::show_login)?);
 
     Ok(())
 }

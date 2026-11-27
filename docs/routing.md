@@ -321,32 +321,30 @@ pub async fn index(post: Post, Params(params): Params<CommentParams>) -> String 
 <a name="routes-are-identified-by-their-handlers"></a>
 ## Linking to routes
 
-You link to a route by its handler, the function you registered it with. In a handler or middleware, pass the handler and its parameters to `url::route` or `Redirect::route`:
+You link to a route by its handler, the function you registered it with. In a handler or middleware, pass the handler and any parameters to `route!` or `redirect!` (both are in the [prelude](prelude.md)):
 
 ```rust
-use laravel::url;
+let url = route!(users::show, 1)?; // http://localhost/users/1
 
-let url = url::route(users::show, 1)?; // http://localhost/users/1
-
-let redirect = Redirect::route(users::show, 1);
+let response = redirect!(users::show, 1);
 ```
 
 You may pass a model in place of its ID. Laravel fills the parameter with the model's route key, which is its ID unless you've [customized the key](models.md#customizing-the-key):
 
 ```rust
-let url = url::route(posts::show, &post)?; // http://localhost/posts/42
+let url = route!(posts::show, &post)?; // http://localhost/posts/42
 
-let redirect = Redirect::route(posts::show, &post);
+let response = redirect!(posts::show, &post);
 ```
 
-For a route with several parameters, pass them as a tuple, in the order the URI names them. Models work inside the tuple too:
+For a route with several parameters, pass them in the order the URI names them, or pass them by name with `key = value`:
 
 ```rust
 // http://localhost/posts/42/comments/7
-let url = url::route(comments::show, (&post, &comment))?;
+let url = route!(comments::show, &post, &comment)?;
 ```
 
-Because your links point at handlers rather than URIs, you may change a route's URI without touching any code that links to it. If you rename or remove a handler, the compiler shows you every `url::route` and `Redirect::route` call that still uses it.
+Because your links point at handlers rather than URIs, you may change a route's URI without touching any code that links to it. If you rename or remove a handler, the compiler shows you every `route!` and `redirect!` call that still uses it.
 
 If you need to generate a URL in a [template](templates.md#urls), pass `route` the handler's path, written the way `route:list` prints it, followed by the route's parameters:
 
@@ -441,7 +439,7 @@ Routes with a domain take precedence over routes without one. Among routes with 
 When you link to a route on one of these domains, pass the domain's parameters first, then the path's:
 
 ```rust
-let url = url::route(users::show, ("acme", 42))?; // http://acme.example.com/users/42
+let url = route!(users::show, "acme", 42)?; // http://acme.example.com/users/42
 ```
 
 To learn more, check out the URL generation guide's section on [domain parameters](urls.md#domain-parameters).
@@ -504,7 +502,7 @@ pub async fn show(photo: Photo) -> String {
 ```
 
 ```rust
-let url = url::route(photos::show, &photo)?; // http://localhost/photos/42
+let url = route!(photos::show, &photo)?; // http://localhost/photos/42
 ```
 
 The resource's name comes from the module's name, with underscores written as dashes, so `blog_posts` routes `/blog-posts/{blog_post}`. The parameter is the singular of the name, so `photos` has `{photo}` and `categories` has `{category}`.

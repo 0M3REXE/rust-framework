@@ -534,7 +534,7 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let post = create!(Post { user: &user, ..input }).await?;
 
-    Ok(Redirect::route(posts::show, &post))
+    Ok(redirect!(posts::show, &post))
 }
 ```
 

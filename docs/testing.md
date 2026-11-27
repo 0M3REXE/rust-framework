@@ -438,17 +438,17 @@ Verify redirect responses and their target URLs or routes:
 app.post("/posts")
     .form([("title", "Hello")])
     .await
-    .assert_redirect_to("/posts");
+    .assert_redirect_to(route!(posts::index)?);
 
 app.post("/orders")
     .form([("plan", "pro")])
     .await
-    .assert_redirect_to_route(orders::show, [("order", order.id)]);
+    .assert_redirect_to(route!(orders::show, &order)?);
 
 app.post("/invitations")
     .form([("email", "abigail@laravel.com")])
     .await
-    .assert_redirect_to_signed_route(invitations::accept, [("invitation", invitation.id)]);
+    .assert_redirect_to_signed_route(invitations::accept, &invitation);
 ```
 
 | Method | Asserts |

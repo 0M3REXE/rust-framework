@@ -96,13 +96,13 @@ fn sms(&self, _user: &User) -> sms::Message {
 
 ```rust
 use laravel::notification;
+use laravel::prelude::*;
 use laravel::slack::{Button, Message, Section};
-use laravel::url;
 
 #[notification]
 impl InvoicePaid {
     fn slack(&self, _team: &Team) -> laravel::Result<Message> {
-        let url = url::route(invoices::show, [("invoice", self.invoice.id)])?;
+        let url = route!(invoices::show, &self.invoice)?;
         let amount = format!("${:.2}", self.invoice.total as f64 / 100.0);
 
         Ok(Message::new(format!("Invoice #{} is paid", self.invoice.id))

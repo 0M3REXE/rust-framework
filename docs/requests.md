@@ -49,7 +49,7 @@ pub struct NewUser {
 pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
     // Store the user...
 
-    Redirect::route(users::index, ())
+    redirect!(users::index)
 }
 ```
 
@@ -68,7 +68,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 
     // Store the user...
 
-    Ok(Redirect::route(users::index, ()))
+    Ok(redirect!(users::index))
 }
 ```
 
@@ -80,7 +80,7 @@ use laravel::prelude::*;
 pub async fn update(Params(id): Params<u64>, request: Request) -> laravel::Result<Redirect> {
     // Update the user with the given ID...
 
-    Ok(Redirect::route(users::index, ()))
+    Ok(redirect!(users::index))
 }
 ```
 
@@ -336,7 +336,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 
     // Store the user...
 
-    Ok(Redirect::route(users::index, ()))
+    Ok(redirect!(users::index))
 }
 ```
 

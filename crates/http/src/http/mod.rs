@@ -44,6 +44,8 @@ pub use self::status::IntoStatusCode;
 pub use self::streamed::{ClientGone, JsonStream, Sender, Streamed};
 pub use self::success::{Created, NoContent};
 pub use self::upload::{PendingStore, UploadedFile};
+#[doc(inline)]
+pub use crate::__redirect as redirect;
 /// Turn an async function into middleware.
 ///
 /// The function takes `request: Request` and `next: Next`. It returns a `Response`, or a

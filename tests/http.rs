@@ -800,3 +800,75 @@ async fn the_timeout_closest_to_the_route_wins() {
     app.get("/api/group").await.assert_ok().assert_see("done");
     app.get("/api/group-route").await.assert_status(503);
 }
+
+#[tokio::test]
+async fn route_and_redirect_macros_support_zero_positional_and_named_parameters() {
+    use laravel::prelude::{redirect, route};
+
+    async fn index() -> &'static str {
+        "index"
+    }
+
+    async fn show(Params(id): Params<u64>) -> String {
+        format!("post:{id}")
+    }
+
+    async fn comment(Params((post, comment)): Params<(u64, u64)>) -> String {
+        format!("post:{post}:comment:{comment}")
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|r: &mut Router| {
+                r.get("/posts", index);
+                r.get("/posts/{post}", show);
+                r.get("/posts/{post}/comments/{comment}", comment);
+                r.post("/go/index", || async { redirect!(index) });
+                r.post("/go/post", || async { redirect!(show, 42).with_fragment("top") });
+                r.post("/go/comment", || async { redirect!(comment, 42, 7) });
+                r.post("/go/named", || async {
+                    redirect!(show, post = 42, tab = "comments", "utm-source" = "news")
+                });
+                r.post("/go/raw-ident", || async { redirect!(index, r#type = "featured",) });
+            });
+        })
+        .create();
+
+    app.scope(async || {
+        assert_eq!(route!(index)?, "http://localhost/posts");
+        assert_eq!(route!(index,)?, "http://localhost/posts");
+        assert_eq!(route!(show, 42)?, "http://localhost/posts/42");
+        assert_eq!(route!(comment, 42, 7)?, "http://localhost/posts/42/comments/7");
+        assert_eq!(
+            route!(show, post = 42, tab = "comments", "utm-source" = "news")?,
+            "http://localhost/posts/42?tab=comments&utm-source=news"
+        );
+        assert_eq!(
+            route!(index, page = 2, r#type = "draft")?,
+            "http://localhost/posts?page=2&type=draft"
+        );
+
+        app.get(route!(show, 42)?).await.assert_ok().assert_see("post:42");
+        app.post("/go/index").await.assert_redirect_to(route!(index)?);
+        app.post("/go/post")
+            .await
+            .assert_redirect_to(format!("{}#top", route!(show, 42)?));
+        app.post("/go/comment")
+            .await
+            .assert_redirect_to(route!(comment, 42, 7)?);
+        app.post("/go/named").await.assert_redirect_to(route!(
+            show,
+            post = 42,
+            tab = "comments",
+            "utm-source" = "news"
+        )?);
+        app.post("/go/raw-ident")
+            .await
+            .assert_redirect_to(route!(index, r#type = "featured")?);
+
+        Ok::<_, laravel::Error>(())
+    })
+    .await
+    .unwrap();
+}

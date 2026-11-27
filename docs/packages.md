@@ -281,7 +281,7 @@ pub async fn inspire(quotes: Inject<Quotes>) -> String {
 }
 ```
 
-Make your route handlers `pub`. Because [routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), applications link to package routes via the handler path, such as `laravel::url::route(example_package::inspire, ())`.
+Make your route handlers `pub`. Because [routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), applications link to package routes via the handler path, such as `route!(example_package::inspire)?`.
 
 <a name="middleware"></a>
 ## Middleware

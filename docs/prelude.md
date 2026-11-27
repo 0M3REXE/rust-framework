@@ -33,6 +33,7 @@ The prelude includes the types most handlers and route files use:
 - `Router` and `Params` for your routes
 - `Session`, `Inject`, and `Application`
 - `Valid` for [validated input](validation.md#validation-quickstart), and `Authenticated` for [the logged-in user](authentication.md#retrieving-the-logged-in-user)
+- The `route!` and `redirect!` macros for [route URLs](urls.md#urls-for-routes) and [redirects](responses.md#redirecting-to-routes)
 - The `view` function and `data!` macro for [views](views.md)
 
 It also adds methods to types you already use:

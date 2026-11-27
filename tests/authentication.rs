@@ -1583,7 +1583,7 @@ async fn guests_who_open_a_verification_link_log_in_and_come_back_to_it() {
         .with_cookies_from(&guest)
         .form(json!({ "email": "taylor@example.com", "password": "secret-password" }))
         .await;
-    response.assert_redirect_to(&format!("http://localhost{link}"));
+    response.assert_redirect_to(format!("http://localhost{link}"));
 
     app.get(&link)
         .with_cookies_from(&response)

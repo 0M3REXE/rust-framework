@@ -205,14 +205,14 @@ pub struct OrderShipped {
 }
 ```
 
-When a mailable needs computed fields (such as a route URL or a formatted total), define a constructor on the struct so callers do not have to build those values every time they send the email. Because you construct the mailable inside your handler or job, the constructor has access to `url::route`, `laravel::config()`, and the current request context:
+When a mailable needs computed fields (such as a route URL or a formatted total), define a constructor on the struct so callers do not have to build those values every time they send the email. Because you construct the mailable inside your handler or job, the constructor has access to `route!`, `laravel::config()`, and the current request context:
 
 ```rust
-use laravel::url;
+use laravel::prelude::*;
 
 impl OrderShipped {
     pub fn new(order: Order) -> laravel::Result<Self> {
-        let url = url::route(orders::show, [("order", order.id)])?;
+        let url = route!(orders::show, &order)?;
 
         Ok(Self { order, url })
     }
@@ -241,7 +241,7 @@ For tags, headers, or a message that changes with its data, implement `Mailable`
 
 ```rust
 use laravel::mail::{Mailable, Message};
-use laravel::url;
+use laravel::prelude::*;
 use laravel::view::{data, view};
 
 pub struct OrderShipped {
@@ -250,7 +250,7 @@ pub struct OrderShipped {
 
 impl Mailable for OrderShipped {
     fn build(&self) -> laravel::Result<Message> {
-        let url = url::route(orders::show, [("order", self.order.id)])?;
+        let url = route!(orders::show, &self.order)?;
 
         Ok(Message::new()
             .subject(format!("Order #{} has shipped", self.order.id))

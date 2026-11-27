@@ -49,7 +49,7 @@ pub async fn show(post: Post) -> Page {
 pub async fn store(Valid(input): Valid<NewPost>) -> laravel::Result<Redirect> {
     let post = create!(Post { ..input }).await?;
 
-    Ok(Redirect::route(show, &post))
+    Ok(redirect!(show, &post))
 }
 ```
 
@@ -83,7 +83,7 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-Since each route is identified by its handler, you link to a route by naming its handler. For example, `laravel::url::route(posts::show, &post)` returns the post's URL, such as `http://example.com/posts/42`. To learn more, check out the routing guide's section on [linking to routes](routing.md#routes-are-identified-by-their-handlers).
+Since each route is identified by its handler, you link to a route by naming its handler. For example, `route!(posts::show, &post)?` returns the post's URL, such as `http://example.com/posts/42`. To learn more, check out the routing guide's section on [linking to routes](routing.md#routes-are-identified-by-their-handlers).
 
 Some handlers should only run for certain users, such as a handler that creates posts, which only logged-in users should reach. To check the request before the handler runs, attach a [middleware](middleware.md) to the handler's route. For example, `Authenticate` redirects guests to your login page:
 

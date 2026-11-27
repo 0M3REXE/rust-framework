@@ -775,11 +775,11 @@ pub async fn show(post: Post) -> Page {
 
 Laravel matches the parameter against the model's primary key or configured `route_key`. A missing record or an unparseable value, such as `/posts/hello` for an `i64` key, returns a `404` response automatically.
 
-You may also pass a model directly to `url::route` and `Redirect::route` in place of its raw key:
+You may also pass a model directly to `route!` and `redirect!` in place of its raw key:
 
 ```rust
 // "/posts/42", or "/posts/hello-world" with route_key = "slug"
-Ok(Redirect::route(posts::show, &post))
+Ok(redirect!(posts::show, &post))
 ```
 
 When a route binds two parameters of the same model type, such as `/users/{user}/friends/{friend}`, extract one as `user: User` and resolve the other with `request.model::<User>("friend").await?`.
@@ -800,8 +800,8 @@ Laravel parses the route segment using that column's Rust type, which must be te
 URL generation respects each route's parameter syntax automatically, so passing the same `Post` generates the right URL for both routes:
 
 ```rust
-url::route(blog::show, &post)?;         // "http://localhost/blog/hello-world"
-url::route(admin::posts::show, &post)?; // "http://localhost/admin/posts/42"
+route!(blog::show, &post)?;         // "http://localhost/blog/hello-world"
+route!(admin::posts::show, &post)?; // "http://localhost/admin/posts/42"
 ```
 
 If every route should bind a model by the same column, set `route_key` on `#[model]` instead as shown in [Table and column names](#table-and-column-names).
@@ -881,7 +881,7 @@ use crate::models::{Post, User};
 pub async fn store(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
     let post = create!(Post { title: "My first post", user: &user }).await?;
 
-    Ok(Redirect::route(posts::show, &post))
+    Ok(redirect!(posts::show, &post))
 }
 ```
 
@@ -917,7 +917,7 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let post = create!(Post { user: &user, ..input }).await?;
 
-    Ok(Redirect::route(posts::show, &post))
+    Ok(redirect!(posts::show, &post))
 }
 ```
 
@@ -952,7 +952,7 @@ pub async fn store(
 
     post.tags().attach(&input.tag_ids).await?;
 
-    Ok(Redirect::route(posts::show, &post))
+    Ok(redirect!(posts::show, &post))
 }
 ```
 
@@ -1024,7 +1024,7 @@ pub async fn store(
 
     let post = create.await?;
 
-    Ok(Redirect::route(posts::show, &post))
+    Ok(redirect!(posts::show, &post))
 }
 ```
 
@@ -1177,7 +1177,7 @@ pub async fn duplicate(flight: Flight) -> laravel::Result<Redirect> {
     })
     .await?;
 
-    Ok(Redirect::route(flights::show, &copy))
+    Ok(redirect!(flights::show, &copy))
 }
 ```
 
@@ -1205,7 +1205,7 @@ pub async fn update(
 ) -> laravel::Result<Redirect> {
     update!(post { published_at: laravel::now(), ..input }).await?;
 
-    Ok(Redirect::route(posts::show, &post))
+    Ok(redirect!(posts::show, &post))
 }
 ```
 

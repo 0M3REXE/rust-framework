@@ -32,62 +32,64 @@ APP_URL=https://example.com
 <a name="urls-for-routes"></a>
 ## URLs for routes
 
-You may generate a URL to any of your application's routes by passing its handler function to `url::route`. Because links reference the handler directly, every generated URL updates automatically if you change the route's URI, and renaming or removing a handler produces a compile-time error instead of a broken link.
+You may generate a URL to any of your application's routes by passing its handler function to `route!` (available in the [prelude](prelude.md)). Because links reference the handler directly, every generated URL updates automatically if you change the route's URI, and renaming or removing a handler produces a compile-time error instead of a broken link.
 
 For example, given a route registered as `route.get("/users/{user}", users::show)`, you may generate the URL for user `1` like this:
 
 ```rust
-use laravel::url;
+use laravel::prelude::*;
 
-let url = url::route(users::show, 1)?; // "http://example.com/users/1"
+let url = route!(users::show, 1)?; // "http://example.com/users/1"
 ```
 
-`url::route` returns a `laravel::Result` because the handler might not be registered on a route, or a required parameter might be missing. In a handler, `?` turns that failure into an [error](errors.md) response.
+`route!` returns a `laravel::Result` because the handler might not be registered on a route, or a required parameter might be missing. In a handler, `?` turns that failure into an [error](errors.md) response. When you need a function rather than a macro, such as inside generic code, call `url::route(handler, params)` directly.
 
-In a template, pass the handler's path as a string instead, such as `{{ route("users::show", user) }}`. To learn more about generating links in views, check out the templates guide's section on [URLs](templates.md#urls). If you'd like to redirect the user to a route from a handler, return [`Redirect::route`](responses.md#redirecting-to-routes), which accepts the same parameters.
+In a template, pass the handler's path as a string instead, such as `{{ route("users::show", user) }}`. To learn more about generating links in views, check out the templates guide's section on [URLs](templates.md#urls). If you'd like to redirect the user to a route from a handler, return [`redirect!`](responses.md#redirecting-to-routes), which accepts the same parameters.
 
 <a name="route-parameters"></a>
 ### Route parameters
 
-Positional parameters fill the route's `{placeholders}` in order. Pass `()` when the route has no parameters, a single value for one parameter, or a tuple for multiple parameters:
+When a route has no parameters, pass its handler alone. For routes with `{placeholders}`, pass positional arguments in order:
 
 ```rust
-url::route(home::show, ())?;         // "http://example.com"
-url::route(users::show, 1)?;         // "http://example.com/users/1"
-url::route(comments::show, (1, 2))?; // "http://example.com/posts/1/comments/2"
+route!(home::show)?;           // "http://example.com"
+route!(users::show, 1)?;       // "http://example.com/users/1"
+route!(comments::show, 1, 2)?; // "http://example.com/posts/1/comments/2"
 ```
 
-You may also pass parameters by name as key-value pairs. Any named parameter that doesn't match a route placeholder is appended to the URL's query string:
+You may also pass parameters by name with `key = value`. Named parameters may mix models, numbers, and strings in the same call, and any named parameter that doesn't match a route placeholder is appended to the URL's query string:
 
 ```rust
 // "http://example.com/users?page=2"
-url::route(users::index, [("page", 2)])?;
+route!(users::index, page = 2)?;
 
 // "http://example.com/users/1?tab=posts"
-url::route(users::show, [("user", "1"), ("tab", "posts")])?;
+route!(users::show, user = 1, tab = "posts")?;
 ```
 
-To omit trailing [optional parameters](routing.md#optional-parameters), leave them out or pass `None`. Passing `None` lets you forward `Option` values that your handler received directly to `url::route`. For a route at `/archive/{year?}/{month?}`:
+For query parameter names that aren't Rust identifiers, quote the key, such as `route!(users::index, "utm-source" = "newsletter")?`.
+
+To omit trailing [optional parameters](routing.md#optional-parameters), leave them out or pass `None`. Passing `None` lets you forward `Option` values that your handler received directly to `route!`. For a route at `/archive/{year?}/{month?}`:
 
 ```rust
-url::route(archive::show, ())?;                 // "http://example.com/archive"
-url::route(archive::show, (2026, 10))?;         // "http://example.com/archive/2026/10"
-url::route(archive::show, (2026, None::<u8>))?; // "http://example.com/archive/2026"
+route!(archive::show)?;                 // "http://example.com/archive"
+route!(archive::show, 2026, 10)?;       // "http://example.com/archive/2026/10"
+route!(archive::show, 2026, None::<u8>)?; // "http://example.com/archive/2026"
 ```
 
 <a name="domain-parameters"></a>
 ### Domain parameters
 
-When a route is defined inside a [domain group](routing.md#domain-routing), `url::route` builds the URL's host from that domain. You must always pass the domain's parameters explicitly, because Laravel never infers them from the current request. Positional parameters fill the domain placeholders first, followed by the path placeholders.
+When a route is defined inside a [domain group](routing.md#domain-routing), `route!` builds the URL's host from that domain. You must always pass the domain's parameters explicitly, because Laravel never infers them from the current request. Positional parameters fill the domain placeholders first, followed by the path placeholders.
 
 For example, given a route at `/users/{user}` inside a `{account}.example.com` group:
 
 ```rust
 // "http://acme.example.com/users/42"
-url::route(users::show, ("acme", 42))?;
+route!(users::show, "acme", 42)?;
 
 // "http://acme.example.com/users/42"
-url::route(users::show, [("account", "acme"), ("user", "42")])?;
+route!(users::show, account = "acme", user = 42)?;
 ```
 
 <a name="models-and-your-own-types"></a>
@@ -99,7 +101,6 @@ For example, this API handler returns a post along with the URL to its comments:
 
 ```rust
 use laravel::prelude::*;
-use laravel::url;
 use serde_json::{Value, json};
 
 use crate::models::Post;
@@ -108,7 +109,7 @@ pub async fn show(post: Post) -> laravel::Result<Json<Value>> {
     Ok(Json(json!({
         "title": post.title,
         // "http://example.com/posts/42/comments"
-        "comments_url": url::route(comments::index, &post)?,
+        "comments_url": route!(comments::index, &post)?,
     })))
 }
 ```
@@ -116,7 +117,8 @@ pub async fn show(post: Post) -> laravel::Result<Json<Value>> {
 Strings, integers, UUIDs, and ULIDs all work as route parameters out of the box. If you'd like to pass a custom type of your own, such as an enum, implement the `RouteParam` trait:
 
 ```rust
-use laravel::url::{self, RouteParam};
+use laravel::prelude::*;
+use laravel::url::RouteParam;
 
 pub enum Category {
     Engineering,
@@ -136,7 +138,7 @@ impl RouteParam for Category {
 }
 
 // "http://example.com/articles/engineering"
-let url = url::route(articles::by_category, Category::Engineering)?;
+let url = route!(articles::by_category, Category::Engineering)?;
 ```
 
 <a name="urls-for-paths"></a>

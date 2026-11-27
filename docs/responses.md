@@ -178,15 +178,13 @@ pub async fn destroy(post: Post) -> laravel::Result<NoContent> {
 If you'd also like to tell the client where the new resource lives, attach a `Location` header with its URL. Calling `with_header` on `Created` turns it into a `Response`, so the handler returns `laravel::Result<Response>`:
 
 ```rust
-use laravel::url;
-
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewPost>,
 ) -> laravel::Result<Response> {
     let post = create!(Post { user: &user, ..input }).await?;
 
-    let location = url::route(posts::show, &post)?;
+    let location = route!(posts::show, &post)?;
 
     Ok(Created(post).with_header("location", location))
 }
@@ -292,7 +290,7 @@ You don't need to redirect back yourself when a submitted form is invalid. [Vali
 <a name="redirecting-to-routes"></a>
 ### Redirecting to routes
 
-To redirect to one of your application's routes, pass [its handler](routing.md#routes-are-identified-by-their-handlers) to `Redirect::route`. Route parameters work as they do in [`url::route`](urls.md#route-parameters): pass `()` when the route has no parameters, or pass a model to fill an ID parameter automatically. This handler creates a post from the [`NewPost`](#created-and-no-content) form and redirects to the new post's page:
+To redirect to one of your application's routes, pass [its handler](routing.md#routes-are-identified-by-their-handlers) to `redirect!` (available in the [prelude](prelude.md)). Route parameters work as they do in [`route!`](urls.md#route-parameters): pass the handler alone when the route has no parameters, pass positional parameters such as a model, or pass named `key = value` pairs. This handler creates a post from the [`NewPost`](#created-and-no-content) form and redirects to the new post's page:
 
 ```rust
 use laravel::model::create;
@@ -306,17 +304,19 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let post = create!(Post { user: &user, ..input }).await?;
 
-    Ok(Redirect::route(posts::show, &post))
+    Ok(redirect!(posts::show, &post))
 }
 ```
 
-To attach query parameters to a redirect, such as the active tab or a filter, pass any `Serialize` value (such as key-value pairs or a struct) to `with_query`. To scroll the user to a specific section of the destination page, such as the comments section of a post, chain `with_fragment`. For example, this redirects to `/posts/42?tab=comments#reply`:
+To attach query parameters to a redirect, such as the active tab or a filter, pass named parameters directly or chain `with_query` with any `Serialize` value (such as key-value pairs or a struct). To scroll the user to a specific section of the destination page, such as the comments section of a post, chain `with_fragment`. For example, this redirects to `/posts/42?tab=comments#reply`:
 
 ```rust
-Redirect::route(posts::show, &post)
+redirect!(posts::show, &post)
     .with_query([("tab", "comments")])
     .with_fragment("reply")
 ```
+
+When you need a function rather than a macro, call `Redirect::route(handler, params)` directly.
 
 <a name="redirecting-with-flashed-session-data"></a>
 ### Redirecting with flashed session data

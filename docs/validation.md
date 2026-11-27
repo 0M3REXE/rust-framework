@@ -99,7 +99,7 @@ use crate::models::Post;
 pub async fn store(Valid(form): Valid<StorePost>) -> laravel::Result<Redirect> {
     let post = create!(Post { ..form }).await?;
 
-    Ok(Redirect::route(show, post.id))
+    Ok(redirect!(show, post.id))
 }
 ```
 
@@ -119,7 +119,7 @@ pub async fn store(input: ValidRequest<StorePost>) -> laravel::Result<Redirect> 
 
     let post = create!(Post { ip_address: request.ip().to_string(), ..form }).await?;
 
-    Ok(Redirect::route(show, post.id))
+    Ok(redirect!(show, post.id))
 }
 ```
 
@@ -499,7 +499,7 @@ pub async fn store(request: Request) -> laravel::Result<Response> {
 
     // Store the post...
 
-    Ok(Redirect::route(index, ()).into_response())
+    Ok(redirect!(index).into_response())
 }
 ```
 
@@ -581,7 +581,7 @@ pub async fn store(Valid(form): Valid<StoreBooking>) -> laravel::Result<Redirect
 
     // Store the booking...
 
-    Ok(Redirect::route(bookings::index, ()))
+    Ok(redirect!(bookings::index))
 }
 ```
 
@@ -623,14 +623,14 @@ pub async fn store(Valid(order): Valid<StoreOrder>) -> laravel::Result<Redirect>
 
     // Store the order...
 
-    Ok(Redirect::route(orders::index, ()))
+    Ok(redirect!(orders::index))
 }
 ```
 
 To send the user somewhere other than back to the form, such as to their cart, redirect with the errors yourself:
 
 ```rust
-return Ok(Redirect::route(cart::show, ()).with_errors(errors));
+return Ok(redirect!(cart::show).with_errors(errors));
 ```
 
 On a page with [several forms](#pages-with-several-forms), errors you add are automatically scoped to the same form as validation errors. Laravel uses the submitted `_form` name when present, or falls back to the type's `#[validate(form = "...")]` name. This applies whether you return the errors directly or attach them to a redirect or view. To target a different form instead, call `errors.for_form("register")`.

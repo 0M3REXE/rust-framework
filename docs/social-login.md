@@ -200,7 +200,7 @@ pub async fn callback(
 
     let Some(user) = find_or_create_user(&profile).await? else {
         return Ok(
-            Redirect::route(login::show, ())
+            redirect!(login::show)
                 .with("status", "We couldn't confirm your email address."),
         );
     };
@@ -272,7 +272,7 @@ When a user declines on the provider's consent screen, `social::user` returns `s
 ```rust
 let profile = match social::user(provider).await {
     Ok(profile) => profile,
-    Err(social::Error::Denied) => return Ok(Redirect::route(login::show, ())),
+    Err(social::Error::Denied) => return Ok(redirect!(login::show)),
     Err(error) => return Err(error.into()),
 };
 ```

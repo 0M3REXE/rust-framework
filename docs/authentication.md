@@ -217,7 +217,7 @@ pub async fn sign_up(
 
     auth.login(&user).await?;
 
-    Ok(Redirect::route(dashboard::show, ()))
+    Ok(redirect!(dashboard::show))
 }
 ```
 

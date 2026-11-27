@@ -225,6 +225,15 @@ impl RouteParams for () {
     }
 }
 
+impl RouteParams for Params<'_> {
+    fn into_params<'a>(self) -> Params<'a>
+    where
+        Self: 'a,
+    {
+        self
+    }
+}
+
 impl<T: RouteParam> RouteParams for T {
     fn into_params<'a>(self) -> Params<'a>
     where
@@ -345,5 +354,37 @@ impl crate::http::Redirect {
         H: RouteHandler<T>,
     {
         Self::to_built(route(handler, parameters))
+    }
+}
+
+#[doc(hidden)]
+pub mod __private {
+    use super::{Param, Params, RouteParam};
+
+    /// A parameter name from an identifier, without the `r#` of a raw one.
+    #[must_use]
+    pub fn name(identifier: &str) -> &str {
+        identifier.strip_prefix("r#").unwrap_or(identifier)
+    }
+
+    #[must_use]
+    pub fn positional<'a>(values: Vec<Param<'a>>) -> Params<'a> {
+        Params {
+            positional: values,
+            named: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn named<'a>(pairs: Vec<(&str, Param<'a>)>) -> Params<'a> {
+        Params {
+            positional: Vec::new(),
+            named: pairs.into_iter().map(|(key, value)| (key.to_owned(), value)).collect(),
+        }
+    }
+
+    #[must_use]
+    pub fn box_param<'a, T: RouteParam + 'a>(value: T) -> Param<'a> {
+        Box::new(value)
     }
 }

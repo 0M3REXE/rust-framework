@@ -444,7 +444,8 @@ impl TestResponse {
     ///
     /// Panics when the assertion fails.
     #[track_caller]
-    pub fn assert_redirect_to(&self, expected: &str) -> &Self {
+    pub fn assert_redirect_to(&self, expected: impl AsRef<str>) -> &Self {
+        let expected = expected.as_ref();
         self.assert_redirect();
 
         let expected_url = self.root_url().and_then(|root| root.join(expected).ok());
@@ -475,7 +476,7 @@ impl TestResponse {
     where
         H: RouteHandler<T>,
     {
-        self.assert_redirect_to(&self.route_url(handler, parameters))
+        self.assert_redirect_to(self.route_url(handler, parameters))
     }
 
     #[track_caller]

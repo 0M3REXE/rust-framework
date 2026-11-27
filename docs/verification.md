@@ -119,7 +119,7 @@ pub async fn sign_up(
 
     verification.send_link(&user).await?;
 
-    Ok(Redirect::route(dashboard::show, ()))
+    Ok(redirect!(dashboard::show))
 }
 ```
 
@@ -193,7 +193,7 @@ use laravel::url::InvalidSignature;
 pub async fn verify(verification: EmailVerification<User>) -> laravel::Result<Redirect> {
     if let Err(error) = verification.verify().await {
         if error.is::<InvalidSignature>() || error.is::<InvalidVerificationLink>() {
-            return Ok(Redirect::route(notice, ()).with(
+            return Ok(redirect!(notice).with(
                 "status",
                 "That verification link has expired or is invalid. Please request a new one.",
             ));
@@ -328,7 +328,7 @@ async fn users_can_verify_their_email(app: Application) -> laravel::Result<()> {
     app.get(link)
         .acting_as(&user)
         .await
-        .assert_redirect_to_route(dashboard::show, ());
+        .assert_redirect_to(route!(dashboard::show)?);
 
     Ok(())
 }
