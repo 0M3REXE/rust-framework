@@ -1,5 +1,6 @@
 - ## Getting Started
     - [Installation](installation.md)
+    - [Development](development.md)
     - [Configuration](configuration.md)
     - [Directory Structure](structure.md)
     - [The Prelude](prelude.md)

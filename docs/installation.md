@@ -174,6 +174,7 @@ To deploy your application, [get started with Laravel Cloud](https://laravel.com
 
 Now that your application is running, you may be wondering what to learn next. Start with these guides to see how a Laravel application fits together:
 
+- [Development](development.md)
 - [Configuration](configuration.md)
 - [Directory structure](structure.md)
 - [Request lifecycle](lifecycle.md)
