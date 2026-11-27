@@ -18,6 +18,7 @@
 - [Fake data](#fake-data)
     - [Unique values](#unique-values)
     - [Passwords](#passwords)
+    - [Repeatable values](#repeatable-values)
 - [Testing with factories](#testing-with-factories)
 
 <a name="introduction"></a>
@@ -486,14 +487,14 @@ Factory definitions, states, and sequences receive a `Faker` instance that gener
 | --- | --- |
 | `name()`, `first_name()`, `last_name()`, `user_name()` | A person's name, or part of one |
 | `email()` | An address at `example.com`, `example.org`, or `example.net`, which can't receive mail |
-| `word()`, `slug()`, `sentence()`, `paragraph()`, `paragraphs(3)` | Lorem ipsum text and hyphenated slugs |
+| `word()`, `words(5)`, `slug()`, `sentence()`, `paragraph()`, `paragraphs(3)` | Lorem ipsum text and hyphenated slugs |
 | `number(1..=100)`, `decimal(1..=999, 2)`, `float(0.0..=5.0)` | An integer, `Decimal`, or `f64` in the range |
 | `boolean(25)` | `true` 25% of the time |
 | `pick(&["draft", "review", "live"])` | One of the items |
 | `past(30.days())`, `future(1.week())`, `between(start, end)` | A `Timestamp` before, after, or between times |
 | `past_date(30.days())`, `future_date(1.year())`, `date_between(start, end)` | A `Date` before, after, or between calendar dates |
 | `company()`, `street_address()`, `city()`, `state()`, `postal_code()`, `country()`, `country_code()`, `phone_number()` | Address book data |
-| `url()`, `ipv4()`, `ipv6()` | Web and network addresses |
+| `url()`, `ipv4()`, `ipv6()` | Web and network addresses reserved for examples and documentation |
 | `uuid()`, `ulid()`, `alphanumeric(10)` | Identifiers |
 
 <a name="unique-values"></a>
@@ -515,6 +516,19 @@ When a generated value repeats several times in a row, `unique()` appends a numb
 ### Passwords
 
 When a factory assigns a plain-text string to a `PasswordHash` column (such as `password: "password"`), Laravel caches the bcrypt hash per application so creating 1,000 test users computes only one hash instead of 1,000. Calls to `create!` outside a factory always compute a fresh hash.
+
+<a name="repeatable-values"></a>
+### Repeatable values
+
+When a test fails on a fake value, you want the next run to fail on that value again. Tests marked with `#[laravel::test]` seed the application's faker from the test's name, so a test gets the same fake values each time it runs.
+
+If you'd like repeatable values outside a test, such as in a seeder that builds a demo database, call `Faker::seed` with a seed of your own:
+
+```rust
+use laravel::model::Faker;
+
+Faker::seed(42);
+```
 
 <a name="testing-with-factories"></a>
 ## Testing with factories

@@ -290,6 +290,11 @@ impl Application {
         &self.shared.clock
     }
 
+    #[cfg(feature = "database")]
+    pub(crate) fn seed_faker_default(&self, name: &str) {
+        self.shared.part::<crate::model::Factories>().seed_faker_default(name);
+    }
+
     #[cfg(feature = "inertia")]
     pub(crate) fn head(&self) -> &HeadConfig {
         self.shared.part()

@@ -69,6 +69,10 @@ pub(crate) fn expand(args: Args, function: ItemFn) -> syn::Result<TokenStream> {
         let application = Ident::new("application", Span::mixed_site());
         quote! {
             let #application: ::laravel::Application = #factory();
+            ::laravel::testing::__seed_test(
+                &#application,
+                ::core::concat!(::core::module_path!(), "::", ::core::stringify!(#name)),
+            );
             #application.scope(async || #name(#application.clone()) #await_test).await
         }
     } else {

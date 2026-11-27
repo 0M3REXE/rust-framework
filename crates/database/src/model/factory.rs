@@ -14,7 +14,7 @@ use futures_util::future::BoxFuture;
 use tokio::sync::OnceCell;
 
 use super::create::{CreateBuilder, CreateMany, IntoParent, Parent};
-use super::faker::{Faker, UniqueValues};
+use super::faker::{Faker, FakerState};
 use super::join_row::{JoinItem, JoinRow, JoinValues};
 use super::many_to_many::runs;
 use super::morph::{Morph, MorphField, MorphParent, MorphQuery, Variant};
@@ -33,12 +33,24 @@ use crate::hash::PasswordHash;
 
 /// The state that factories keep for one application.
 ///
-/// It holds the values that `unique()` has returned and the hashes of the passwords that
-/// definitions set.
+/// It holds the faker's random generator and unique-value history, and the hashes of the
+/// passwords that definitions set.
 #[derive(Debug, Default)]
 pub struct Factories {
-    pub(crate) unique: Arc<UniqueValues>,
+    pub(crate) faker: Arc<FakerState>,
     passwords: Mutex<HashMap<String, Arc<OnceCell<PasswordHash>>>>,
+}
+
+impl Factories {
+    /// Seeds the faker from `name` (FNV-1a 64-bit) unless an explicit seed was already set.
+    pub fn seed_faker_default(&self, name: &str) {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in name.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        self.faker.seed_default(hash);
+    }
 }
 
 /// A step that a factory applies to each row's create, in the order the code added it.

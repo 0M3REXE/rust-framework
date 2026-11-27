@@ -817,3 +817,26 @@ async fn faker_generates_column_types_and_address_network_values() -> laravel::R
         })
         .await
 }
+
+#[tokio::test]
+async fn seeding_the_faker_makes_factory_values_repeatable() -> laravel::Result<()> {
+    let run = async |seed: u64| -> laravel::Result<(String, String)> {
+        app()
+            .scope(async || {
+                migrate().await?;
+                Faker::seed(seed);
+                let user = User::factory().create().await?;
+                Ok((user.name, user.email))
+            })
+            .await
+    };
+
+    let first = run(42).await?;
+    let second = run(42).await?;
+    let other = run(43).await?;
+
+    assert_eq!(first, second);
+    assert_ne!(first, other);
+
+    Ok(())
+}

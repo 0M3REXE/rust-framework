@@ -80,6 +80,15 @@ pub fn __run<F: Future>(future: F) -> F::Output {
         .block_on(future)
 }
 
+/// Seed the test application's factory faker from the test's name unless already seeded.
+#[doc(hidden)]
+pub fn __seed_test(app: &Application, name: &str) {
+    #[cfg(feature = "database")]
+    app.seed_faker_default(name);
+    #[cfg(not(feature = "database"))]
+    let _ = (app, name);
+}
+
 /// Methods that move the application's clock, so a test can check what happens later without
 /// waiting, such as a signed URL or a session expiring.
 ///
