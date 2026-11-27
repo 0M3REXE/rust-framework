@@ -310,10 +310,12 @@ pub async fn store(
 }
 ```
 
-To scroll the user to a specific section of the destination page, such as the comments section of a post, chain `with_fragment` onto the redirect. For example, this redirects to `/posts/42#comments`:
+To attach query parameters to a redirect, such as the active tab or a filter, pass any `Serialize` value (such as key-value pairs or a struct) to `with_query`. To scroll the user to a specific section of the destination page, such as the comments section of a post, chain `with_fragment`. For example, this redirects to `/posts/42?tab=comments#reply`:
 
 ```rust
-Redirect::route(posts::show, &post).with_fragment("comments")
+Redirect::route(posts::show, &post)
+    .with_query([("tab", "comments")])
+    .with_fragment("reply")
 ```
 
 <a name="redirecting-with-flashed-session-data"></a>

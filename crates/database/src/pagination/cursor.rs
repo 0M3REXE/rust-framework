@@ -103,6 +103,11 @@ impl<T> CursorPaginator<T> {
         Some(last.encode())
     }
 
+    /// Return the query parameter name used in generated page URLs, such as `"cursor"`.
+    pub fn cursor_name(&self) -> &str {
+        &self.urls.name
+    }
+
     /// Return the URL of the previous page, or `None` on the first page.
     pub fn previous_page_url(&self) -> Option<String> {
         self.previous_cursor().map(|cursor| self.urls.url(&cursor))
@@ -164,6 +169,20 @@ impl<T: Serialize> Serialize for CursorPaginator<T> {
             prev_page_url: self.previous_page_url(),
         }
         .serialize(serializer)
+    }
+}
+
+impl<T> laravel_core::http::Paginated for CursorPaginator<T> {
+    fn page_param(&self) -> &str {
+        self.cursor_name()
+    }
+
+    fn previous_page_url(&self) -> Option<String> {
+        Self::previous_page_url(self)
+    }
+
+    fn next_page_url(&self) -> Option<String> {
+        Self::next_page_url(self)
     }
 }
 

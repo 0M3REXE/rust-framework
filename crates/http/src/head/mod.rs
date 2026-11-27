@@ -25,6 +25,8 @@ use crate::context::{Context, Internals};
 use crate::error::Result;
 use crate::http::html::Html;
 
+pub use laravel_core::http::Paginated;
+
 /// Metadata for a page's `<head>`, for any layer: the defaults, a route group, a route, a
 /// handler, or an error page.
 ///
@@ -326,6 +328,29 @@ impl Head {
     /// Links to the next page of a paginated series.
     pub fn next_page(self, href: impl Into<String>) -> Self {
         self.link(Link::new("next", href))
+    }
+
+    /// Sets pagination metadata from a paginator: a canonical URL preserving the paginator's query
+    /// parameter (such as `page` or `cursor`) along with `<link rel="prev">` and
+    /// `<link rel="next">` links when present.
+    ///
+    /// ```no_run
+    /// use laravel::head::{self, Head};
+    /// use laravel::pagination::Paginator;
+    ///
+    /// fn attach(products: &Paginator<String>) {
+    ///     head::merge(Head::new().paginated(products));
+    /// }
+    /// ```
+    pub fn paginated(self, paginator: &impl Paginated) -> Self {
+        let mut head = self.canonical_with_query([paginator.page_param()]);
+        if let Some(prev) = paginator.previous_page_url() {
+            head = head.prev_page(prev);
+        }
+        if let Some(next) = paginator.next_page_url() {
+            head = head.next_page(next);
+        }
+        head
     }
 
     /// Links to the page in another language, keyed by its locale, such as

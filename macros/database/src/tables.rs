@@ -96,6 +96,23 @@ pub(crate) fn session() -> TokenStream {
     })
 }
 
+/// The table of the `database` feature flag store.
+pub(crate) fn feature() -> TokenStream {
+    migration(quote! {
+        tx.schema()
+            .create("features", |table| {
+                table.id();
+                table.string("name");
+                table.string("scope");
+                table.text("value");
+                table.timestamps();
+
+                table.unique(["name", "scope"]);
+            })
+            .await
+    })
+}
+
 /// The tables of the `database` workflow store.
 pub(crate) fn workflow() -> TokenStream {
     migration(quote! {

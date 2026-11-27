@@ -295,7 +295,7 @@ head.defaults(
 
 For any tag without a dedicated helper method, use `meta` or `link` as shown in the last two lines.
 
-On paginated pages, you may emit `<link rel="prev">` and `<link rel="next">` tags with `prev_page` and `next_page`, paired with `canonical_with_query(["page"])` so each page keeps its `?page=` parameter in its canonical URL:
+On paginated pages, pass your paginator to `paginated`. It keeps the paginator's page parameter (such as `page` or `cursor`) in the canonical URL and emits `<link rel="prev">` and `<link rel="next">` tags when neighboring pages exist:
 
 ```rust
 use laravel::head::{self, Head};
@@ -307,21 +307,13 @@ use crate::models::Product;
 pub async fn index() -> laravel::Result<View> {
     let products = Product::query().order_by(Product::id).paginate(15).await?;
 
-    let mut head = Head::new().canonical_with_query(["page"]);
-
-    if let Some(prev) = products.previous_page_url() {
-        head = head.prev_page(prev);
-    }
-
-    if let Some(next) = products.next_page_url() {
-        head = head.next_page(next);
-    }
-
-    head::merge(head);
+    head::merge(Head::new().paginated(&products));
 
     Ok(view("products.index", data! { products }))
 }
 ```
+
+If you build pagination links by hand instead of using a paginator, set `canonical_with_query(["page"])`, `prev_page`, and `next_page` directly.
 
 <a name="structured-data"></a>
 ## Structured data

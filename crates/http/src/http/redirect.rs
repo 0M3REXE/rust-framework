@@ -79,6 +79,42 @@ impl Redirect {
         self
     }
 
+    /// Append query parameters to the target URL, preserving any existing query string and
+    /// fragment. Pass key-value pairs, such as `[("tab", "comments")]`, or any `Serialize`
+    /// struct of single values (where `None` fields are omitted).
+    ///
+    /// ```no_run
+    /// use laravel::http::Redirect;
+    ///
+    /// # mod posts { pub async fn show() {} }
+    /// async fn comment() -> Redirect {
+    ///     // Store the comment...
+    ///     Redirect::route(posts::show, 1)
+    ///         .with_query([("tab", "comments")])
+    ///         .with_fragment("comment-12")
+    /// }
+    /// ```
+    pub fn with_query(mut self, query: impl Serialize) -> Self {
+        if let Ok(target) = &mut self.target {
+            match serde_urlencoded::to_string(&query) {
+                Ok(encoded) if encoded.is_empty() => {}
+                Ok(encoded) => {
+                    let fragment_start = target.find('#').unwrap_or(target.len());
+                    let fragment = target.split_off(fragment_start);
+                    target.push(if target.contains('?') { '&' } else { '?' });
+                    target.push_str(&encoded);
+                    target.push_str(&fragment);
+                }
+                Err(error) => {
+                    self.target = Err(crate::error::fail(format!(
+                        "can't encode redirect query parameters: {error}"
+                    )));
+                }
+            }
+        }
+        self
+    }
+
     /// Add a fragment to the target URL, such as `comment-12` for `#comment-12`, replacing any
     /// fragment the URL already has.
     ///

@@ -10,9 +10,10 @@
 //!
 //! ```no_run
 //! # async fn example() -> laravel::Result<()> {
+//! use laravel::prelude::*;
 //! use laravel::redis::{self, Commands};
 //!
-//! redis::set_ex("user:1:name", "Taylor", 60).await?;
+//! redis::set_ex("user:1:name", "Taylor", 1.minute()).await?;
 //! let name = redis::get("user:1:name").await?;
 //! let visits = redis::connection("cache")?.incr("visits", 1).await?;
 //! # Ok(()) }

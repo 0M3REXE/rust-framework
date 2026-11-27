@@ -45,7 +45,14 @@ The `memory` store keeps resolved values in each process's memory and discards t
 <a name="the-features-table"></a>
 ### The features table
 
-The `database` store requires a `features` table, which is not created by default. Create it in a [migration](migrations.md):
+The `database` store requires a `features` table, which is not created by default. Create it in a [migration](migrations.md#framework-tables) with `laravel::feature::table!()`:
+
+```rust
+// database/migrations/2026_01_01_000000_create_features_table.rs
+laravel::feature::table!();
+```
+
+If you'd like to customize the table, such as using a different table name or adding a column, replace the macro with the migration it stands for and edit it:
 
 ```rust
 // database/migrations/2026_01_01_000000_create_features_table.rs

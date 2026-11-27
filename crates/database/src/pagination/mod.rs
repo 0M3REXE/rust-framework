@@ -291,6 +291,11 @@ impl<T> Paginator<T> {
         self.pages.url(page)
     }
 
+    /// Return the query parameter name used in generated page URLs, such as `"page"`.
+    pub fn page_name(&self) -> &str {
+        &self.pages.urls.name
+    }
+
     /// Return the URL of the previous page, or `None` on the first page.
     pub fn previous_page_url(&self) -> Option<String> {
         (self.current_page() > 1).then(|| self.url(self.current_page() - 1))
@@ -435,6 +440,11 @@ impl<T> SimplePaginator<T> {
     /// Return the URL of page `page`.
     pub fn url(&self, page: u64) -> String {
         self.pages.url(page)
+    }
+
+    /// Return the query parameter name used in generated page URLs, such as `"page"`.
+    pub fn page_name(&self) -> &str {
+        &self.pages.urls.name
     }
 
     /// Return the URL of the previous page, or `None` on the first page.
@@ -595,6 +605,34 @@ impl<T: Serialize> Serialize for SimplePaginator<T> {
             to,
         }
         .serialize(serializer)
+    }
+}
+
+impl<T> laravel_core::http::Paginated for Paginator<T> {
+    fn page_param(&self) -> &str {
+        self.page_name()
+    }
+
+    fn previous_page_url(&self) -> Option<String> {
+        Self::previous_page_url(self)
+    }
+
+    fn next_page_url(&self) -> Option<String> {
+        Self::next_page_url(self)
+    }
+}
+
+impl<T> laravel_core::http::Paginated for SimplePaginator<T> {
+    fn page_param(&self) -> &str {
+        self.page_name()
+    }
+
+    fn previous_page_url(&self) -> Option<String> {
+        Self::previous_page_url(self)
+    }
+
+    fn next_page_url(&self) -> Option<String> {
+        Self::next_page_url(self)
     }
 }
 

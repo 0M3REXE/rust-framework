@@ -486,6 +486,38 @@ impl Console {
         self.traps.register(self.is_captured(), signals.into(), callback)
     }
 
+    /// Trap Ctrl+C and, on Unix, `SIGTERM`, returning a [`Shutdown`] handle you can poll or await
+    /// to stop a long-running command cleanly.
+    ///
+    /// Unlike [`shutdown`](Self::shutdown), `trap_shutdown` registers a signal trap on the command,
+    /// so it works in tests with
+    /// [`TestCommand::sends_signal`](crate::testing::TestCommand::sends_signal) as well.
+    ///
+    /// ```no_run
+    /// use laravel::console::{Console, command};
+    ///
+    /// /// Process pending items until stopped.
+    /// #[command("work")]
+    /// async fn work(console: &mut Console) -> laravel::Result<u8> {
+    ///     let shutdown = console.trap_shutdown()?;
+    ///
+    ///     while !shutdown.is_requested() {
+    ///         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    ///     }
+    ///
+    ///     Ok(130)
+    /// }
+    /// # fn main() {}
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails when the operating system can't register the signal handler or the command has
+    /// already finished.
+    pub fn trap_shutdown(&self) -> std::io::Result<Shutdown> {
+        trap_stop(self).map(Shutdown)
+    }
+
     /// Return a future that completes on Ctrl+C or, on Unix, `SIGTERM`.
     ///
     /// The future doesn't borrow the console, so you may create it before you start a spinner or
@@ -516,6 +548,25 @@ impl Console {
                 shutdown_signal().await;
             }
         }
+    }
+}
+
+/// A handle returned by [`Console::trap_shutdown`] that reports when Ctrl+C or `SIGTERM` has been
+/// received.
+#[derive(Clone, Debug)]
+pub struct Shutdown(tokio::sync::watch::Receiver<bool>);
+
+impl Shutdown {
+    /// Return whether a shutdown signal has been received.
+    #[must_use]
+    pub fn is_requested(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    /// Wait until a shutdown signal is received.
+    pub async fn wait(&self) {
+        let mut receiver = self.0.clone();
+        let _ = receiver.wait_for(|stopped| *stopped).await;
     }
 }
 

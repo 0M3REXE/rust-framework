@@ -128,7 +128,11 @@ let names = redis.mget(&["user:1:name", "user:2:name"]).await?;
 let token = redis.get_del("invite:42").await?;
 ```
 
-To expire a key automatically, call `set_ex(key, value, seconds)` or `expire(key, seconds)` with a whole number of seconds (such as `300`).
+To expire a key automatically, pass a duration such as `5.minutes()` to `set_ex` or `expire`:
+
+```rust
+redis::expire("name", 5.minutes()).await?;
+```
 
 Because Redis values are stored as strings, serialize structured Rust types yourself when storing them. For example, these handlers store and retrieve a user's preferences as JSON:
 

@@ -574,13 +574,10 @@ To render multiple progress bars and spinners together under a shared heading, u
 <a name="handling-signals"></a>
 ## Handling signals
 
-The operating system sends your command a signal when someone presses Ctrl+C or when a process manager sends `SIGTERM`. By default, the command terminates immediately. To finish the current unit of work before exiting, call `console.trap` to set a flag and exit cleanly at a safe checkpoint. For example, this command deletes drafts in pages and stops after finishing the current page:
+The operating system sends your command a signal when someone presses Ctrl+C or when a process manager sends `SIGTERM`. By default, the command terminates immediately. To finish the current unit of work before exiting, call `console.trap_shutdown` and check `is_requested` at a safe checkpoint. For example, this command deletes drafts in pages and stops after finishing the current page:
 
 ```rust
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use laravel::console::{Console, Signal, command};
+use laravel::console::{Console, command};
 use laravel::stream::TryStreamExt;
 
 use crate::models::Post;
@@ -588,12 +585,7 @@ use crate::models::Post;
 /// Delete every unpublished draft.
 #[command("posts:prune")]
 pub async fn prune_drafts(console: &mut Console) -> laravel::Result<u8> {
-    let stopping = Arc::new(AtomicBool::new(false));
-    let stop = Arc::clone(&stopping);
-
-    console.trap([Signal::Interrupt, Signal::Terminate], move |_| {
-        stop.store(true, Ordering::Relaxed);
-    })?;
+    let shutdown = console.trap_shutdown()?;
 
     let mut pages = Post::query()
         .filter(Post::published_at.is_null())
@@ -604,7 +596,7 @@ pub async fn prune_drafts(console: &mut Console) -> laravel::Result<u8> {
             draft.delete().await?;
         }
 
-        if stopping.load(Ordering::Relaxed) {
+        if shutdown.is_requested() {
             console.info("Stopped. Run the command again to delete the rest.");
 
             return Ok(130);
@@ -615,22 +607,38 @@ pub async fn prune_drafts(console: &mut Console) -> laravel::Result<u8> {
 }
 ```
 
-Signal callbacks execute on the command's task while it awaits, so keep them brief: flip a flag and handle cleanup in your main loop. Trapping a signal does not exit the command or change its exit status. Returning `Ok(130)` when interrupted follows the standard shell convention for Ctrl+C so calling scripts know the work did not finish.
+`trap_shutdown` traps Ctrl+C (`Signal::Interrupt`) on all platforms and `SIGTERM` (`Signal::Terminate`) on Unix. Trapping a signal does not exit the command or change its exit status. Returning `Ok(130)` when interrupted follows the standard shell convention for Ctrl+C so calling scripts know the work did not finish.
 
-`Signal::Interrupt` handles Ctrl+C on all platforms. On Unix, you may also trap `Terminate`, `Hangup`, `Quit`, `User1`, and `User2`.
-
-To cancel a single async operation when the user interrupts the command, race it against `console.shutdown()` using `task::select!`:
+The `Shutdown` handle returned by `trap_shutdown` is `Clone` and provides `wait`, so you can race an async operation against shutdown using `task::select!`:
 
 ```rust
 use laravel::task;
 
 task::select! {
     result = sync_feeds() => result?,
-    _ = console.shutdown() => {
+    _ = shutdown.wait() => {
         console.info("Shutting down...");
     }
 }
 ```
+
+To handle other signals, such as `Signal::Hangup` to reload configuration on Unix, register a callback with `console.trap`. Signal callbacks execute on the command's task while it awaits, so keep them brief and handle cleanup in your main loop:
+
+```rust
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use laravel::console::Signal;
+
+let reload = Arc::new(AtomicBool::new(false));
+let flag = Arc::clone(&reload);
+
+console.trap(Signal::Hangup, move |_| {
+    flag.store(true, Ordering::Relaxed);
+})?;
+```
+
+`Signal::Interrupt` handles Ctrl+C on all platforms. On Unix, you may also trap `Terminate`, `Hangup`, `Quit`, `User1`, and `User2`.
 
 <a name="long-running-commands"></a>
 ### Long-running commands

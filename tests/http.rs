@@ -164,6 +164,26 @@ fn app(debug: bool, trace: &Trace) -> Application {
                     route.post("/replies", || async {
                         Redirect::to("/users/1#top").with_fragment("#replies")
                     });
+                    route.post("/with-query", || async {
+                        Redirect::route(show_user, 2).with_query([("tab", "comments"), ("sort", "newest")])
+                    });
+                    route.post("/with-query-existing", || async {
+                        Redirect::to("/users/2?draft=1").with_query([("tab", "comments")])
+                    });
+                    route.post("/with-query-and-fragment", || async {
+                        Redirect::route(show_user, 2)
+                            .with_query([("tab", "comments")])
+                            .with_fragment("reply")
+                    });
+                    route.post("/with-fragment-then-query", || async {
+                        Redirect::route(show_user, 2)
+                            .with_fragment("reply")
+                            .with_query([("tab", "comments")])
+                    });
+                    route.post("/with-empty-query", || async {
+                        let empty: [(&str, &str); 0] = [];
+                        Redirect::route(show_user, 2).with_query(empty)
+                    });
                     route.get("/broken", broken);
                     route.redirect("/old", "/");
                     route.permanent_redirect("/posts/{post}/comments/{comment}", "/articles/{post}/notes/{comment}");
@@ -413,6 +433,25 @@ async fn redirects_to_a_fragment_replacing_any_fragment_the_target_has() {
 
     app.post("/comments").await.assert_redirect_to("/users/2#comment-3");
     app.post("/replies").await.assert_redirect_to("/users/1#replies");
+}
+
+#[tokio::test]
+async fn redirects_append_query_parameters_before_any_fragment() {
+    let app = app(false, &Trace::default());
+
+    app.post("/with-query")
+        .await
+        .assert_redirect_to("/users/2?tab=comments&sort=newest");
+    app.post("/with-query-existing")
+        .await
+        .assert_redirect_to("/users/2?draft=1&tab=comments");
+    app.post("/with-query-and-fragment")
+        .await
+        .assert_redirect_to("/users/2?tab=comments#reply");
+    app.post("/with-fragment-then-query")
+        .await
+        .assert_redirect_to("/users/2?tab=comments#reply");
+    app.post("/with-empty-query").await.assert_redirect_to("/users/2");
 }
 
 #[tokio::test]
