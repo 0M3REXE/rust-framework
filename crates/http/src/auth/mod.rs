@@ -22,10 +22,10 @@ use self::guard::ErasedRequestUser;
 pub use self::guard::{Auth, Authenticated, PendingAttempt, PendingLogin};
 #[doc(hidden)]
 pub use self::guard::{AuthCache, RequestUser};
-pub(crate) use self::middleware::redirect_guest;
 #[doc(hidden)]
 pub use self::middleware::unauthenticated;
 pub use self::middleware::{Authenticate, AuthenticateVia, RedirectIfAuthenticated, RequireVerifiedEmail};
+pub(crate) use self::middleware::{GuestRejected, redirect_guest};
 #[doc(hidden)]
 pub use self::pages::Pages;
 #[doc(hidden)]

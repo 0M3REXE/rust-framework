@@ -32,16 +32,15 @@ To limit how often clients can access a route, attach the `Throttle` middleware 
 
 ```rust
 use laravel::http::middleware::Throttle;
-use laravel::rate_limit::Limit;
 
 pub fn routes(route: &mut Router) {
     route
         .post("/messages", messages::store)
-        .middleware(Throttle::new(Limit::per_minute(60)));
+        .middleware(Throttle::per_minute(60));
 }
 ```
 
-`Limit` defines how many attempts are allowed within a given duration. Alongside `per_minute`, you can use `per_second`, `per_hour`, `per_day`, or `per` with a custom span such as `Limit::per(100, 5.minutes())`.
+Alongside `per_minute`, `Throttle` offers `per_second`, `per_hour`, `per_day`, and `per` with a custom span such as `Throttle::per(100, 5.minutes())`. You can also construct a `Throttle` from a [`Limit`](#limiting-your-own-code) with `Throttle::new(limit)`.
 
 Limits do not reset all at once at the end of a window. Instead, Laravel uses a [token bucket](https://en.wikipedia.org/wiki/Token_bucket) algorithm: a client can burst through its allowance immediately and then regains capacity steadily over time. With a limit of 60 requests per minute, a client that sends 60 requests in a few seconds can make its next request roughly one second later, and one more each second after that.
 
@@ -50,7 +49,7 @@ Because `Throttle` is standard [middleware](middleware.md), you can apply it to 
 ```rust
 .with_middleware(|middleware, _| {
     middleware.api(|api| {
-        api.append(Throttle::new(Limit::per_minute(60)));
+        api.append(Throttle::per_minute(60));
     });
 })
 ```
@@ -60,7 +59,7 @@ Routes configured with the same limit share a counter per client. For example, a
 ```rust
 route
     .post("/uploads", uploads::store)
-    .middleware(Throttle::new(Limit::per_minute(60)).bucket("uploads"));
+    .middleware(Throttle::per_minute(60).bucket("uploads"));
 ```
 
 If a route sits inside multiple groups that each define a throttle, every throttle evaluates the request. To exclude a route from an inherited throttle, such as a health check endpoint polled by your monitoring service, use [`without_middleware`](middleware.md#excluding-middleware):
@@ -82,7 +81,7 @@ use laravel::auth::Authenticate;
 route
     .get("/api/me", users::me)
     .middleware(Authenticate::via::<ApiTokens>())
-    .middleware(Throttle::new(Limit::per_minute(60)));
+    .middleware(Throttle::per_minute(60));
 ```
 
 <a name="several-limits"></a>
@@ -91,9 +90,12 @@ route
 Sometimes a single window isn't enough. For example, an export route might permit bursts of 10 exports per minute while capping total usage at 100 per day. Chain additional limits with `and`; a request is allowed only when it satisfies every limit:
 
 ```rust
+use laravel::http::middleware::Throttle;
+use laravel::rate_limit::Limit;
+
 route
     .prefix("/exports")
-    .middleware(Throttle::new(Limit::per_minute(10)).and(Limit::per_day(100)))
+    .middleware(Throttle::per_minute(10).and(Limit::per_day(100)))
     .group(|route| {
         // ...
     });
@@ -107,7 +109,7 @@ Some limits protect your application globally rather than per user, such as capp
 ```rust
 route
     .post("/signups", signups::store)
-    .middleware(Throttle::new(Limit::per_minute(1_000)).bucket("signups").global());
+    .middleware(Throttle::per_minute(1_000).bucket("signups").global());
 ```
 
 <a name="choosing-a-limit-for-each-request"></a>
@@ -122,7 +124,6 @@ use laravel::auth::Auth;
 use laravel::http::middleware::Throttle;
 use laravel::http::{Middleware, Next, middleware};
 use laravel::prelude::*;
-use laravel::rate_limit::Limit;
 
 use crate::models::{Team, User};
 
@@ -136,13 +137,13 @@ pub async fn throttle_api(
         Some(user) => {
             let team = Team::find_or_fail(user.team_id).await?;
 
-            Throttle::new(Limit::per_minute(team.api_requests_per_minute))
+            Throttle::per_minute(team.api_requests_per_minute)
                 .by(format!("team:{}", team.id))
                 .handle(request, next)
                 .await
         }
         None => {
-            Throttle::new(Limit::per_minute(10))
+            Throttle::per_minute(10)
                 .handle(request, next)
                 .await
         }

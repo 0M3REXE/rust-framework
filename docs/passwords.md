@@ -61,7 +61,7 @@ Your forgot password page should show a form with an `email` field. When the use
 
 ```rust
 use laravel::auth::Passwords;
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
 #[laravel::input]
@@ -71,7 +71,7 @@ pub struct ForgotPassword {
     email: String,
 }
 
-pub async fn show_forgot_password() -> laravel::Result<inertia::Response> {
+pub async fn show_forgot_password() -> Page {
     inertia::render("auth/ForgotPassword", props! {})
 }
 
@@ -100,7 +100,7 @@ Your reset page should show a form with the email, a new password and its confir
 ```rust
 use laravel::auth::Passwords;
 use laravel::hash::Password;
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
 #[laravel::input]
@@ -118,7 +118,7 @@ pub struct ResetPassword {
 pub async fn show_reset_password(
     Params(token): Params<String>,
     request: Request,
-) -> laravel::Result<inertia::Response> {
+) -> Page {
     let email = request.query("email").unwrap_or_default();
 
     inertia::render("auth/ResetPassword", props! { "token" => token, "email" => email })
@@ -167,7 +167,7 @@ A user may open an expired or already-used link. To notify them before they ente
 
 ```rust
 use laravel::auth::Passwords;
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
 #[laravel::auth::page(reset_password)]
@@ -175,14 +175,14 @@ pub async fn show_reset_password(
     passwords: Passwords<User>,
     Params(token): Params<String>,
     request: Request,
-) -> laravel::Result<inertia::Response> {
+) -> laravel::Result<Page> {
     let email = request.query("email").unwrap_or_default();
 
     if passwords.validate(&email, &token).await?.is_none() {
-        return inertia::render("auth/ResetLinkExpired", props! {});
+        return Ok(inertia::render("auth/ResetLinkExpired", props! {}));
     }
 
-    inertia::render("auth/ResetPassword", props! { "token" => token, "email" => email })
+    Ok(inertia::render("auth/ResetPassword", props! { "token" => token, "email" => email }))
 }
 ```
 

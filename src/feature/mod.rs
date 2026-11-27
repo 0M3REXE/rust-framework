@@ -61,9 +61,9 @@ pub use laravel_feature::feature::{
 };
 #[doc(inline)]
 pub use laravel_feature::feature::{
-    AnyFlag, Drivers, Everyone, Feature, FeatureStore, Features, Global, HasFeatures, RequireFeature, ScopeKey,
-    ShareFeatures, StoredValues, Value, activate, activate_with, active, all, deactivate, defined, everyone, fake,
-    fake_using, find, flag, forget, guest, load, value,
+    AnyFlag, Drivers, Everyone, Feature, FeatureStore, Features, Global, HasFeatures, OptionalFeatures, RequireFeature,
+    ScopeKey, ShareFeatures, StoredValues, Value, activate, activate_with, active, all, deactivate, defined, everyone,
+    fake, fake_using, find, flag, forget, guest, load, value,
 };
 
 mod provider;

@@ -214,7 +214,7 @@ use laravel::http::middleware::ValidateSignature;
 
 route
     .get("/unsubscribe/{user}", newsletter::unsubscribe)
-    .middleware(ValidateSignature::new());
+    .middleware(ValidateSignature);
 ```
 
 If you'd rather verify the signature manually inside a handler, call `has_valid_signature` on the `Request`:
@@ -234,12 +234,12 @@ pub async fn unsubscribe(request: Request) -> laravel::Result<Redirect> {
 > [!WARNING]
 > The signature covers the URL, not the request body. A form or JSON field with the same name as a query parameter replaces it in `request.input`, so read signed values from route parameters or with `request.query`.
 
-Some email providers automatically append tracking parameters, such as `utm_source`, to links in outgoing emails, which invalidates the signature. To allow specific query parameters on a single route, pass them to `ValidateSignature::new().ignore(...)`:
+Some email providers automatically append tracking parameters, such as `utm_source`, to links in outgoing emails, which invalidates the signature. To allow specific query parameters on a single route, pass them to `ValidateSignature::ignore(...)`:
 
 ```rust
 route
     .get("/unsubscribe/{user}", newsletter::unsubscribe)
-    .middleware(ValidateSignature::new().ignore(["utm_source", "utm_campaign"]));
+    .middleware(ValidateSignature::ignore(["utm_source", "utm_campaign"]));
 ```
 
 To ignore tracking parameters on every signed URL across your application, list them in the `APP_SIGNED_URL_IGNORE` environment variable instead. `request.has_valid_signature()` ignores these parameters as well:

@@ -657,3 +657,34 @@ async fn a_throttle_in_global_middleware_counts_every_request() {
 fn a_limit_allows_at_least_one_attempt() {
     let _ = Limit::per_minute(0);
 }
+
+#[tokio::test]
+async fn throttle_convenience_constructors_match_limit_constructors() {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route
+                    .get("/minute", || async { "ok" })
+                    .middleware(Throttle::per_minute(2));
+                route
+                    .get("/second", || async { "ok" })
+                    .middleware(Throttle::per_second(1));
+                route.get("/hour", || async { "ok" }).middleware(Throttle::per_hour(1));
+                route.get("/day", || async { "ok" }).middleware(Throttle::per_day(1));
+                route
+                    .get("/span", || async { "ok" })
+                    .middleware(Throttle::per(1, 5.minutes()));
+            });
+        })
+        .create();
+
+    app.get("/api/minute").await.assert_ok();
+    app.get("/api/minute").await.assert_ok();
+    app.get("/api/minute").await.assert_status(429);
+
+    for path in ["/api/second", "/api/hour", "/api/day", "/api/span"] {
+        app.get(path).await.assert_ok();
+        app.get(path).await.assert_status(429);
+    }
+}

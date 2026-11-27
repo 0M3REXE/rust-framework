@@ -39,7 +39,7 @@ use crate::http::{Request, Response};
 /// ```
 ///
 /// You attach middleware by value, so its parameters are fields that the compiler checks, as in
-/// `.middleware(`[`Throttle::new(Limit::per_minute(60))`](super::Throttle::new)`)`. If your
+/// `.middleware(`[`Throttle::per_minute(60)`](super::Throttle::per_minute)`)`. If your
 /// middleware is a single function, [`#[middleware]`](macro@crate::http::middleware) writes this
 /// impl for you. To use a tower layer as middleware, wrap it with [`layer`].
 pub trait Middleware: Send + Sync + 'static {

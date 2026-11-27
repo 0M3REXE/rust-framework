@@ -158,3 +158,59 @@ async fn streamed_bodies_are_read_in_the_request_context() {
         "data: <li>Write docs</li>\n\ndata: <li>Ship it</li>\n\n"
     );
 }
+
+#[tokio::test]
+async fn event_stream_channels_support_question_mark_context_and_stop_without_end_event_on_error() {
+    let reported = Arc::new(Mutex::new(Vec::<String>::new()));
+    let root = root();
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_config(|config, _| {
+            config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/channel", || async {
+                    EventStream::channel(async |sse| {
+                        let rendered = view("tasks", data! { task => "Channel" }).fragment("row").render()?;
+                        sse.send(Event::new("task", rendered)).await?;
+                        sse.send(Json(json!({ "step": 2 }))).await?;
+                        Ok(())
+                    })
+                });
+                route.get("/channel-error", || async {
+                    EventStream::channel(async |sse| {
+                        sse.send("first").await?;
+                        Err(laravel::abort_with(500, "stream exploded"))
+                    })
+                });
+            });
+        })
+        .with_errors({
+            let reported = Arc::clone(&reported);
+            move |errors, _| {
+                errors.report_all(move |error| reported.lock().unwrap().push(error.to_string()));
+            }
+        })
+        .create();
+
+    let ok = app.get("/channel").await;
+    ok.assert_ok()
+        .assert_header("content-type", "text/event-stream")
+        .assert_header("x-accel-buffering", "no");
+    assert_eq!(
+        ok.text(),
+        concat!(
+            "event: task\ndata: <li>Channel</li>\n\n",
+            "event: update\ndata: {\"step\":2}\n\n",
+            "event: update\ndata: </stream>\n\n",
+        )
+    );
+
+    let failed = app.get("/channel-error").await;
+    failed.assert_ok();
+    assert_eq!(failed.text(), "event: update\ndata: first\n\n");
+    let reported = reported.lock().unwrap();
+    assert_eq!(reported.len(), 1, "{reported:?}");
+    assert!(reported[0].contains("stream exploded"), "{reported:?}");
+}

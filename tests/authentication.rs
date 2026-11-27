@@ -1789,3 +1789,31 @@ async fn verification_pages_and_the_derive_need_each_other_to_serve_requests() {
         "{problems}"
     );
 }
+
+#[tokio::test]
+async fn broadcast_channel_with_authenticated_user_denies_guests_with_403_even_with_a_login_page() {
+    let users = Arc::new(Users::default());
+    let app = configure(&users)
+        .with_config(|config, _| {
+            config.broadcasting.default = "reverb".into();
+            config.broadcasting.add_connection(
+                "reverb",
+                laravel::config::broadcasting::Reverb::new("app", "key", "secret"),
+            );
+        })
+        .with_routing(|routing, _| {
+            routing.channels(|channel| {
+                channel.private(
+                    "orders.{order}",
+                    async |user: Authenticated<User>, Params(order): Params<u64>| user.id == order,
+                );
+            });
+        })
+        .create();
+
+    // Form-encoded guest request (as Echo sends) gets 403, not a 302 redirect to /login...
+    app.post("/broadcasting/auth")
+        .form([("socket_id", "3.97"), ("channel_name", "private-orders.42")])
+        .await
+        .assert_forbidden();
+}

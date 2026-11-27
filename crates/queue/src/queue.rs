@@ -54,6 +54,8 @@ pub use self::chain::{ChainDispatched, IntoJobs, PendingChain};
 pub use self::chain::{EncodedJob, Link};
 #[doc(hidden)]
 pub use self::delivery::Placement;
+#[doc(hidden)]
+pub use self::dispatch::dispatch_borrowed;
 pub use self::dispatch::{PendingBulk, PendingDispatch};
 pub use self::driver::{
     ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, QueueSizes, Reservation, ReservedJob,

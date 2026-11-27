@@ -1414,3 +1414,33 @@ async fn unregistered_feature_stores_stop_startup() {
         "the application's feature store is invalid: the feature store `redis` isn't registered"
     );
 }
+
+#[tokio::test]
+async fn option_scopes_check_user_or_guest_features_directly() -> laravel::Result<()> {
+    use laravel::prelude::*;
+
+    let app = app();
+
+    let (guest_banner, member_banner, guest_all, borrowed_guest) = app
+        .scope(async || {
+            let nobody: Option<Member> = None;
+            let member: Option<Member> = Some(Member { id: 2 });
+            let borrowed: Option<&Member> = None;
+
+            Ok::<_, laravel::Error>((
+                nobody.features().active(holiday_banner).await?,
+                member.features().active(holiday_banner).await?,
+                nobody.features().all().await?,
+                borrowed.features().active(holiday_banner).await?,
+            ))
+        })
+        .await?;
+
+    assert!(guest_banner);
+    assert!(!member_banner);
+    assert!(borrowed_guest);
+    assert_eq!(guest_all["holiday_banner"], json!(true));
+    assert_eq!(guest_all["new_api"], json!(false));
+
+    Ok(())
+}

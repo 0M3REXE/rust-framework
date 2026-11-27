@@ -186,9 +186,86 @@ async fn grouped_model_queries_check_existence(app: Application) -> laravel::Res
     .await
 }
 
+#[model]
+pub struct Release {
+    pub id: i64,
+    pub name: String,
+    pub published_at: Option<String>,
+    pub plays: i64,
+}
+
+impl Release {
+    fn popular(query: db::Builder<Self>) -> db::Builder<Self> {
+        query.filter(Self::plays.ge(50)).order_by(Self::plays.desc())
+    }
+}
+
+async fn scopes_and_negated_column_helpers_filter_models_and_tables(app: Application) -> laravel::Result<()> {
+    app.scope(async || {
+        let connection = db::default_connection()?;
+        connection
+            .schema()
+            .create("releases", |table| {
+                table.id();
+                table.string("name");
+                table.string("published_at").nullable();
+                table.big_integer("plays");
+            })
+            .await?;
+
+        let draft = create!(Release {
+            name: "Draft",
+            published_at: None::<String>,
+            plays: 90,
+        })
+        .await?;
+        let quiet = create!(Release {
+            name: "Quiet",
+            published_at: Some("2026-01-01".to_owned()),
+            plays: 10,
+        })
+        .await?;
+        let hit = create!(Release {
+            name: "Hit",
+            published_at: Some("2026-01-02".to_owned()),
+            plays: 80,
+        })
+        .await?;
+        let mega = create!(Release {
+            name: "Mega",
+            published_at: Some("2026-01-03".to_owned()),
+            plays: 200,
+        })
+        .await?;
+
+        let names: Vec<String> = Release::query()
+            .filter(Release::published_at.is_not_null())
+            .filter(Release::id.is_not_in([quiet.id, hit.id]))
+            .scope(Release::popular)
+            .get()
+            .await?
+            .into_iter()
+            .map(|release| release.name)
+            .collect();
+        assert_eq!(names, ["Mega"]);
+
+        let table_names: Vec<String> = db::table("releases")
+            .scope(|query| query.filter(db::col("published_at").is_not_null()))
+            .filter(db::col("id").is_not_in([draft.id, mega.id]))
+            .order_by("id")
+            .pluck("name")
+            .await?;
+        assert_eq!(table_names, ["Quiet", "Hit"]);
+
+        Ok(())
+    })
+    .await
+}
+
 on_each_database! {
     typed_columns_compare_with_subqueries => "laravel_model_subqueries",
     unions_of_model_queries_pluck_typed_columns => "laravel_model_union_pluck",
     grouped_model_queries_check_existence => "laravel_model_grouped_exists",
     unions_of_model_queries_order_by_typed_columns => "laravel_model_union_orders",
+    scopes_and_negated_column_helpers_filter_models_and_tables => "laravel_model_scopes",
 }

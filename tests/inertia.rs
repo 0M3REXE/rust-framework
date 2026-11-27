@@ -8,7 +8,7 @@ use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::{IntoResponse, Request};
-use laravel::inertia::{self, HttpResponse, Inertia, Props, Response, ValidationErrors, props};
+use laravel::inertia::{self, HttpResponse, Inertia, Page, Props, ValidationErrors, props};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 
@@ -35,7 +35,7 @@ impl inertia::Middleware for HandleInertiaRequests {
     }
 }
 
-async fn home(inertia: Inertia) -> Response {
+async fn home(inertia: Inertia) -> Page {
     inertia.render("Home", props! { "greeting" => "Hello" })
 }
 
@@ -953,4 +953,33 @@ async fn live_props_listen_for_broadcast_events() {
         inertia::on(&DraftSaved).unwrap_err().to_string(),
         "the `integration::inertia::DraftSaved` event broadcasts on no channels, so a live prop can't listen for it: return its channels from `broadcast_on`, or name one with `inertia::on_channel`"
     );
+}
+
+#[tokio::test]
+async fn inertia_render_returns_page_directly_without_shadowing_response() {
+    use laravel::prelude::*;
+
+    async fn show() -> Page {
+        inertia::render("Posts/Show", props! { title => "Hello" })
+            .flash("toast", "Loaded!")
+            .with_header("x-page", "show")
+    }
+
+    let app = app_with(|routing| {
+        routing.web(|route: &mut Router| {
+            route.get("/direct", show);
+        });
+    });
+
+    let response = app
+        .get("/direct")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .await;
+    response.assert_ok().assert_header("x-page", "show");
+    response
+        .assert_inertia()
+        .component("Posts/Show")
+        .equals("title", "Hello")
+        .flash("toast", "Loaded!");
 }

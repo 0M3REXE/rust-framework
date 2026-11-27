@@ -11,13 +11,13 @@ use axum::response::IntoResponse;
 use http::request::Parts;
 
 use ::inertia::PropError;
-use ::inertia::axum::InertiaLayer;
+use ::inertia::axum::{InertiaLayer, MissingInertiaLayer};
 use ::inertia::ssr::HttpGateway;
 pub use ::inertia::testing::AssertablePage;
 pub use ::inertia::{
-    ChannelType, Config, HttpResponse, Inertia, IntoProp, IntoProps, LiveChannel, LiveListener, Page, Prop, Props,
-    ProvidesScrollMetadata, Response, ScrollMetadata, ValidationErrors, always, deep_merge, defer, lazy, live, merge,
-    once, optional, props, scroll, scroll_with, try_lazy,
+    ChannelType, Config, HttpResponse, IntoProp, IntoProps, LiveChannel, LiveListener, Page as PageObject, Prop, Props,
+    ProvidesScrollMetadata, ScrollMetadata, ValidationErrors, always, deep_merge, defer, lazy, live, merge, once,
+    optional, props, scroll, scroll_with, try_lazy,
 };
 
 use crate::broadcast::{Broadcast, Channel, ChannelKind};
@@ -154,27 +154,238 @@ pub const fn middleware<M: Middleware>(middleware: M) -> Adapter<M> {
     Adapter(middleware)
 }
 
-/// Renders a page component with its props as the current request's page. Return the response
+/// A page render, returned from a handler by [`render`] or [`Inertia::render`].
+///
+/// The page resolves its props and becomes JSON for Inertia visits or the root view's HTML
+/// document for first visits. On a route without Inertia's middleware, returning the page fails
+/// the request with a `500`.
+///
+/// ```no_run
+/// use laravel::inertia::{self, Page, props};
+///
+/// pub async fn show() -> Page {
+///     inertia::render("Users/Show", props! { name => "Taylor" })
+///         .flash("toast", "Welcome back!")
+/// }
+/// ```
+#[must_use = "a page render does nothing unless it is returned"]
+pub struct Page(Result<::inertia::Response>);
+
+impl Page {
+    fn map(self, f: impl FnOnce(::inertia::Response) -> ::inertia::Response) -> Self {
+        Self(self.0.map(f))
+    }
+
+    /// Add a prop.
+    pub fn with(self, key: impl Into<String>, value: impl IntoProp) -> Self {
+        self.map(|response| response.with(key, value))
+    }
+
+    /// Add data for the root view only, which the page doesn't receive.
+    pub fn with_view_data(self, key: impl Into<String>, value: impl serde::Serialize) -> Self {
+        self.map(|response| response.with_view_data(key, value))
+    }
+
+    /// Flash data to this page.
+    pub fn flash(self, key: impl Into<String>, value: impl serde::Serialize) -> Self {
+        self.map(|response| response.flash(key, value))
+    }
+
+    /// Send a header with the page, whether it's sent as JSON or as a whole document. It replaces
+    /// any header of the same name.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the name or value isn't a valid header.
+    #[track_caller]
+    pub fn with_header<K, V>(self, name: K, value: V) -> Self
+    where
+        K: TryInto<http::HeaderName>,
+        K::Error: fmt::Debug,
+        V: TryInto<http::HeaderValue>,
+        V::Error: fmt::Debug,
+    {
+        self.map(|response| response.with_header(name, value))
+    }
+
+    /// Send several headers with the page.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a name or value isn't a valid header.
+    #[track_caller]
+    pub fn with_headers<K, V>(self, headers: impl IntoIterator<Item = (K, V)>) -> Self
+    where
+        K: TryInto<http::HeaderName>,
+        K::Error: fmt::Debug,
+        V: TryInto<http::HeaderValue>,
+        V::Error: fmt::Debug,
+    {
+        self.map(|response| response.with_headers(headers))
+    }
+
+    /// Encrypt this page in the browser history.
+    pub fn encrypt_history(self, encrypt: bool) -> Self {
+        self.map(|response| response.encrypt_history(encrypt))
+    }
+
+    /// Clear the browser history when this page is visited.
+    pub fn clear_history(self) -> Self {
+        self.map(::inertia::Response::clear_history)
+    }
+
+    /// Send integers outside JavaScript's safe range as `BigInt`s.
+    pub fn preserve_big_integers(self, preserve: bool) -> Self {
+        self.map(|response| response.preserve_big_integers(preserve))
+    }
+
+    /// Render this page on the client, even when SSR is enabled.
+    pub fn without_ssr(self) -> Self {
+        self.map(::inertia::Response::without_ssr)
+    }
+}
+
+impl fmt::Debug for Page {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Page").finish_non_exhaustive()
+    }
+}
+
+impl crate::http::IntoResponse for Page {
+    fn into_response(self) -> crate::http::Response {
+        match self.0 {
+            Ok(response) => crate::http::IntoResponse::into_response(response),
+            Err(error) => crate::http::IntoResponse::into_response(error),
+        }
+    }
+}
+
+/// The current request's Inertia handle, available as a handler extractor or from
+/// [`Request::inertia`].
+///
+/// Clones share state, so props shared or data flashed through one clone apply to the page
+/// rendered through another.
+#[derive(Clone, Debug)]
+pub struct Inertia(::inertia::Inertia);
+
+impl Inertia {
+    /// The Inertia configuration for this request.
+    #[must_use]
+    pub fn config(&self) -> &Config {
+        self.0.config()
+    }
+
+    /// Render a page component.
+    ///
+    /// `props` may be [`Props`], usually built with [`props!`], or any `Serialize` type that
+    /// serializes to an object, such as a struct.
+    pub fn render(&self, component: impl Into<String>, props: impl IntoProps) -> Page {
+        Page(Ok(self.0.render(component, props)))
+    }
+
+    /// Share a prop with this request's page.
+    pub fn share(&self, key: impl Into<String>, value: impl IntoProp) -> &Self {
+        self.0.share(key, value);
+        self
+    }
+
+    /// Flash data to the next page, in its `flash` field. Unlike props, flash data isn't kept in
+    /// the browser history, which suits notifications.
+    pub fn flash(&self, key: impl Into<String>, value: impl serde::Serialize) -> &Self {
+        self.0.flash(key, value);
+        self
+    }
+
+    /// Share validation errors with the next page, in the default error bag.
+    pub fn with_errors(&self, errors: impl Into<ValidationErrors>) -> &Self {
+        self.0.with_errors(errors);
+        self
+    }
+
+    /// Share validation errors with the next page, in the given error bag.
+    pub fn with_errors_in(&self, bag: impl Into<String>, errors: impl Into<ValidationErrors>) -> &Self {
+        self.0.with_errors_in(bag, errors);
+        self
+    }
+
+    /// Clear the browser history on the next page, so encrypted pages can't be restored.
+    pub fn clear_history(&self) -> &Self {
+        self.0.clear_history();
+        self
+    }
+
+    /// Keep the URL fragment of the current visit across the next redirect.
+    pub fn preserve_fragment(&self) -> &Self {
+        self.0.preserve_fragment();
+        self
+    }
+
+    /// Encrypt this request's page in the browser history.
+    pub fn encrypt_history(&self, encrypt: bool) -> &Self {
+        self.0.encrypt_history(encrypt);
+        self
+    }
+
+    /// Redirect back to the previous page (the `Referer`), or `/`.
+    #[must_use = "a redirect does nothing unless it's returned"]
+    pub fn back(&self) -> HttpResponse {
+        self.0.back()
+    }
+
+    /// Share validation errors with the next page and redirect back.
+    #[must_use = "a redirect does nothing unless it's returned"]
+    pub fn back_with_errors(&self, errors: impl Into<ValidationErrors>) -> HttpResponse {
+        self.0.back_with_errors(errors)
+    }
+
+    /// Redirect to an external URL, or force a full page load. Inertia visits receive a
+    /// `409 Conflict` with an `X-Inertia-Location` header.
+    #[must_use = "a redirect does nothing unless it's returned"]
+    pub fn location(&self, url: impl AsRef<str>) -> HttpResponse {
+        self.0.location(url)
+    }
+}
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Inertia {
+    type Rejection = MissingInertiaLayer;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> std::result::Result<Self, Self::Rejection> {
+        <::inertia::Inertia as axum::extract::FromRequestParts<S>>::from_request_parts(parts, state)
+            .await
+            .map(Self)
+    }
+}
+
+impl<S: Send + Sync> axum::extract::OptionalFromRequestParts<S> for Inertia {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> std::result::Result<Option<Self>, Self::Rejection> {
+        <::inertia::Inertia as axum::extract::OptionalFromRequestParts<S>>::from_request_parts(parts, state)
+            .await
+            .map(|inertia| inertia.map(Self))
+    }
+}
+
+/// Renders a page component with its props as the current request's page. Return the [`Page`]
 /// from a handler:
 ///
 /// ```no_run
-/// use laravel::inertia::{self, Response, props};
+/// use laravel::inertia::{self, Page, props};
 ///
-/// pub async fn show() -> laravel::Result<Response> {
+/// pub async fn show() -> Page {
 ///     inertia::render("Users/Show", props! { name => "Taylor" })
 /// }
 /// ```
 ///
-/// # Errors
-///
-/// Fails with a `500` on routes without Inertia's middleware, such as routes in the `api` group.
+/// On a route without Inertia's middleware, such as a route in the `api` group, returning the
+/// page fails the request with a `500`.
 ///
 /// # Panics
 ///
 /// Panics outside of the application.
 #[track_caller]
-pub fn render(component: impl Into<String>, props: impl IntoProps) -> Result<Response> {
-    Ok(current("laravel::inertia::render()")?.render(component, props))
+pub fn render(component: impl Into<String>, props: impl IntoProps) -> Page {
+    Page(current("laravel::inertia::render()").map(|inertia| inertia.render(component, props)))
 }
 
 /// Flashes data to the next page. The data goes in the page's `flash` field rather than its
@@ -236,7 +447,7 @@ pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
 ///
 /// ```no_run
 /// use laravel::event::Event;
-/// use laravel::inertia::{self, Response, props};
+/// use laravel::inertia::{self, Page, props};
 /// use laravel::routing::Params;
 ///
 /// #[derive(Event)]
@@ -245,13 +456,13 @@ pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
 ///     pub order_id: u64,
 /// }
 ///
-/// pub async fn show(Params(order_id): Params<u64>) -> laravel::Result<Response> {
-///     inertia::render(
+/// pub async fn show(Params(order_id): Params<u64>) -> laravel::Result<Page> {
+///     Ok(inertia::render(
 ///         "Orders/Show",
 ///         props! {
 ///             order => inertia::lazy(async move || order_id).live(inertia::on(&OrderUpdated { order_id })?),
 ///         },
-///     )
+///     ))
 /// }
 /// # fn web(route: &mut laravel::routing::Router) { route.get("/orders/{order}", show); }
 /// ```
@@ -315,15 +526,15 @@ impl From<Channel> for LiveChannel {
 
 /// The Inertia instance of the request a context belongs to, while Inertia's middleware runs.
 #[derive(Default)]
-struct Current(Mutex<Option<Inertia>>);
+struct Current(Mutex<Option<::inertia::Inertia>>);
 
-fn bound(context: &Context) -> Option<Inertia> {
+fn bound(context: &Context) -> Option<::inertia::Inertia> {
     let current = context.request()?.local::<Current>();
 
     current.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-fn bind(context: &Context, inertia: Option<Inertia>) {
+fn bind(context: &Context, inertia: Option<::inertia::Inertia>) {
     if let Some(request) = context.request() {
         let current = request.local::<Current>();
         *current.0.lock().unwrap_or_else(PoisonError::into_inner) = inertia;
@@ -331,7 +542,7 @@ fn bind(context: &Context, inertia: Option<Inertia>) {
 }
 
 #[track_caller]
-fn current(helper: &str) -> Result<Inertia> {
+fn current(helper: &str) -> Result<::inertia::Inertia> {
     bound(&Context::expect(helper)).ok_or_else(|| {
         crate::error::fail(format!(
             "`{helper}` needs Inertia's middleware: use it in routes of the `web` group, which has it"
@@ -377,7 +588,7 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
                 |mut request| async move {
                     let inertia = request
                         .extensions()
-                        .get::<Inertia>()
+                        .get::<::inertia::Inertia>()
                         .cloned()
                         .expect("InertiaLayer installs Inertia before calling its handler");
                     if let Some(context) = Context::current() {
@@ -446,7 +657,7 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
 /// the render, because Inertia's client adds the head prop's strings to the document head as
 /// markup. On an error page, which `rescue` renders, the head replaces such a prop instead, so
 /// that the error page still renders.
-fn share_head(inertia: &Inertia, context: &Context, rescue: bool) {
+fn share_head(inertia: &::inertia::Inertia, context: &Context, rescue: bool) {
     let name = context.part::<crate::head::HeadConfig>().inertia_prop_name().to_owned();
 
     inertia.before_render(move |shared, page| {
@@ -492,7 +703,7 @@ async fn render_prop_failure<M: Middleware>(
 
     // The failed render used up the shared props, so share them again for the error page...
     if middleware.error_page().is_some()
-        && let Some(inertia) = parts.extensions.get::<Inertia>()
+        && let Some(inertia) = parts.extensions.get::<::inertia::Inertia>()
     {
         match middleware.share(&request).await {
             Ok(shared) => {
@@ -555,7 +766,7 @@ pub struct RootPage<'a> {
 impl RootPage<'_> {
     /// The page's component, props, URL, and asset version.
     #[must_use]
-    pub const fn page(&self) -> &Page {
+    pub const fn page(&self) -> &PageObject {
         self.view.page
     }
 
@@ -577,7 +788,7 @@ impl RootPage<'_> {
         self.view.ssr
     }
 
-    /// The data for the root view only, from [`Response::with_view_data`].
+    /// The data for the root view only, from [`Page::with_view_data`].
     #[must_use]
     pub const fn view_data(&self) -> &serde_json::Map<String, serde_json::Value> {
         self.view.data
@@ -588,7 +799,7 @@ impl RootPage<'_> {
     /// - `page` holds the page, as in `{{ page.component }}`.
     /// - `inertia` holds the page's body, as markup.
     /// - `inertia_head` holds the page's head elements, as markup.
-    /// - The response's [view data](Response::with_view_data) is added as well.
+    /// - The page's [view data](Page::with_view_data) is added as well.
     ///
     /// ```html
     /// <head>
@@ -622,7 +833,7 @@ impl fmt::Debug for RootPage<'_> {
     }
 }
 
-fn error_pages(inertia: Inertia, component: String) -> ErrorPages {
+fn error_pages(inertia: ::inertia::Inertia, component: String) -> ErrorPages {
     ErrorPages(Arc::new(move |status, message| {
         // One nested prop, so shared props such as a flashed `status` or `message` keep their values here...
         let props = props! { error => serde_json::json!({ "status": status.as_u16(), "message": message }) };
@@ -699,7 +910,7 @@ impl Request {
     /// middleware. New applications run it in the `web` group. An error renderer uses it to
     /// render a page, as in `request.inertia()?.render("Billing/CardDeclined", props)`.
     pub fn inertia(&self) -> Option<Inertia> {
-        self.extension::<Inertia>().cloned()
+        self.extension::<::inertia::Inertia>().cloned().map(Inertia)
     }
 }
 

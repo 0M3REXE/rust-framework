@@ -83,18 +83,18 @@ pub struct Post {
 You can query a model directly from a route handler:
 
 ```rust
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 
 use crate::models::Post;
 
-pub async fn index() -> laravel::Result<inertia::Response> {
+pub async fn index() -> laravel::Result<Page> {
     let posts = Post::query()
-        .filter(Post::votes.gt(100) & !Post::published_at.is_null())
+        .filter(Post::votes.gt(100) & Post::published_at.is_not_null())
         .order_by(Post::published_at.desc())
         .get()
         .await?;
 
-    inertia::render("Posts/Index", props! { posts })
+    Ok(inertia::render("Posts/Index", props! { posts }))
 }
 ```
 
@@ -391,7 +391,7 @@ For filtering, ordering, limits, or [pagination](pagination.md), begin a query w
 
 ```rust
 let posts = Post::query()
-    .filter(!Post::published_at.is_null())
+    .filter(Post::published_at.is_not_null())
     .order_by(Post::published_at.desc())
     .limit(10)
     .get()
@@ -485,7 +485,7 @@ let title = Post::query()
 let posts = Post::query()
     .filter(Post::user_id.eq(user.id))
     .filter(Post::votes.ge(10))
-    .filter(!Post::published_at.is_null())
+    .filter(Post::published_at.is_not_null())
     .get()
     .await?;
 
@@ -512,9 +512,9 @@ Here are all of the comparison and ordering methods available on typed columns:
 | Method | Columns | SQL |
 | --- | --- | --- |
 | `eq`, `ne`, `lt`, `le`, `gt`, `ge` | Every column | `=`, `<>`, `<`, `<=`, `>`, `>=` |
-| `is_in(values)` | Every column | `in (...)`. An empty list matches no rows, and a [subquery](#comparing-with-subqueries) matches the rows it returns |
+| `is_in(values)`, `is_not_in(values)` | Every column | `in (...)`, `not in (...)`. An empty `is_in` matches no rows, an empty `is_not_in` matches every row, and a [subquery](#comparing-with-subqueries) matches the rows it returns |
 | `between(low, high)` | Every column | `between ... and ...` |
-| `is_null()` | `Option<T>` columns | `is null` |
+| `is_null()`, `is_not_null()` | `Option<T>` columns | `is null`, `is not null` |
 | `like(pattern)` | `String` and `Option<String>` columns | `like`, where `%` and `_` are wildcards |
 | `like_case_sensitive(pattern)` | `String` and `Option<String>` columns | Case-sensitive `like` across all databases |
 | `starts_with`, `ends_with`, `contains` | `String` and `Option<String>` columns | `like`, where `%` and `_` in the text match only themselves |
@@ -542,7 +542,7 @@ Model queries support the same aggregate methods as [`db::table`](queries.md#agg
 
 ```rust
 let published = Post::query()
-    .filter(!Post::published_at.is_null())
+    .filter(Post::published_at.is_not_null())
     .count()
     .await?;
 
@@ -589,7 +589,7 @@ When displaying a long list of models, call `paginate` on a model query to retur
 
 ```rust
 let posts = Post::query()
-    .filter(!Post::published_at.is_null())
+    .filter(Post::published_at.is_not_null())
     .order_by(Post::published_at.desc())
     .paginate(15)
     .await?;
@@ -611,7 +611,7 @@ impl Post {
     }
 
     pub fn is_published() -> Condition {
-        !Post::published_at.is_null()
+        Post::published_at.is_not_null()
     }
 }
 
@@ -638,7 +638,7 @@ let posts = Post::query()
     .await?;
 ```
 
-If a reusable scope needs to apply ordering, limits, or eager loads in addition to filters, accept and return `Builder<Self>`:
+If a reusable scope needs to apply ordering, limits, or eager loads in addition to filters, accept and return `Builder<Self>`, and chain it onto any query with `scope`:
 
 ```rust
 use laravel::db::Builder;
@@ -649,7 +649,11 @@ impl Post {
     }
 }
 
-let posts = Post::trending(Post::query()).get().await?;
+let posts = Post::query()
+    .filter(Post::is_published())
+    .scope(Post::trending)
+    .get()
+    .await?;
 ```
 
 <a name="chunking-and-streaming"></a>
@@ -760,11 +764,11 @@ route.get("/posts/{post}", posts::show);
 ```
 
 ```rust
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 
 use crate::models::Post;
 
-pub async fn show(post: Post) -> laravel::Result<inertia::Response> {
+pub async fn show(post: Post) -> Page {
     inertia::render("Posts/Show", props! { post })
 }
 ```
@@ -810,7 +814,7 @@ A route can nest one model under another, such as `/users/{user}/blog/{post:slug
 ```rust
 route.get("/users/{user}/blog/{post:slug}", blog::show);
 
-pub async fn show(user: User, post: Post) -> laravel::Result<inertia::Response> {
+pub async fn show(user: User, post: Post) -> Page {
     inertia::render("Posts/Show", props! { user, post })
 }
 ```

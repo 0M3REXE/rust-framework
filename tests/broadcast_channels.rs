@@ -671,3 +671,105 @@ mod models {
         Ok(())
     }
 }
+
+#[tokio::test]
+async fn channels_with_authenticated_user_deny_guests_with_403_even_with_a_login_page() {
+    use laravel::auth::{Authenticatable, Authenticated, RememberToken, UserProvider};
+    use laravel::hash::PasswordHash;
+
+    #[derive(Clone, Authenticatable)]
+    struct Member {
+        id: u64,
+        password: Option<PasswordHash>,
+        remember_token: Option<RememberToken>,
+    }
+
+    struct Members;
+
+    impl UserProvider for Members {
+        type User = Member;
+
+        async fn find(&self, id: &u64) -> laravel::Result<Option<Member>> {
+            Ok(Some(Member {
+                id: *id,
+                password: None,
+                remember_token: None,
+            }))
+        }
+
+        async fn find_for_login(&self, _: &str) -> laravel::Result<Option<Member>> {
+            Ok(None)
+        }
+
+        async fn update_password(&self, _: &Member, _: &PasswordHash) -> laravel::Result<()> {
+            Ok(())
+        }
+
+        async fn update_remember_token(&self, _: &Member, _: &str) -> laravel::Result<()> {
+            Ok(())
+        }
+    }
+
+    let app = configure()
+        .with_services(|app| {
+            app.instance(Members);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Members>();
+        })
+        .with_routing(|routing, _| {
+            routing.channels(|channel| {
+                channel.private(
+                    "orders.{order}",
+                    async |user: Authenticated<Member>, Params(order): Params<u64>| user.id == order,
+                );
+                channel.presence(
+                    "rooms.{room}",
+                    async |user: Authenticated<Member>, Params(room): Params<u64>| {
+                        if room == 7 {
+                            Ok(Some(laravel::broadcast::Member::new(
+                                user.id.to_string(),
+                                json!({ "id": user.id }),
+                            )?))
+                        } else {
+                            Ok(None)
+                        }
+                    },
+                );
+            });
+        })
+        .create();
+
+    let member = Member {
+        id: 42,
+        password: None,
+        remember_token: None,
+    };
+
+    // Form-encoded guest request (as Echo sends) gets 403, not a 302 redirect to /login...
+    app.post("/broadcasting/auth")
+        .form([("socket_id", "3.97"), ("channel_name", "private-orders.42")])
+        .await
+        .assert_forbidden();
+    app.post("/broadcasting/auth")
+        .json(json!({"socket_id": "3.97", "channel_name": "presence-rooms.7"}))
+        .await
+        .assert_forbidden();
+
+    // Authenticated member succeeds on their own channel and is denied on another...
+    app.post("/broadcasting/auth")
+        .acting_as(&member)
+        .form([("socket_id", "3.97"), ("channel_name", "private-orders.42")])
+        .await
+        .assert_ok();
+    app.post("/broadcasting/auth")
+        .acting_as(&member)
+        .form([("socket_id", "3.97"), ("channel_name", "private-orders.99")])
+        .await
+        .assert_forbidden();
+    app.post("/broadcasting/auth")
+        .acting_as(&member)
+        .form([("socket_id", "3.97"), ("channel_name", "presence-rooms.7")])
+        .await
+        .assert_ok();
+}

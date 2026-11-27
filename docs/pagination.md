@@ -202,7 +202,7 @@ let users = User::query().order_by(User::name).paginate(15).await?.with_query_st
 To preserve only specific parameters, pass them to `appends`. It accepts key-value pairs such as `[("view", "grid")]` or a serializable struct such as your validated filters, omitting `None` fields. Marking the filter form [`lenient`](validation.md#lenient-input) ensures an invalid bookmark parameter such as `?sort=bogus` is ignored instead of redirecting away from the page:
 
 ```rust
-use laravel::inertia::{self, Response, props};
+use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
@@ -216,7 +216,7 @@ pub struct Filters {
     sort: Option<String>,
 }
 
-pub async fn index(Valid(filters): Valid<Filters>) -> laravel::Result<Response> {
+pub async fn index(Valid(filters): Valid<Filters>) -> laravel::Result<Page> {
     let users = User::query()
         .filter(filters.search.as_ref().map(|term| User::name.like(format!("%{term}%"))))
         .order_by(User::name)
@@ -224,7 +224,7 @@ pub async fn index(Valid(filters): Valid<Filters>) -> laravel::Result<Response> 
         .await?
         .appends(&filters);
 
-    inertia::render("Users/Index", props! { users })
+    Ok(inertia::render("Users/Index", props! { users }))
 }
 ```
 
@@ -454,10 +454,9 @@ If you render pagination links on multiple pages, extract this into a reusable c
 A feed often reads better as one long list that grows as the user scrolls than as numbered pages. Inertia's `<InfiniteScroll>` component loads the next page when the user nears the end of the list. Pass the paginator through `inertia::scroll_with`, which takes a callback that fetches the page:
 
 ```rust
-use laravel::inertia::{self, Response, props};
-use laravel::prelude::*;
+use laravel::inertia::{self, Page, props};
 
-pub async fn index() -> laravel::Result<Response> {
+pub async fn index() -> Page {
     inertia::render("Posts/Index", props! {
         posts => inertia::scroll_with(async || {
             Post::query().order_by(Post::id.desc()).cursor_paginate(15).await

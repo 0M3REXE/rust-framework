@@ -46,9 +46,18 @@ impl EncodedJob {
         reason = "dispatch takes the job, and only its payload outlives it"
     )]
     pub fn new<J: Job>(job: J) -> Result<Self> {
+        Self::from_ref(&job)
+    }
+
+    /// Encode a borrowed `job` into a storable payload.
+    ///
+    /// # Errors
+    ///
+    /// Fails when encoding the job fails.
+    pub fn from_ref<J: Job>(job: &J) -> Result<Self> {
         let debounce_id = J::options().debounce_for.map(|_| job.debounce_id());
         let mut rows = ModelRows::new();
-        let data = super::queueable::store("job", J::NAME, &job, &mut rows)?;
+        let data = super::queueable::store("job", J::NAME, job, &mut rows)?;
 
         Ok(Self {
             id: JobId::generate(),

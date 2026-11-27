@@ -266,11 +266,10 @@ pub fn holiday_banner(user: Option<&User>) -> bool {
 }
 ```
 
-In handlers accessible to both signed-in users and guests, extract `Auth<User>` and fall back to `feature::guest::<User>()`:
+In handlers accessible to both signed-in users and guests, extract `Auth<User>` and call `.features()` directly on the `Option<User>` returned by `auth.user()` (when `None`, Laravel evaluates the flag for a guest):
 
 ```rust
 use laravel::auth::Auth;
-use laravel::feature;
 use laravel::prelude::*;
 
 use crate::features;
@@ -279,18 +278,15 @@ use crate::models::User;
 pub async fn home(auth: Auth<User>) -> laravel::Result<Response> {
     let user = auth.user().await?;
 
-    let checks = match &user {
-        Some(user) => user.features(),
-        None => feature::guest::<User>(),
-    };
-
-    if checks.active(features::holiday_banner).await? {
+    if user.features().active(features::holiday_banner).await? {
         // Show the banner...
     }
 
     Ok(view("home", ()).into_response())
 }
 ```
+
+When you want to check or update the guest scope directly without an `Option<User>`, call `feature::guest::<User>()`.
 
 <a name="application-wide-features"></a>
 ### Application-wide features
@@ -360,7 +356,6 @@ In an [Inertia](inertia.md) application, share this object from your middleware'
 
 ```rust
 // src/http/middleware/handle_inertia_requests.rs
-use laravel::feature;
 use laravel::inertia::{self, Props, props};
 use laravel::prelude::*;
 
@@ -369,11 +364,7 @@ use crate::models::User;
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
         let user: Option<User> = request.user().await?;
-
-        let features = match &user {
-            Some(user) => user.features().all().await?,
-            None => feature::guest::<User>().all().await?,
-        };
+        let features = user.features().all().await?;
 
         Ok(props! {
             features => features,

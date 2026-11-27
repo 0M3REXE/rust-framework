@@ -475,6 +475,39 @@ pub trait HasFeatures: Sized + Send + Sync + 'static {
     }
 }
 
+/// Check and change features on an `Option<S>` or `Option<&S>`, treating `None` as a guest.
+///
+/// The prelude imports this trait, so `user.features()` works on `Option<User>` and
+/// `Option<&User>` without an extra import:
+///
+/// ```no_run,standalone_crate
+/// # use laravel::feature::{flag, HasFeatures, OptionalFeatures, ScopeKey};
+/// # pub struct User;
+/// # impl HasFeatures for User {
+/// #     fn feature_key(&self) -> ScopeKey { ScopeKey::new("User", 1) }
+/// # }
+/// # #[flag] fn holiday_banner(user: Option<&User>) -> bool { user.is_none() }
+/// # async fn example(user: Option<User>) -> laravel::Result<()> {
+/// let banner = user.features().active(holiday_banner).await?;
+/// # Ok(()) }
+/// ```
+pub trait OptionalFeatures<S: HasFeatures> {
+    /// Check and change features for the scope, or for a guest when `None`.
+    fn features(&self) -> Features<'_, S>;
+}
+
+impl<S: HasFeatures> OptionalFeatures<S> for Option<S> {
+    fn features(&self) -> Features<'_, S> {
+        Features { scope: self.as_ref() }
+    }
+}
+
+impl<S: HasFeatures> OptionalFeatures<S> for Option<&S> {
+    fn features(&self) -> Features<'_, S> {
+        Features { scope: *self }
+    }
+}
+
 /// A user's key is its type's name and ID, as `User|42`.
 impl<U: Authenticatable> HasFeatures for U {
     /// # Panics

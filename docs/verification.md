@@ -53,18 +53,17 @@ Email verification requires three routes behind `Authenticate`: a notice page pr
 ```rust
 use laravel::auth::Authenticate;
 use laravel::http::middleware::Throttle;
-use laravel::rate_limit::Limit;
 
 route.middleware(Authenticate).group(|route| {
     route.get("/verify-email", verification::notice);
 
     route
         .post("/verify-email", verification::resend)
-        .middleware(Throttle::new(Limit::per_minute(6)).bucket("verification-resend"));
+        .middleware(Throttle::per_minute(6).bucket("verification-resend"));
 
     route
         .get("/verify-email/{id}/{hash}", verification::verify)
-        .middleware(Throttle::new(Limit::per_minute(6)).bucket("verification-verify"));
+        .middleware(Throttle::per_minute(6).bucket("verification-verify"));
 });
 ```
 
@@ -134,12 +133,12 @@ use laravel::inertia::{self, props};
 use laravel::prelude::*;
 
 #[laravel::auth::page(verification_notice)]
-pub async fn notice(user: Authenticated<User>) -> laravel::Result<Response> {
+pub async fn notice(user: Authenticated<User>) -> Response {
     if user.has_verified_email() {
-        return Ok(Redirect::intended(dashboard::show, ()).into_response());
+        return Redirect::intended(dashboard::show, ()).into_response();
     }
 
-    Ok(inertia::render("auth/VerifyEmail", props! { "email" => &user.email })?.into_response())
+    inertia::render("auth/VerifyEmail", props! { "email" => &user.email }).into_response()
 }
 
 pub async fn resend(

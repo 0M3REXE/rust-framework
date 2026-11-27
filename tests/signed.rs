@@ -47,9 +47,9 @@ fn app_with_key(key: Option<String>) -> Application {
             routing.web(|route: &mut Router| {
                 route
                     .get("/unsubscribe/{user}", unsubscribe)
-                    .middleware(ValidateSignature::new().ignore(["utm_source"]));
+                    .middleware(ValidateSignature::ignore(["utm_source"]));
                 route.get("/check", check);
-                route.get("/", home).middleware(ValidateSignature::new());
+                route.get("/", home).middleware(ValidateSignature);
             });
         })
         .create()
@@ -225,10 +225,10 @@ async fn temporary_signed_routes_keep_expires_in_the_query_even_when_a_route_par
             routing.routes(|route| {
                 route
                     .get("/links/{expires?}", optional_param)
-                    .middleware(ValidateSignature::new());
+                    .middleware(ValidateSignature);
                 route
                     .get("/tokens/{expires}", required_param)
-                    .middleware(ValidateSignature::new());
+                    .middleware(ValidateSignature);
             });
         })
         .create();

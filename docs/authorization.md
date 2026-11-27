@@ -269,7 +269,7 @@ Once your policy is defined, check abilities in your handlers using `authorize` 
 In a handler, extract the signed-in user with `Authenticated<User>` and resolve the target model via [route model binding](models.md#route-model-binding):
 
 ```rust
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
 use crate::models::{Post, User};
@@ -278,19 +278,19 @@ use crate::policies::post::PostPolicy;
 pub async fn edit(
     user: Authenticated<User>,
     post: Post,
-) -> laravel::Result<inertia::Response> {
+) -> laravel::Result<Page> {
     user.authorize(PostPolicy::update, &post).await?;
 
-    inertia::render("Posts/Edit", props! { "post" => &post })
+    Ok(inertia::render("Posts/Edit", props! { "post" => &post }))
 }
 
 pub async fn show(
     user: Authenticated<User>,
     post: Post,
-) -> laravel::Result<inertia::Response> {
+) -> laravel::Result<Page> {
     let can_delete = user.can(PostPolicy::delete, &post).await?;
 
-    inertia::render("Posts/Show", props! { "post" => &post, "canDelete" => can_delete })
+    Ok(inertia::render("Posts/Show", props! { "post" => &post, "canDelete" => can_delete }))
 }
 ```
 
@@ -301,10 +301,10 @@ Both methods come from the `Authorizable` trait imported by the [prelude](prelud
 For abilities that do not take a model or any additional arguments beyond the user (such as `PostPolicy::create`), pass `()` as the second argument:
 
 ```rust
-pub async fn create(user: Authenticated<User>) -> laravel::Result<inertia::Response> {
+pub async fn create(user: Authenticated<User>) -> laravel::Result<Page> {
     user.authorize(PostPolicy::create, ()).await?;
 
-    inertia::render("Posts/Create", props! {})
+    Ok(inertia::render("Posts/Create", props! {}))
 }
 ```
 
@@ -315,19 +315,19 @@ When a route is accessible to guests as well as signed-in users, call `can` or `
 
 ```rust
 use laravel::auth::Auth;
-use laravel::inertia;
+use laravel::inertia::Page;
 use laravel::prelude::*;
 
 use crate::models::{Post, User};
 use crate::policies::post::PostPolicy;
 
-pub async fn show(auth: Auth<User>, post: Post) -> laravel::Result<inertia::Response> {
+pub async fn show(auth: Auth<User>, post: Post) -> laravel::Result<Page> {
     auth.authorize(PostPolicy::view, &post).await?;
 
     // ...
 }
 
-pub async fn create(request: Request) -> laravel::Result<inertia::Response> {
+pub async fn create(request: Request) -> laravel::Result<Page> {
     request.authorize(PostPolicy::create, ()).await?;
 
     // ...
@@ -468,7 +468,7 @@ For abilities that every template needs, share them for the current request with
 With [Inertia](inertia.md), pass the checked abilities as props:
 
 ```rust
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::json;
 
@@ -478,13 +478,13 @@ use crate::policies::post::PostPolicy;
 pub async fn show(
     user: Authenticated<User>,
     post: Post,
-) -> laravel::Result<inertia::Response> {
+) -> laravel::Result<Page> {
     let can = json!({
         "update": user.can(PostPolicy::update, &post).await?,
         "delete": user.can(PostPolicy::delete, &post).await?,
     });
 
-    inertia::render("Posts/Show", props! { "post" => &post, "can" => can })
+    Ok(inertia::render("Posts/Show", props! { "post" => &post, "can" => can }))
 }
 ```
 

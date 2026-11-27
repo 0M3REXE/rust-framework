@@ -672,6 +672,21 @@ impl<M> Builder<M> {
             .order_by(distance)
     }
 
+    /// Apply `clauses` to this query, such as a reusable scope function.
+    ///
+    /// ```
+    /// use laravel::db::{self, Builder, col};
+    ///
+    /// fn popular(query: Builder) -> Builder {
+    ///     query.filter(col("votes").ge(100)).order_by(col("votes").desc())
+    /// }
+    ///
+    /// let posts = db::table("posts").scope(popular).limit(10);
+    /// ```
+    pub fn scope(self, clauses: impl FnOnce(Self) -> Self) -> Self {
+        clauses(self)
+    }
+
     /// Apply `clauses` when `condition` holds.
     ///
     /// ```

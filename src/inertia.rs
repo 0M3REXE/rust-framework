@@ -30,9 +30,9 @@
 //! Handlers then render pages with [`render`]:
 //!
 //! ```no_run
-//! use laravel::inertia::{self, Response, props};
+//! use laravel::inertia::{self, Page, props};
 //!
-//! pub async fn show() -> laravel::Result<Response> {
+//! pub async fn show() -> Page {
 //!     inertia::render("Users/Show", props! { name => "Taylor" })
 //! }
 //! ```
@@ -49,7 +49,7 @@
 #[doc(inline)]
 pub use laravel_http::inertia::{
     Adapter, AssertablePage, ChannelType, Config, HttpResponse, Inertia, IntoProp, IntoProps, LiveChannel,
-    LiveListener, Middleware, Page, Prop, Props, ProvidesScrollMetadata, Response, RootPage, ScrollMetadata,
+    LiveListener, Middleware, Page, PageObject, Prop, Props, ProvidesScrollMetadata, RootPage, ScrollMetadata,
     ValidationErrors, always, deep_merge, defer, flash, lazy, live, location, merge, middleware, on, on_channel, once,
     optional, props, render, scroll, scroll_with, try_lazy,
 };

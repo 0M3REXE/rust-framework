@@ -176,12 +176,11 @@ impl Broadcast for OrderUpdated {
 <a name="authorizing-subscriptions"></a>
 ## Authorizing subscriptions
 
-Before a browser can subscribe to a private or presence channel, Echo sends an authorization request to your application to verify that the current user may listen. New applications register their channels in `src/routes/channels.rs`, which `src/app.rs` passes to `routing.channels` to serve Echo's requests at `POST /broadcasting/auth`. Each channel pairs a pattern with an authorization callback that accepts the same arguments as a [handler](handlers.md), such as `Auth`, `Params`, and models.
+Before a browser can subscribe to a private or presence channel, Echo sends an authorization request to your application to verify that the current user may listen. New applications register their channels in `src/routes/channels.rs`, which `src/app.rs` passes to `routing.channels` to serve Echo's requests at `POST /broadcasting/auth`. Each channel pairs a pattern with an authorization callback that accepts the same arguments as a [handler](handlers.md), such as `Authenticated<User>`, `Auth<User>`, `Inject<T>`, `Params`, and models.
 
-For example, suppose your application has an `Order` [model](models.md) and each user has a `team_id` column. The following channel definitions allow users to subscribe to their own orders and to their team's presence channel:
+For example, suppose your application has an `Order` [model](models.md) and each user has a `team_id` column. The following channel definitions allow signed-in users to subscribe to their own orders and to their team's presence channel:
 
 ```rust
-use laravel::auth::Auth;
 use laravel::broadcast::{Channels, Member};
 use laravel::prelude::*;
 use serde_json::json;
@@ -193,19 +192,11 @@ pub fn routes(channel: &mut Channels) {
     channel.presence("teams.{team}", team);
 }
 
-async fn order(order: Order, auth: Auth<User>) -> laravel::Result<bool> {
-    let Some(user) = auth.user().await? else {
-        return Ok(false);
-    };
-
-    Ok(order.user_id == user.id)
+async fn order(order: Order, user: Authenticated<User>) -> bool {
+    order.user_id == user.id
 }
 
-async fn team(Params(team): Params<i64>, auth: Auth<User>) -> laravel::Result<Option<Member>> {
-    let Some(user) = auth.user().await? else {
-        return Ok(None);
-    };
-
+async fn team(Params(team): Params<i64>, user: Authenticated<User>) -> laravel::Result<Option<Member>> {
     if user.team_id != team {
         return Ok(None);
     }
@@ -217,6 +208,8 @@ async fn team(Params(team): Params<i64>, auth: Auth<User>) -> laravel::Result<Op
 }
 ```
 
+Extracting `Authenticated<User>` denies guests with a `403` response automatically without calling your callback or redirecting to a login page. If a channel needs to inspect optional authentication state instead, extract `Auth<User>`.
+
 A private channel callback returns `true` to authorize the subscription or `false` to deny it. A presence channel callback returns `Some(Member)` with the member data visible to other subscribers on the channel, or `None` to deny the subscription. Only include member fields that every subscriber on the channel may see.
 
 Channel patterns omit the `private-` or `presence-` prefix, and each `{parameter}` matches a single dot-separated segment. Browsers cannot subscribe to any private or presence channel that has not been registered.
@@ -224,8 +217,8 @@ Channel patterns omit the `private-` or `presence-` prefix, and each `{parameter
 Callbacks bind models like handlers do, matching each [route parameter](models.md#route-model-binding) by name so `order: Order` reads `{order}`. As with nested routes, `teams.{team}.orders.{order}` scopes the order to that team. If no matching row exists or a parameter fails to parse, Laravel rejects the subscription with a `403` response without calling your callback:
 
 ```rust
-use laravel::auth::Auth;
 use laravel::broadcast::Channels;
+use laravel::prelude::*;
 
 use crate::models::{Order, Team, User};
 
@@ -233,12 +226,8 @@ pub fn routes(channel: &mut Channels) {
     channel.private("teams.{team}.orders.{order}", team_order);
 }
 
-async fn team_order(team: Team, order: Order, auth: Auth<User>) -> laravel::Result<bool> {
-    let Some(user) = auth.user().await? else {
-        return Ok(false);
-    };
-
-    Ok(user.team_id == team.id && order.user_id == user.id)
+async fn team_order(team: Team, order: Order, user: Authenticated<User>) -> bool {
+    user.team_id == team.id && order.user_id == user.id
 }
 ```
 

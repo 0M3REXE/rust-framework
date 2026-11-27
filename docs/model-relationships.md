@@ -68,18 +68,18 @@ pub struct Post {
 Once a relationship is declared, you can eager-load it when querying the model:
 
 ```rust
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
 use crate::models::Post;
 
-pub async fn show(Params(id): Params<i64>) -> laravel::Result<inertia::Response> {
+pub async fn show(Params(id): Params<i64>) -> laravel::Result<Page> {
     let post = Post::query()
         .with((Post::user, Post::comments))
         .find_or_fail(id)
         .await?;
 
-    inertia::render("Posts/Show", props! { post })
+    Ok(inertia::render("Posts/Show", props! { post }))
 }
 ```
 
@@ -757,14 +757,14 @@ Because model queries hydrate every column of the model, they do not expose `sel
 When you already hold a model (such as one injected via [route model binding](models.md#route-model-binding)) or a `Vec` of models, call `load` with any relationship or tuple accepted by `with`:
 
 ```rust
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 
 use crate::models::{Post, User};
 
-pub async fn show(mut user: User) -> laravel::Result<inertia::Response> {
+pub async fn show(mut user: User) -> laravel::Result<Page> {
     user.load(User::posts.with(Post::comments)).await?;
 
-    inertia::render("Users/Show", props! { user })
+    Ok(inertia::render("Users/Show", props! { user }))
 }
 ```
 
@@ -779,7 +779,7 @@ You may also constrain `load` with `.query(..)`, as shown in [constrained eager 
 ```rust
 user.load(User::posts.query(|posts| {
     posts
-        .filter(!Post::published_at.is_null())
+        .filter(Post::published_at.is_not_null())
         .order_by(Post::published_at.desc())
         .limit(5)
 }))
@@ -789,14 +789,14 @@ user.load(User::posts.query(|posts| {
 `load` always executes its query and replaces any previously loaded values. When some models may already have a relationship loaded, use `load_missing` instead. For example, if a helper renders posts with their authors and some callers have already eager-loaded `Post::user`, `load_missing` queries only the missing authors and skips the query altogether when every post already has one:
 
 ```rust
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 
 use crate::models::Post;
 
-pub async fn render_feed(mut posts: Vec<Post>) -> laravel::Result<inertia::Response> {
+pub async fn render_feed(mut posts: Vec<Post>) -> laravel::Result<Page> {
     posts.load_missing(Post::user).await?;
 
-    inertia::render("Posts/Feed", props! { posts })
+    Ok(inertia::render("Posts/Feed", props! { posts }))
 }
 ```
 
@@ -811,15 +811,15 @@ users.load_missing(User::posts.with(Post::comments)).await?;
 `load_count` counts related rows on models you already hold, mirroring `with_count` on queries. `load_exists`, `load_sum`, `load_max`, `load_min`, and `load_avg` also work on single models and `Vec` slices. This handler shows a user from route model binding with their post count and total votes:
 
 ```rust
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 
 use crate::models::{Post, User};
 
-pub async fn show(mut user: User) -> laravel::Result<inertia::Response> {
+pub async fn show(mut user: User) -> laravel::Result<Page> {
     user.load_count(User::posts).await?;
     user.load_sum(User::posts, Post::votes).await?;
 
-    inertia::render("Users/Show", props! { user })
+    Ok(inertia::render("Users/Show", props! { user }))
 }
 ```
 
@@ -1090,7 +1090,7 @@ pub struct Role {
 Eager loading populates each item of `user.roles` as a `model::Joined<Role, Membership>`, which dereferences to `Role` and exposes the join-table attributes on `.join`:
 
 ```rust
-pub async fn show(mut user: User) -> laravel::Result<Response> {
+pub async fn show(mut user: User) -> laravel::Result<Page> {
     user.load(User::roles).await?;
 
     let admin_until = user
@@ -1099,7 +1099,7 @@ pub async fn show(mut user: User) -> laravel::Result<Response> {
         .find(|role| role.name == "admin")
         .and_then(|role| role.join.expires_at);
 
-    inertia::render("Users/Show", props! { user, admin_until })
+    Ok(inertia::render("Users/Show", props! { user, admin_until }))
 }
 ```
 
@@ -1477,7 +1477,7 @@ Load a `#[morph_to]` relationship with `with` as you would a `#[belongs_to]`. Th
 ```rust
 use crate::models::{Comment, Commentable};
 
-pub async fn index() -> laravel::Result<inertia::Response> {
+pub async fn index() -> laravel::Result<Page> {
     let comments = Comment::query()
         .with(Comment::commentable)
         .order_by(Comment::created_at.desc())
@@ -1492,7 +1492,7 @@ pub async fn index() -> laravel::Result<inertia::Response> {
         };
     }
 
-    inertia::render("Comments/Index", props! { comments })
+    Ok(inertia::render("Comments/Index", props! { comments }))
 }
 ```
 

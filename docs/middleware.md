@@ -417,9 +417,8 @@ Some routes are easy to abuse, such as a contact form that sends you an email or
 
 ```rust
 use laravel::http::middleware::Throttle;
-use laravel::rate_limit::Limit;
 
-route.post("/messages", messages::store).middleware(Throttle::new(Limit::per_minute(60)));
+route.post("/messages", messages::store).middleware(Throttle::per_minute(60));
 ```
 
 To learn more, including how to limit each user separately and how to choose a limit for each request, check out the [rate limiting documentation](rate-limiting.md).

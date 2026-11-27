@@ -378,12 +378,16 @@ where
     }
 }
 
-/// Turns an extractor's `404` rejection into a `403`, so that a channel name whose model is
-/// missing, or whose parameter doesn't parse, denies the subscription. Other rejections pass
+/// Turns an extractor's `404` or unauthenticated rejection into a `403`, so that a guest, a
+/// missing model, or a parameter that doesn't parse denies the subscription. Other rejections pass
 /// through unchanged.
 fn rejected(rejection: impl IntoResponse) -> Response {
     let response = rejection.into_response();
-    if response.status() == http::StatusCode::NOT_FOUND {
+    if matches!(
+        response.status(),
+        http::StatusCode::NOT_FOUND | http::StatusCode::UNAUTHORIZED
+    ) || response.extensions().get::<crate::auth::GuestRejected>().is_some()
+    {
         return crate::abort(403).into_response();
     }
 

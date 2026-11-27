@@ -107,10 +107,10 @@ An application registers a single session guard for one user type. For roles suc
 Laravel needs to know which routes serve a few core authentication pages so it can redirect guests to your login form and generate password reset or email verification links. Annotate each corresponding handler with `#[laravel::auth::page(..)]`:
 
 ```rust
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 
 #[laravel::auth::page(login)]
-pub async fn show_login() -> laravel::Result<inertia::Response> {
+pub async fn show_login() -> Page {
     inertia::render("auth/Login", props! {})
 }
 ```
@@ -259,9 +259,9 @@ For handlers that require an authenticated user, extract `Authenticated<User>`, 
 
 ```rust
 use laravel::auth::Authenticated;
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 
-pub async fn show(user: Authenticated<User>) -> laravel::Result<inertia::Response> {
+pub async fn show(user: Authenticated<User>) -> Page {
     inertia::render("Dashboard", props! { "name" => &user.name })
 }
 ```
@@ -272,12 +272,12 @@ For routes accessible to both guests and signed-in users, extract `Auth<User>` a
 
 ```rust
 use laravel::auth::Auth;
-use laravel::inertia::{self, props};
+use laravel::inertia::{self, Page, props};
 
-pub async fn home(auth: Auth<User>) -> laravel::Result<inertia::Response> {
+pub async fn home(auth: Auth<User>) -> laravel::Result<Page> {
     let name = auth.user().await?.map(|user| user.name);
 
-    inertia::render("Home", props! { "name" => name })
+    Ok(inertia::render("Home", props! { "name" => name }))
 }
 ```
 

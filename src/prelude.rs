@@ -26,7 +26,7 @@
 
 pub use crate::auth::{Authenticated, Authorizable};
 pub use crate::container::Inject;
-pub use crate::feature::HasFeatures;
+pub use crate::feature::{HasFeatures, OptionalFeatures as _};
 pub use crate::foundation::Application;
 pub use crate::http::{IntoResponse, Json, Redirect, Request, Response, StatusCode};
 #[cfg(feature = "database")]

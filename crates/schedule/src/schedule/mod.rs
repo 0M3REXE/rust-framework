@@ -36,8 +36,16 @@ type Call = container::BoxedCall;
 type Filter = Box<dyn Fn() -> BoxFuture<'static, Result<bool>> + Send + Sync>;
 type Hook = Box<dyn Fn(Event<TaskResult>) -> BoxFuture<'static, Result<()>> + Send + Sync>;
 
+type JobDispatch = Box<dyn Fn(Option<&str>, Option<&str>) -> BoxFuture<'static, Result<()>> + Send + Sync>;
+
+struct ScheduledJob {
+    name: &'static str,
+    dispatch: JobDispatch,
+}
+
 enum Action {
     Call(Call),
+    Job(ScheduledJob),
     Command(String),
     Exec(OsString),
     Shell(String),
@@ -177,6 +185,42 @@ impl Schedule {
         let task = self.push(description, Action::Call(container::boxed(callback)));
         task.dependencies = H::dependencies();
         task
+    }
+
+    /// Schedule a queued [job](crate::queue::Job) to be dispatched on a recurring basis.
+    ///
+    /// Each run dispatches a fresh copy of the job onto the queue. Chain
+    /// [`on_queue`](Task::on_queue) or [`on_connection`](Task::on_connection) to override where
+    /// the job is dispatched.
+    ///
+    /// ```no_run
+    /// # #[derive(laravel::queue::Queueable)]
+    /// # pub struct SendWeeklyDigest;
+    /// # #[laravel::queue::job]
+    /// # impl SendWeeklyDigest { async fn handle(self) {} }
+    /// use laravel::schedule::Weekday;
+    ///
+    /// laravel::Application::configure().with_schedule(|schedule, _| {
+    ///     schedule
+    ///         .job(SendWeeklyDigest)
+    ///         .on_queue("emails")
+    ///         .weekly_on(Weekday::Monday, "08:00");
+    /// });
+    /// ```
+    #[track_caller]
+    pub fn job<J: crate::queue::Job>(&mut self, job: J) -> &mut Task {
+        let caller = std::panic::Location::caller();
+        let action = Action::Job(ScheduledJob {
+            name: J::NAME,
+            dispatch: Box::new(move |connection, queue| {
+                let fut = crate::queue::dispatch_borrowed(&job, connection, queue, caller);
+                Box::pin(async move {
+                    fut.await?;
+                    Ok(())
+                })
+            }),
+        });
+        self.push(J::NAME.to_owned(), action)
     }
 
     /// Schedule one of the application's registered commands.

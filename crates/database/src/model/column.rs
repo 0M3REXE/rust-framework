@@ -204,6 +204,12 @@ impl<M, T> Column<M, T> {
         values.__in(self.expr())
     }
 
+    /// Matches rows where the column doesn't equal any of `values`, or any of the rows of a
+    /// `db::table` subquery. An empty list matches every row.
+    pub fn is_not_in(self, values: impl ComparableList<T>) -> Condition {
+        !self.is_in(values)
+    }
+
     /// Matches rows where the column is between `low` and `high`, including both ends.
     pub fn between(self, low: impl ComparableTo<T>, high: impl ComparableTo<T>) -> Condition {
         self.expr().between(low.into_expr(), high.into_expr())
@@ -272,10 +278,15 @@ impl<M, T> Column<M, T> {
 }
 
 impl<M, T> Column<M, Option<T>> {
-    /// Matches rows where the column is NULL. Negate the condition with `!` to match rows where
-    /// the column isn't NULL.
+    /// Matches rows where the column is NULL. Use [`is_not_null`](Self::is_not_null) or negate the
+    /// condition with `!` to match rows where the column isn't NULL.
     pub fn is_null(self) -> Condition {
         self.expr().is_null()
+    }
+
+    /// Matches rows where the column isn't NULL.
+    pub fn is_not_null(self) -> Condition {
+        self.expr().is_not_null()
     }
 }
 

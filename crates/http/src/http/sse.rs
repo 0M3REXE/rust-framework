@@ -7,19 +7,25 @@
 //! [event streams](https://github.com/laravel/rust-framework/blob/0.x/docs/responses.md#event-streams).
 
 use std::convert::Infallible;
+use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
-use crate::http::{IntoResponse, Response};
+use crate::context::{Context, Internals};
+use crate::error::{Error, Result};
+use crate::http::{ClientGone, IntoResponse, Response};
 use axum::response::sse::{self, KeepAlive, Sse};
-use futures_util::stream::{BoxStream, Stream, StreamExt};
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use futures_util::stream::{self, BoxStream, Stream, StreamExt};
 use http::HeaderValue;
 use jiff::ZonedDateTimeArithmetic;
-
-use super::response_headers::PendingHeaders;
-use crate::context::{Context, Internals};
-use std::sync::Arc;
+use laravel_core::errors::panic;
+use tokio::sync::mpsc;
+use tracing::Instrument;
 
 use super::html::Html;
+use super::response_headers::PendingHeaders;
 
 /// A stream of server-sent events, sent as a response.
 ///
@@ -62,10 +68,16 @@ use super::html::Html;
 /// server.
 #[must_use = "an event stream does nothing unless it's returned as a response"]
 pub struct EventStream {
-    events: BoxStream<'static, Event>,
+    events: BoxStream<'static, ChannelItem>,
+    producer: Option<BoxFuture<'static, ()>>,
     keep_alive: Duration,
     end: Option<Event>,
     headers: PendingHeaders,
+}
+
+enum ChannelItem {
+    Event(Event),
+    Failed,
 }
 
 impl EventStream {
@@ -77,7 +89,64 @@ impl EventStream {
         E: Into<Event> + 'static,
     {
         Self {
-            events: events.map(Into::into).boxed(),
+            events: events.map(|event| ChannelItem::Event(event.into())).boxed(),
+            producer: None,
+            keep_alive: Duration::from_secs(15),
+            end: Some(Event::from("</stream>")),
+            headers: PendingHeaders::default(),
+        }
+    }
+
+    /// Send each event a producer sends, as soon as it sends it. The producer runs as its own task
+    /// in the request's context, so helpers such as `view()` work inside it and errors propagate
+    /// with `?`. The task starts when Laravel builds the response from this value.
+    ///
+    /// [`Sender::send`] fails with [`ClientGone`] once the client disconnects, so `?` stops the
+    /// producer without reporting anything. When the producer returns any other error, or panics,
+    /// Laravel [reports](crate::errors) it and ends the stream early without sending the end
+    /// event.
+    ///
+    /// ```no_run
+    /// use laravel::http::sse::{Event, EventStream};
+    ///
+    /// async fn progress() -> EventStream {
+    ///     EventStream::channel(async |sse| {
+    ///         sse.send("Starting").await?;
+    ///         sse.send(Event::new("done", "Finished")).await?;
+    ///         Ok(())
+    ///     })
+    /// }
+    /// ```
+    pub fn channel<F, Fut>(produce: F) -> Self
+    where
+        F: FnOnce(Sender) -> Fut,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        let (sender, receiver) = mpsc::channel::<ChannelItem>(16);
+        let failures = sender.clone();
+        let produced = produce(Sender(sender));
+
+        let producer = async move {
+            let error = match panic::catch_unwind(produced).await {
+                Ok(Ok(())) => return,
+                Ok(Err(error)) if error.is::<ClientGone>() => return,
+                Ok(Err(error)) => error,
+                Err(panicked) => panic::into_error(&*panicked),
+            };
+
+            if let Some(context) = Context::current() {
+                context.report(error);
+            }
+            let _ = failures.send(ChannelItem::Failed).await;
+        };
+
+        let events = stream::unfold(receiver, |mut receiver| async move {
+            receiver.recv().await.map(|item| (item, receiver))
+        });
+
+        Self {
+            events: events.boxed(),
+            producer: Some(producer.boxed()),
             keep_alive: Duration::from_secs(15),
             end: Some(Event::from("</stream>")),
             headers: PendingHeaders::default(),
@@ -104,6 +173,26 @@ impl EventStream {
     }
 }
 
+/// Sends an [`EventStream::channel`] response's events.
+#[derive(Debug, Clone)]
+pub struct Sender(mpsc::Sender<ChannelItem>);
+
+impl Sender {
+    /// Send an [`Event`], or data for an `update` event. When 16 earlier events are still waiting
+    /// for the client, `send` waits until one of them is sent.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`ClientGone`], a `499`, once the client disconnects, so `?` stops the producer.
+    /// [`EventStream::channel`] doesn't report that error.
+    pub async fn send(&self, event: impl Into<Event>) -> Result<()> {
+        self.0
+            .send(ChannelItem::Event(event.into()))
+            .await
+            .map_err(|_| Error::new(499, ClientGone))
+    }
+}
+
 impl std::fmt::Debug for EventStream {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -116,11 +205,27 @@ impl std::fmt::Debug for EventStream {
 impl IntoResponse for EventStream {
     fn into_response(self) -> Response {
         let context = Context::current();
-        let events = self
-            .events
-            .chain(futures_util::stream::iter(self.end))
-            .filter_map(|event| std::future::ready(event.into_sse()))
-            .map(Ok::<_, Infallible>);
+        if let Some(producer) = self.producer {
+            let producer = producer.instrument(tracing::Span::current());
+            match context.as_ref() {
+                Some(context) => tokio::spawn(context.clone().scope(producer)),
+                None => tokio::spawn(producer),
+            };
+        }
+
+        let end = self.end;
+        let events = stream::unfold((self.events, end, false), |(mut events, mut end, failed)| async move {
+            if failed {
+                return None;
+            }
+            match events.next().await {
+                Some(ChannelItem::Event(event)) => Some((event, (events, end, false))),
+                Some(ChannelItem::Failed) => None,
+                None => end.take().map(|event| (event, (events, None, true))),
+            }
+        })
+        .filter_map(|event| std::future::ready(event.into_sse()))
+        .map(Ok::<_, Infallible>);
         let events = match context.as_ref() {
             Some(context) => events.take_until(context.shutdown()).boxed(),
             None => events.boxed(),

@@ -1974,3 +1974,61 @@ async fn command_lines_split_into_the_command_and_its_arguments() {
         .await
         .assert_output_contains("greet 'Taylor Otwell' --no-interaction");
 }
+
+#[derive(laravel::queue::Queueable)]
+struct ScheduledDigest {
+    edition: String,
+}
+
+#[laravel::queue::job]
+impl ScheduledDigest {
+    async fn handle(self, records: Inject<Records>) {
+        records.push(format!("digest:{}", self.edition));
+    }
+}
+
+#[tokio::test]
+async fn scheduled_jobs_dispatch_with_queue_and_connection_overrides() {
+    let app = configure()
+        .with_config(|config, _| {
+            config
+                .queue
+                .add_connection("secondary", laravel::config::queue::ConnectionConfig::Sync);
+        })
+        .with_schedule(|schedule, _| {
+            schedule
+                .job(ScheduledDigest {
+                    edition: "morning".to_owned(),
+                })
+                .on_connection("secondary")
+                .on_queue("emails")
+                .weekly_on(Weekday::Monday, "08:00")
+                .on_one_runner();
+        })
+        .create();
+
+    at(&app, "2026-10-05T08:00:00Z"); // Monday 08:00 UTC
+
+    let queue = app.scope(async || laravel::queue::fake()).await;
+    app.command("schedule:run").await.assert_successful();
+
+    queue.assert_pushed_where::<ScheduledDigest>(|job| {
+        job.edition == "morning" && job.connection() == "secondary" && job.queue() == "emails"
+    });
+    // Running again dispatches a fresh copy without needing `Clone` on the job...
+    at(&app, "2026-10-12T08:00:00Z");
+    app.command("schedule:run").await.assert_successful();
+    queue.assert_pushed_times::<ScheduledDigest>(2);
+}
+
+#[tokio::test]
+async fn misplaced_job_options_stop_startup() {
+    let bad_queue = configure()
+        .with_schedule(|schedule, _| {
+            schedule.call(|| async {}).on_queue("emails").daily();
+        })
+        .try_create()
+        .unwrap_err()
+        .to_string();
+    assert!(bad_queue.contains("only supported for scheduled jobs"), "{bad_queue}");
+}

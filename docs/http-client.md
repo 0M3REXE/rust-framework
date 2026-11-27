@@ -539,13 +539,13 @@ For example, this handler proxies a streaming OpenAI completion to the browser a
 use laravel::config::Section;
 use laravel::http::client;
 use laravel::http::sse::EventStream;
-use laravel::stream::StreamExt;
+use laravel::stream::TryStreamExt;
 use serde_json::json;
 
 use crate::config::services::OpenAi;
 
 pub async fn chat(openai: Section<OpenAi>) -> laravel::Result<EventStream> {
-    let events = client::post("https://api.openai.com/v1/chat/completions")
+    let mut events = client::post("https://api.openai.com/v1/chat/completions")
         .token(&openai.key)
         .json(json!({
             "model": "gpt-6.2-sol",
@@ -557,19 +557,21 @@ pub async fn chat(openai: Section<OpenAi>) -> laravel::Result<EventStream> {
         .await?
         .events();
 
-    let pieces = events
-        .take_while(|event| {
-            std::future::ready(!matches!(event, Ok(event) if event.data() == "[DONE]"))
-        })
-        .filter_map(async |event| {
-            let delta: serde_json::Value = event.ok()?.json().ok()?;
+    Ok(EventStream::channel(async move |sender| {
+        while let Some(event) = events.try_next().await? {
+            if event.data() == "[DONE]" {
+                break;
+            }
 
-            delta["choices"][0]["delta"]["content"]
-                .as_str()
-                .map(str::to_owned)
-        });
+            let delta: serde_json::Value = event.json()?;
 
-    Ok(EventStream::new(pieces))
+            if let Some(content) = delta["choices"][0]["delta"]["content"].as_str() {
+                sender.send(content).await?;
+            }
+        }
+
+        Ok(())
+    }))
 }
 ```
 

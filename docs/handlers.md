@@ -21,7 +21,7 @@ Instead of writing all of your request handling as closures in your route files,
 A handler asks for what it needs through its arguments, and returns a [response](responses.md). For example, here's a `posts` module in `src/http/handlers/posts.rs`. Its `index` handler lists every post, `show` displays a single post, and `store` creates a post from a submitted form:
 
 ```rust
-use laravel::inertia::{self, Response, props};
+use laravel::inertia::{self, Page, props};
 use laravel::model::create;
 use laravel::prelude::*;
 
@@ -36,13 +36,13 @@ pub struct NewPost {
     pub body: String,
 }
 
-pub async fn index() -> laravel::Result<Response> {
+pub async fn index() -> laravel::Result<Page> {
     let posts = Post::all().await?;
 
-    inertia::render("Posts/Index", props! { posts })
+    Ok(inertia::render("Posts/Index", props! { posts }))
 }
 
-pub async fn show(post: Post) -> laravel::Result<Response> {
+pub async fn show(post: Post) -> Page {
     inertia::render("Posts/Show", props! { post })
 }
 

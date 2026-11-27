@@ -40,12 +40,11 @@ Building a single-page application usually means maintaining two separate applic
 For example, a handler in `src/http/handlers/posts.rs` loads a post and passes it to the `Posts/Show` component:
 
 ```rust
-use laravel::inertia::{self, Response, props};
-use laravel::prelude::*;
+use laravel::inertia::{self, Page, props};
 
 use crate::models::Post;
 
-pub async fn show(post: Post) -> laravel::Result<Response> {
+pub async fn show(post: Post) -> Page {
     inertia::render("Posts/Show", props! { post })
 }
 ```
@@ -143,7 +142,7 @@ A user's first visit to your application receives a full HTML document called th
 The root view is a standard [view](views.md). It has access to data [shared with every view](views.md#sharing-data-with-all-views) and may extend a layout. To pass data only to the root view for a single response without sending it as an Inertia prop, chain `with_view_data` onto `render`:
 
 ```rust
-Ok(inertia::render("Dashboard", props! {})?.with_view_data("theme", "dark"))
+inertia::render("Dashboard", props! {}).with_view_data("theme", "dark")
 ```
 
 Outside [debug mode](configuration.md#debug-mode), Laravel caches the root view and Vite's manifest on startup, so restart your application after rebuilding your frontend assets.
@@ -170,12 +169,11 @@ impl inertia::Middleware for HandleInertiaRequests {
 To render an Inertia page from a handler, call `inertia::render` with the page component's name and its props:
 
 ```rust
-use laravel::inertia::{self, Response, props};
-use laravel::prelude::*;
+use laravel::inertia::{self, Page, props};
 
 use crate::models::User;
 
-pub async fn show(user: User) -> laravel::Result<Response> {
+pub async fn show(user: User) -> Page {
     inertia::render("Users/Show", props! { user })
 }
 ```
@@ -232,12 +230,11 @@ Every prop is sent to the browser and visible to anyone inspecting the page. Sen
 When a page includes expensive data that shouldn't delay the initial page render, such as a user's posts or dashboard analytics, wrap it in `inertia::defer`. Inertia omits the prop from the first response and fetches it automatically in a background request right after the page mounts:
 
 ```rust
-use laravel::inertia::{self, Response, props};
-use laravel::prelude::*;
+use laravel::inertia::{self, Page, props};
 
 use crate::models::{Post, User};
 
-pub async fn show(user: User) -> laravel::Result<Response> {
+pub async fn show(user: User) -> Page {
     let user_id = user.id;
 
     inertia::render("Users/Show", props! {
@@ -292,12 +289,11 @@ posts => inertia::defer(async move || {
 Sometimes a section further down the page, such as comments or related items, doesn't need to be loaded unless the user actually scrolls to it. Pair `inertia::optional` on the server with Inertia's `<WhenVisible>` component on the frontend:
 
 ```rust
-use laravel::inertia::{self, Response, props};
-use laravel::prelude::*;
+use laravel::inertia::{self, Page, props};
 
 use crate::models::{Comment, Post};
 
-pub async fn show(post: Post) -> laravel::Result<Response> {
+pub async fn show(post: Post) -> Page {
     let post_id = post.id;
 
     inertia::render("Posts/Show", props! {
@@ -581,7 +577,7 @@ pub async fn store() -> laravel::Result<Redirect> {
 The flashed value may be any type that serializes to JSON. To flash data onto a page you are rendering directly, chain `flash` onto `inertia::render`:
 
 ```rust
-Ok(inertia::render("Users/Index", props! { users })?.flash("toast", "Welcome back!"))
+inertia::render("Users/Index", props! { users }).flash("toast", "Welcome back!")
 ```
 
 If you'd like to flash a message and redirect in a single chain, take `Inertia` as a handler argument:
@@ -674,7 +670,7 @@ To make a prop live, pass `inertia::on(&event)` to its `live` method. The prop l
 
 ```rust
 use laravel::event::Event;
-use laravel::inertia::{self, Response, props};
+use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
 use crate::models::Order;
@@ -685,11 +681,11 @@ pub struct OrderUpdated {
     pub order_id: i64,
 }
 
-pub async fn show(Params(order_id): Params<i64>) -> laravel::Result<Response> {
-    inertia::render("Orders/Show", props! {
+pub async fn show(Params(order_id): Params<i64>) -> laravel::Result<Page> {
+    Ok(inertia::render("Orders/Show", props! {
         order => inertia::lazy(async move || Order::find(order_id).await)
             .live(inertia::on(&OrderUpdated { order_id })?),
-    })
+    }))
 }
 ```
 
@@ -898,7 +894,7 @@ Then call `inertia.clear_history()` when the user [logs out](authentication.md#l
 If you only want to encrypt specific pages, leave `configure` unchanged and chain `.encrypt_history(true)` onto `inertia::render`:
 
 ```rust
-Ok(inertia::render("Billing/Invoices", props! { invoices })?.encrypt_history(true))
+inertia::render("Billing/Invoices", props! { invoices }).encrypt_history(true)
 ```
 
 History encryption relies on the browser's Web Crypto API, which is available only over HTTPS and on `localhost`.

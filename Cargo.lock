@@ -2976,6 +2976,7 @@ dependencies = [
  "laravel-rust-core",
  "laravel-rust-events",
  "laravel-rust-macros",
+ "laravel-rust-queue",
  "libc",
  "rstest",
  "serde",

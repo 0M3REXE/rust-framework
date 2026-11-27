@@ -225,8 +225,8 @@ db::table("users").filter(col("votes").ge(100));
 | `lt`, `le`, `gt`, `ge` | `<`, `<=`, `>`, `>=` |
 | `like` | `like`, or `ilike` on PostgreSQL |
 | `like_case_sensitive` | `like`, or `glob` on SQLite |
-| `is_in` | `in (...)` |
-| `is_null` | `is null` |
+| `is_in`, `is_not_in` | `in (...)`, `not in (...)` |
+| `is_null`, `is_not_null` | `is null`, `is not null` |
 | `between` | `between ... and ...` |
 
 The argument of a comparison is a value, so a string there is a bound parameter. To compare two columns, wrap the other column in `col` too:
@@ -245,10 +245,10 @@ db::table("coupons").filter(col("code").like_case_sensitive("SUMMER%"));
 
 On SQLite, its pattern must be a value, such as a string, rather than another column.
 
-`is_null` checks for `NULL`, and negating it with `!` checks for `IS NOT NULL`. Comparing with `None` (such as an `Option` field) also writes `is null`:
+`is_null` and `is_not_null` check for `NULL` and `NOT NULL`. Comparing with `None` (such as an `Option` field) also writes `is null`:
 
 ```rust
-db::table("users").filter(!col("email_verified_at").is_null());
+db::table("users").filter(col("email_verified_at").is_not_null());
 ```
 
 In SQL, `col("team_id").ne(2)` leaves out rows where `team_id` is `NULL`. When you want those rows included, use `is_distinct_from`, which treats `NULL` as a value of its own:
@@ -329,13 +329,13 @@ The handler checks for an empty list before it filters, because `db::any` of no 
 <a name="lists-and-ranges"></a>
 ### Lists and ranges
 
-`is_in` takes an array, a `Vec`, a slice, or a reference to one. An empty list matches no rows:
+`is_in` and `is_not_in` take an array, a `Vec`, a slice, or a reference to one. An empty `is_in` list matches no rows, and an empty `is_not_in` list matches every row:
 
 ```rust
 let ids = vec![3, 7, 42];
 
 db::table("users").filter(col("id").is_in(&ids));
-db::table("posts").filter(!col("status").is_in(["draft", "archived"]));
+db::table("posts").filter(col("status").is_not_in(["draft", "archived"]));
 ```
 
 `between` takes an inclusive range. Its bounds may be values or columns:

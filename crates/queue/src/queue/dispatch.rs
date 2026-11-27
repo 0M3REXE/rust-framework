@@ -182,6 +182,29 @@ impl<J: Job> IntoFuture for PendingDispatch<J> {
     }
 }
 
+/// Dispatch a borrowed job, used by the scheduler so scheduled jobs don't need `Clone`.
+pub fn dispatch_borrowed<J: Job>(
+    job: &J,
+    connection: Option<&str>,
+    queue: Option<&str>,
+    caller: &'static Location<'static>,
+) -> BoxFuture<'static, Result<JobId>> {
+    let context = Context::expect_for("laravel::schedule::Schedule::job()", caller);
+    let manager = QueueManager::of(context.services());
+    let routed = manager.route(connection, queue.or(J::options().queue));
+    let encoded = EncodedJob::from_ref(job);
+    let values = context.values();
+
+    Box::pin(async move {
+        let (connection, queue) = routed?;
+        let payload = Payload::new(encoded?, &values);
+        let id = payload.id;
+
+        send(manager, payload, connection, queue, None).await?;
+        Ok(id)
+    })
+}
+
 /// Several jobs on their way to the queue together.
 ///
 /// Await the `PendingBulk` to push the jobs in as few round trips as the connection's driver

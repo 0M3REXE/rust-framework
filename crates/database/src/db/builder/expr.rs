@@ -739,10 +739,27 @@ impl Expr {
         list.__in(self)
     }
 
-    /// Check with `is null` that this expression is NULL. Negate the condition with `!` for
-    /// `is not null`.
+    /// Check with `not in (...)` that this expression is not in a list of values, such as `[1, 2]`
+    /// or `&ids`, or in the rows of a query. An empty list matches every row.
+    ///
+    /// ```
+    /// use laravel::db::col;
+    ///
+    /// let other = col("id").is_not_in([1, 2, 3]);
+    /// ```
+    pub fn is_not_in(self, list: impl IntoList) -> Condition {
+        !self.is_in(list)
+    }
+
+    /// Check with `is null` that this expression is NULL. Use [`is_not_null`](Self::is_not_null)
+    /// or negate the condition with `!` for `is not null`.
     pub fn is_null(self) -> Condition {
         Condition(ConditionKind::Null(self))
+    }
+
+    /// Check with `is not null` that this expression isn't NULL.
+    pub fn is_not_null(self) -> Condition {
+        !self.is_null()
     }
 
     /// Return a condition that holds when this expression and `other` differ, treating NULL as a

@@ -53,6 +53,11 @@ pub fn unauthenticated() -> Error {
     Error::new(401, Unauthenticated)
 }
 
+/// Marks a redirect that [`redirect_guest`] built for an unauthenticated request, so broadcast
+/// channel authorization can turn it into a `403 Forbidden`.
+#[derive(Clone, Copy)]
+pub(crate) struct GuestRejected;
+
 /// The built-in rendering of a rejected guest that a browser sent: a redirect to the login page.
 pub(crate) fn redirect_guest(
     error: &Error,
@@ -72,7 +77,10 @@ pub(crate) fn redirect_guest(
     remember_intended(request);
     let redirect = route_to(login.handler, ()).map(Redirect::to);
 
-    Some(crate::http::IntoResponse::into_response(redirect).into_http())
+    let mut response = crate::http::IntoResponse::into_response(redirect).into_http();
+    response.extensions_mut().insert(GuestRejected);
+
+    Some(response)
 }
 
 /// Remembers a `GET` request's page for [`Redirect::intended`]. A route without a session, such as

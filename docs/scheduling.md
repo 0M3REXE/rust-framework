@@ -127,7 +127,7 @@ Only pass trusted command strings to `shell`, never user input. All scheduled pr
 <a name="scheduling-queued-jobs"></a>
 ### Scheduling queued jobs
 
-Because callbacks run inside the `schedule:run` process, a deploy or crash can interrupt long-running work. For tasks that take more than a few seconds, [dispatch a queued job](queues.md#dispatching-jobs) from the callback so a queue worker processes it in the background:
+Because callbacks run inside the `schedule:run` process, a deploy or crash can interrupt long-running work. For tasks that take more than a few seconds, schedule a [queued job](queues.md) with `job` so a queue worker processes it in the background:
 
 ```rust
 use laravel::schedule::{self, Schedule, Weekday};
@@ -137,13 +137,19 @@ use crate::jobs::SendWeeklyDigest;
 #[schedule::tasks]
 fn schedule(schedule: &mut Schedule) {
     schedule
-        .call(async || -> laravel::Result<()> {
-            SendWeeklyDigest.dispatch().await?;
-
-            Ok(())
-        })
+        .job(SendWeeklyDigest)
         .weekly_on(Weekday::Monday, "08:00");
 }
+```
+
+Use `on_queue` and `on_connection` to override the job's default queue or queue connection:
+
+```rust
+schedule
+    .job(SendWeeklyDigest)
+    .on_connection("redis")
+    .on_queue("emails")
+    .weekly_on(Weekday::Monday, "08:00");
 ```
 
 <a name="running-the-scheduler"></a>

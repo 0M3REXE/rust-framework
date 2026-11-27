@@ -643,7 +643,7 @@ A list page often reads its filters from the query string, as in `/issues?priori
 To do that, add `lenient` to the struct's `#[validate(..)]` attribute. A lenient input leaves out each field that fails its rules or doesn't decode, such as an unknown enum value or `assignee=abc` for an `i64`, and the handler receives the rest:
 
 ```rust
-use laravel::inertia::{self, Response, props};
+use laravel::inertia::{self, Page, props};
 use laravel::validation::Valid;
 
 #[derive(Deserialize, Serialize)]
@@ -665,7 +665,7 @@ pub struct IssueFilters {
     labels: Vec<i64>,
 }
 
-pub async fn index(Valid(filters): Valid<IssueFilters>) -> laravel::Result<Response> {
+pub async fn index(Valid(filters): Valid<IssueFilters>) -> Page {
     // Query the issues that match the filters...
 
     inertia::render("Issues/Index", props! { filters })

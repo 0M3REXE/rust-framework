@@ -745,7 +745,7 @@ async fn methods_and_limits_survive_domain_dispatch() {
 async fn signed_urls_cover_the_generated_domain() {
     let app = configure(|route| {
         route.domain("{account}.example.com").group(|route| {
-            route.get("/posts/{page?}", page).middleware(ValidateSignature::new());
+            route.get("/posts/{page?}", page).middleware(ValidateSignature);
         });
     })
     .create();
@@ -775,7 +775,7 @@ async fn static_route_text_matches_and_links_in_its_percent_encoded_form() {
     let app = configure(|route| {
         route.get("/café", cafe);
         route.get("/{{hello}}/{id}", literal_braces);
-        route.get("/signé", signed_cafe).middleware(ValidateSignature::new());
+        route.get("/signé", signed_cafe).middleware(ValidateSignature);
         route.get("/@team:a+b", || async { "sub-delimiters" });
     })
     .create();

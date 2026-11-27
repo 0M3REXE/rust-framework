@@ -41,6 +41,8 @@ pub struct Task {
     pub(super) overlap_expiration: Option<Duration>,
     action: Action,
     arguments: Vec<OsString>,
+    queue: Option<String>,
+    connection: Option<String>,
     pub(super) environments: Vec<String>,
     windows: Vec<Window>,
     filters: Vec<Filter>,
@@ -82,6 +84,8 @@ impl fmt::Debug for Task {
             .field("name", &self.name)
             .field("fields", &self.fields)
             .field("arguments", &self.arguments)
+            .field("queue", &self.queue)
+            .field("connection", &self.connection)
             .field("environments", &self.environments)
             .field("blocking", &self.blocking)
             .field("on_one_runner", &self.on_one_runner)
@@ -104,6 +108,8 @@ impl Task {
             on_one_runner: false,
             overlap_expiration: None,
             arguments: Vec::new(),
+            queue: None,
+            connection: None,
             environments: Vec::new(),
             windows: Vec::new(),
             filters: Vec::new(),
@@ -123,6 +129,24 @@ impl Task {
         let name = name.into();
         self.description.clone_from(&name);
         self.name = Some(name);
+        self
+    }
+
+    /// Dispatch a scheduled [job](super::Schedule::job) onto this queue instead of the job's or
+    /// connection's default queue.
+    ///
+    /// Setting `on_queue` on a task that isn't a job stops the application from starting.
+    pub fn on_queue(&mut self, queue: impl Into<String>) -> &mut Self {
+        self.queue = Some(queue.into());
+        self
+    }
+
+    /// Dispatch a scheduled [job](super::Schedule::job) onto this queue connection instead of the
+    /// default connection.
+    ///
+    /// Setting `on_connection` on a task that isn't a job stops the application from starting.
+    pub fn on_connection(&mut self, connection: impl Into<String>) -> &mut Self {
+        self.connection = Some(connection.into());
         self
     }
 
@@ -414,11 +438,16 @@ impl Task {
         if self.overlap_expiration.is_some_and(|duration| duration.is_zero()) {
             return Err("the overlap lock duration must be longer than zero".to_owned());
         }
-        if matches!(self.action, Action::Call(_) | Action::Shell(_)) && !self.arguments.is_empty() {
+        if matches!(self.action, Action::Call(_) | Action::Job(_) | Action::Shell(_)) && !self.arguments.is_empty() {
             return Err("`args` is only supported for application commands and external programs".to_owned());
         }
-        if matches!(self.action, Action::Call(_)) && self.output.is_some() {
-            return Err("output files are only supported for processes; callbacks use application logging".to_owned());
+        if !matches!(self.action, Action::Job(_)) && (self.queue.is_some() || self.connection.is_some()) {
+            return Err("`on_queue` and `on_connection` are only supported for scheduled jobs".to_owned());
+        }
+        if matches!(self.action, Action::Call(_) | Action::Job(_)) && self.output.is_some() {
+            return Err(
+                "output files are only supported for processes; callbacks and jobs use application logging".to_owned(),
+            );
         }
         if let Action::Command(name) = &self.action {
             let definition = commands.definition();
@@ -439,7 +468,7 @@ impl Task {
         TaskInfo {
             name: self.description.clone(),
             command: match &self.action {
-                Action::Call(_) => None,
+                Action::Call(_) | Action::Job(_) => None,
                 Action::Command(command) | Action::Shell(command) => Some(command.clone()),
                 Action::Exec(program) => Some(program.to_string_lossy().into_owned()),
             },
@@ -454,7 +483,7 @@ impl Task {
 
     pub(super) fn command_line(&self) -> Option<String> {
         let mut command = match &self.action {
-            Action::Call(_) => return None,
+            Action::Call(_) | Action::Job(_) => return None,
             Action::Command(command) => format!("app {command}"),
             Action::Exec(program) => program.to_string_lossy().into_owned(),
             Action::Shell(command) => return Some(command.clone()),
@@ -517,6 +546,12 @@ impl Task {
         field(self.name.as_deref().unwrap_or_default().as_bytes());
         match &self.action {
             Action::Call(_) => field(b"callback"),
+            Action::Job(job) => {
+                field(b"job");
+                field(job.name.as_bytes());
+                field(self.connection.as_deref().unwrap_or_default().as_bytes());
+                field(self.queue.as_deref().unwrap_or_default().as_bytes());
+            }
             Action::Command(command) => {
                 field(b"command");
                 field(command.as_bytes());
@@ -611,6 +646,10 @@ impl Task {
         let mut command = match &self.action {
             Action::Call(callback) => {
                 callback().await?;
+                return Ok(Some(0));
+            }
+            Action::Job(job) => {
+                (job.dispatch)(self.connection.as_deref(), self.queue.as_deref()).await?;
                 return Ok(Some(0));
             }
             Action::Command(name) if captured => {

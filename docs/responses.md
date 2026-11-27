@@ -125,12 +125,11 @@ pub async fn terms() -> Html {
 If you'd like to build your frontend in React, Vue, or Svelte without building and maintaining a separate API, you may return an [Inertia](inertia.md) response instead of a server-rendered view. Pass the name of your frontend page component and its props to `inertia::render`:
 
 ```rust
-use laravel::inertia::{self, Response, props};
-use laravel::prelude::*;
+use laravel::inertia::{self, Page, props};
 
 use crate::models::Post;
 
-pub async fn show(post: Post) -> laravel::Result<Response> {
+pub async fn show(post: Post) -> Page {
     inertia::render("Posts/Show", props! { post })
 }
 ```
@@ -590,23 +589,20 @@ export default function Users() {
 <a name="event-streams"></a>
 ### Event streams
 
-When you want to push updates to a page as things happen on the server, such as live job progress or new tasks added to a list, return an `EventStream` to send server-sent events (`text/event-stream`). Use the `stream!` macro from `laravel::stream` to write an async loop that yields events as they happen. Each item you yield may be text, `Json`, `Html`, or a view, and Laravel sends it as an `update` event by default:
+When you want to push updates to a page as things happen on the server, such as live job progress or new tasks added to a list, return an `EventStream` to send server-sent events (`text/event-stream`). Pass an async closure to `EventStream::channel`, call `sender.send(...)` for each event, and use `?` for errors. Each value you send may be text, `Json`, `Html`, or a view, and Laravel sends it as an `update` event by default:
 
 ```rust
 use laravel::http::sse::EventStream;
 use laravel::prelude::*;
-use laravel::stream::stream;
 use laravel::task;
 use serde_json::json;
 
 use crate::models::Export;
 
-pub async fn progress(export: Export) -> EventStream {
-    EventStream::new(stream! {
-        let mut export = export;
-
+pub async fn progress(mut export: Export) -> EventStream {
+    EventStream::channel(async move |sender| {
         loop {
-            yield Json(json!({ "percent": export.percent }));
+            sender.send(Json(json!({ "percent": export.percent }))).await?;
 
             if export.percent >= 100 {
                 break;
@@ -614,26 +610,29 @@ pub async fn progress(export: Export) -> EventStream {
 
             task::sleep(1.seconds()).await;
 
-            match Export::find(export.id).await {
-                Ok(Some(updated)) => export = updated,
-                _ => break,
-            }
+            let Some(updated) = Export::find(export.id).await? else {
+                break;
+            };
+
+            export = updated;
         }
+
+        Ok(())
     })
 }
 ```
 
-When the user leaves the page, Laravel drops the stream and stops the loop at its next `.await`.
+`sender.send` fails once the client disconnects, so `?` stops the closure cleanly. If the closure returns any other error, Laravel [reports](errors.md#reporting-errors) it and ends the stream without sending the final `</stream>` event.
 
 If you'd like to give an event a custom name that the browser can listen for separately, wrap its data in an `Event`:
 
 ```rust
 use laravel::http::sse::Event;
 
-yield Event::new("export-progress", Json(json!({ "percent": export.percent })));
+sender.send(Event::new("export-progress", Json(json!({ "percent": export.percent })))).await?;
 ```
 
-`EventStream::new` accepts any `Stream`, so you can also pass an existing stream such as a [Redis subscription](redis.md#pubsub) transformed with `StreamExt::map`.
+If you already have an infallible `Stream`, such as a [Redis subscription](redis.md#pubsub) transformed with `StreamExt::map`, pass it directly to `EventStream::new`.
 
 On the frontend, the `useEventStream` hook from `@laravel/stream-react` or `@laravel/stream-vue` listens for `update` events and updates `message` as each one arrives:
 
