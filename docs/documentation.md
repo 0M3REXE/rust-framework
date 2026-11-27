@@ -42,6 +42,7 @@
     - [Queues](queues.md)
     - [Rate Limiting](rate-limiting.md)
     - [Task Scheduling](scheduling.md)
+    - [WebSockets](websockets.md)
     - [Workflows](workflows.md)
 - ## Database
     - [Getting Started](database.md)

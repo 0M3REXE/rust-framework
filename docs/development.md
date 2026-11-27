@@ -45,6 +45,17 @@ Run your application's [console commands](console.md) through the `laravel` CLI 
 cargo run -- route:list
 ```
 
+<a name="websockets"></a>
+#### WebSockets
+
+If your application broadcasts events over WebSockets, run the local Reverb server in another terminal alongside `laravel dev` after enabling Laravel's `reverb` feature:
+
+```shell
+laravel reverb:start
+```
+
+To learn more about configuring the local server, check out the [Reverb guide](reverb.md).
+
 <a name="verification-commands"></a>
 ### Verification commands
 
