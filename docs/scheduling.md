@@ -476,4 +476,54 @@ Here, `ReportsProvider` is the package's service provider and `GenerateReport` i
 <a name="testing"></a>
 ## Testing
 
-In most cases, you don't need to run the scheduler itself in your test suite. Instead, test the underlying [console commands](console.md#testing-commands), [queued jobs](queues.md#testing-a-job), and async functions your schedule invokes directly so your tests stay fast and isolated from other scheduled tasks.
+The scheduler only decides when your tasks run, so your tests don't need to run it. Each task is a command, a job, or an async function, and you may test each of those directly. For each one, write the test you'd write if nothing scheduled it.
+
+An inline closure in `schedule` can't be called from a test, so move the work you pass to `call` into a named `pub async fn` and schedule it by name. For example, make `prune_recent_users` from [Defining schedules](#defining-schedules) `pub` in `src/console/mod.rs`, and declare `pub mod console;` in `src/lib.rs` so integration tests can import it:
+
+```rust
+// src/console/mod.rs
+use laravel::db;
+use laravel::schedule::{self, Schedule};
+
+#[schedule::tasks]
+fn schedule(schedule: &mut Schedule) {
+    schedule.call(prune_recent_users).daily();
+}
+
+pub async fn prune_recent_users() -> laravel::Result<()> {
+    db::table("recent_users").delete().await?;
+
+    Ok(())
+}
+```
+
+Your test then calls the function directly inside `#[laravel::test]`, which runs inside the test's application and database:
+
+```rust
+// tests/scheduling.rs
+use laravel::db;
+use laravel::testing::prelude::*;
+
+#[laravel::test]
+async fn pruning_recent_users_empties_the_table(app: Application) -> laravel::Result<()> {
+    db::table("recent_users")
+        .insert(db::values! { name: "Taylor" })
+        .await?;
+
+    app::console::prune_recent_users().await?;
+
+    app.assert_database_count("recent_users", 0).await;
+
+    Ok(())
+}
+```
+
+To test a scheduled command, run its command line with `app.command`, as the console guide's section on [testing commands](console.md#testing-commands) shows. To test a scheduled job, run one attempt of it with `app.job`, as the queue guide's section on [testing a job](queues.md#testing-a-job) shows:
+
+```rust
+app.command("emails:send Taylor --force").await.assert_successful();
+
+app.job(SendWeeklyDigest).await.assert_succeeded();
+```
+
+If your task's work depends on the date, such as a report that covers the previous month, [travel](testing.md#time-travel) to that date before you call the function, command, or job. To check when each task runs, run [`schedule:list`](#listing-tasks), which shows every task's next run time.
