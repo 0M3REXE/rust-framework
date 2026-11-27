@@ -103,7 +103,10 @@ impl Database {
     /// }
     /// ```
     pub fn apply_env(&mut self, env: &Env) -> &mut Self {
-        if let Some(url) = env.get::<String>("DATABASE_URL") {
+        if let Some(mut url) = env.get::<String>("DATABASE_URL") {
+            if env.get::<bool>("LARAVEL_CLOUD").unwrap_or(false) {
+                normalize_cloud_credentials(&mut url);
+            }
             match self.connections.get_mut(&self.default) {
                 Some(connection) => connection.source = Source::Url(url),
                 None => {
@@ -156,6 +159,23 @@ impl Database {
         self.connections.insert(name.into(), connection);
 
         self
+    }
+}
+
+fn normalize_cloud_credentials(url: &mut String) {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return;
+    };
+    if !matches!(scheme, "postgres" | "postgresql" | "mysql" | "mariadb") {
+        return;
+    }
+
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if let Some((credentials, _)) = authority.rsplit_once('@')
+        && credentials.contains('+')
+    {
+        let start = scheme.len() + 3;
+        url.replace_range(start..start + credentials.len(), &credentials.replace('+', "%20"));
     }
 }
 

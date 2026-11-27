@@ -458,6 +458,32 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "database")]
+    #[test]
+    fn database_url_interprets_cloud_credential_spaces_only_on_cloud() {
+        use database::{Host, Source};
+
+        let url = "postgresql://app+user:two+words%2Bliteral@db.test/app+name?application_name=test+app@other";
+        let normalized =
+            "postgresql://app%20user:two%20words%2Bliteral@db.test/app+name?application_name=test+app@other";
+        let sqlite = "sqlite://storage/data+set@old.sqlite";
+        let no_credentials = "mysql://db.test/app+name?test=hi+there@other";
+
+        for (cloud, input, expected) in [
+            ("1", url, normalized),
+            ("0", url, url),
+            ("1", sqlite, sqlite),
+            ("1", no_credentials, no_credentials),
+        ] {
+            let env = Env::from_iter([("LARAVEL_CLOUD", cloud), ("DATABASE_URL", input), ("DB_WRITE_URL", url)]);
+            let config = Config::from_env(&env);
+            let connection = &config.database.connections[&config.database.default];
+
+            assert!(matches!(&connection.source, Source::Url(actual) if actual == expected));
+            assert!(matches!(&connection.write.as_ref().unwrap().hosts[..], [Host::Url(actual)] if actual == url));
+        }
+    }
+
     #[test]
     fn lifetimes_too_long_to_hold_are_invalid() {
         let env = Env::from_iter([("SESSION_LIFETIME", u64::MAX.to_string())]);
