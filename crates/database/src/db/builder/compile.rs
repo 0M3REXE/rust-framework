@@ -466,7 +466,6 @@ impl Compiler<'_> {
     }
 
     fn is_null(&mut self, expr: &Expr, negated: bool) -> Result<()> {
-        // MySQL's `json_unquote` reads JSON null as the text `null`, so the path's type tells.
         if let (Driver::MySql | Driver::MariaDb, ExprKind::Json(_)) = (self.driver, &expr.0) {
             let (missing, connective, json_null) = if negated {
                 ("is not null", "and", "<>")
@@ -477,7 +476,8 @@ impl Compiler<'_> {
             self.json_document_and_path(expr)?;
             let _ = write!(self.sql, ") {missing} {connective} json_type(json_extract(");
             self.json_document_and_path(expr)?;
-            let _ = write!(self.sql, ")) {json_null} 'NULL')");
+            // Comparing JSON types distinguishes null from the string "null" and keeps both collations the same...
+            let _ = write!(self.sql, ")) {json_null} json_type('null'))");
             return Ok(());
         }
         self.expr(expr)?;

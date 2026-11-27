@@ -1958,6 +1958,45 @@ async fn query_builder_runs_on_mysql() -> laravel::Result<()> {
     execution_contract(definition(crate::support::mysql_or_mariadb_url().await?)).await
 }
 
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires LARAVEL_TEST_MYSQL_URL pointing to a disposable MySQL 8 or later database"]
+async fn json_null_checks_work_with_a_binary_mysql_connection_collation() -> laravel::Result<()> {
+    let connection = DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(definition(crate::support::mysql_or_mariadb_url().await?))?;
+    if connection.driver() != Driver::MySql
+        || connection
+            .query("SHOW COLLATION WHERE Collation = 'utf8mb4_0900_bin'")
+            .select_one()
+            .await?
+            .is_none()
+    {
+        return Ok(());
+    }
+
+    connection
+        .query("SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin")
+        .statement()
+        .await?;
+    connection
+        .query("CREATE TEMPORARY TABLE qb_json_nulls (id BIGINT PRIMARY KEY, options JSON)")
+        .statement()
+        .await?;
+    connection
+        .query(
+            r#"INSERT INTO qb_json_nulls VALUES (1, '{"theme":null}'), (2, '{}'), (3, '{"theme":"null"}'), (4, NULL)"#,
+        )
+        .statement()
+        .await?;
+
+    let rows = || connection.table("qb_json_nulls").order_by("id");
+    let null = || col("options->theme").is_null();
+    assert_eq!(rows().filter(null()).pluck::<i64>("id").await?, [1, 2, 4]);
+    assert_eq!(rows().filter(!null()).pluck::<i64>("id").await?, [3]);
+
+    Ok(())
+}
+
 /// Full-text search needs an index, and MySQL can't build a full-text index on a temporary table.
 async fn full_text_search() -> laravel::Result<()> {
     let connection = db::default_connection()?;
