@@ -1182,6 +1182,45 @@ async fn schema_builder_runs_on_sqlite() -> laravel::Result<()> {
     transaction_contract(connect(&url)).await
 }
 
+#[tokio::test]
+async fn sqlite_can_truncate_related_tables_with_foreign_key_checks_off() -> laravel::Result<()> {
+    let db = sqlite();
+    db.schema()
+        .create("users", |table| {
+            table.id();
+        })
+        .await?;
+    db.schema()
+        .create("posts", |table| {
+            table.id();
+            table.foreign_id("user_id").constrained();
+        })
+        .await?;
+    db.table("users").insert(values! { id: 41 }).await?;
+    db.table("posts").insert(values! { id: 17, user_id: 41 }).await?;
+
+    db.schema()
+        .without_foreign_key_constraints(async |_| {
+            db.table("users").truncate().await?;
+            db.table("posts").truncate().await
+        })
+        .await?;
+
+    assert_eq!(db.table("users").count().await?, 0);
+    assert_eq!(db.table("posts").count().await?, 0);
+    assert!(db.table("posts").insert(values! { user_id: 41 }).await.is_err());
+    let user = db
+        .table("users")
+        .insert_get_id(values! { id: None::<i64> }, "id")
+        .await?;
+    assert_eq!(user, 1);
+    assert_eq!(
+        db.table("posts").insert_get_id(values! { user_id: user }, "id").await?,
+        1
+    );
+    Ok(())
+}
+
 /// A virtual table is one table to an application. SQLite keeps its data in shadow tables.
 #[tokio::test]
 async fn sqlite_lists_a_virtual_table_without_its_shadow_tables() -> laravel::Result<()> {
@@ -1336,9 +1375,10 @@ async fn schema_builder_runs_on_mysql() -> laravel::Result<()> {
 #[tokio::test]
 #[ignore = "requires LARAVEL_TEST_POSTGRES_URL pointing to a disposable database with the pgvector extension available"]
 async fn vector_columns_run_on_postgres_with_pgvector() -> laravel::Result<()> {
-    let db = connect(&std::env::var("LARAVEL_TEST_POSTGRES_URL")?);
+    let config =
+        crate::support::fresh_database(&std::env::var("LARAVEL_TEST_POSTGRES_URL")?, "laravel_schema_vector").await?;
+    let db = DatabaseManager::new(&Database::default(), "/tmp").connect(config)?;
     db.schema().ensure_vector_extension().await?;
-    db.schema().drop_if_exists("sb_documents").await?;
     db.schema()
         .create("sb_documents", |table| {
             table.id();
@@ -1362,7 +1402,6 @@ async fn vector_columns_run_on_postgres_with_pgvector() -> laravel::Result<()> {
             .has_index("sb_documents", "sb_documents_embedding_vectorindex")
             .await?
     );
-    db.schema().drop("sb_documents").await?;
 
     Ok(())
 }

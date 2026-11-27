@@ -301,7 +301,9 @@ tx.schema()
     .await?;
 ```
 
-`drop_column` accepts either a single column name or a list of names and automatically removes indexes associated with those columns. You may also use `drop_timestamps`, `drop_soft_deletes`, `drop_remember_token`, and `drop_morphs` to remove the columns created by their corresponding helper methods.
+`drop_column` accepts either a single column name or a list of names. When you drop a column from a composite index, MySQL and MariaDB can keep the index on the remaining columns. Drop the index first if you want to remove it on every database.
+
+You may also use `drop_timestamps`, `drop_soft_deletes`, `drop_remember_token`, and `drop_morphs` to remove the columns created by their corresponding helper methods.
 
 <a name="indexes"></a>
 ## Indexes
@@ -444,19 +446,25 @@ To remove an existing check constraint, call `table.drop_check("products_price_c
 <a name="vector-columns"></a>
 ## Vector columns
 
-Vector columns store fixed-length embeddings for [vector similarity](queries.md#vector-similarity) queries. They are supported on PostgreSQL (with the `pgvector` extension) and MariaDB 11.7 or later. Call `ensure_vector_extension` to install `pgvector` on PostgreSQL if it is not already enabled:
+Vector columns store fixed-length embeddings for [vector similarity](queries.md#vector-similarity) queries. They are supported on PostgreSQL (with the `pgvector` extension) and MariaDB 11.7 or later. On PostgreSQL, install `pgvector` on the server, then call `ensure_vector_extension` to enable it for your database. MariaDB has built-in vector support, so skip that call:
 
 ```rust
-tx.schema().ensure_vector_extension().await?;
+use laravel::db::Driver;
+
+if tx.driver() == Driver::Postgres {
+    tx.schema().ensure_vector_extension().await?;
+}
 
 tx.schema()
     .create("documents", |table| {
         table.id();
-        table.text("body");
-        table.vector("embedding", 1536).index();
+        table.string("title");
+        table.vector("embedding", 3).index();
     })
     .await?;
 ```
+
+Use the number of dimensions your embedding model returns. This example uses the three-dimensional embedding from the [vector similarity example](queries.md#vector-similarity).
 
 Chaining `.index()` directly on a `vector` column automatically creates a cosine-distance vector index (HNSW with `vector_cosine_ops` on PostgreSQL, or `VECTOR INDEX ... DISTANCE=cosine` on MariaDB). When adding a vector index to an existing column inside `alter`, call `table.vector_index("embedding")` instead of `table.index("embedding")`. MariaDB supports indexing at most one vector column per table, and the column must be `NOT NULL`.
 

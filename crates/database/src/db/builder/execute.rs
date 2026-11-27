@@ -16,6 +16,7 @@ use super::expr::{
 };
 use super::{Builder, Select};
 use crate::Result;
+use crate::db::identifier::push_quoted;
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::{AnyConnection, AnyQuery, AnyRow, Decode, Driver, FromRow, RowReader, read};
 
@@ -969,44 +970,59 @@ impl<M> Builder<M> {
     }
 
     /// Delete every row of the table and reset its auto-increment counter. On PostgreSQL,
-    /// `truncate` also truncates the tables whose foreign keys reference this table.
+    /// `truncate` also truncates the tables whose foreign keys reference this table. On SQLite,
+    /// `truncate` deletes the rows and resets the counter in a transaction or savepoint.
     ///
     /// # Errors
-    /// Fails when the query's source isn't a table or when the query fails.
+    /// Fails when the query's source isn't a table or when the query fails. On SQLite, also fails
+    /// when the transaction cannot start or a transaction guard rejects it.
     #[track_caller]
     pub fn truncate(&self) -> impl Future<Output = Result<()>> + use<M> {
         let execution = self.execution();
         let query = self.select.clone();
         async move {
             let execution = execution?;
-            execution.query(Statement::Truncate(&query.from)).statement().await?;
+            let truncate = || execution.query(Statement::Truncate(&query.from));
             if execution.connection.driver() == Driver::Sqlite
                 && let SourceKind::Table { name, .. } = &query.from.0
             {
-                let schemas = execution
+                return execution
                     .connection
-                    .query(concat!(
-                        "select 'main' from sqlite_master where name = 'sqlite_sequence' ",
-                        "union all select 'temp' from sqlite_temp_master where name = 'sqlite_sequence'",
-                    ))
-                    .at(execution.location)
-                    .select_as::<String>()
-                    .await?;
-                for schema in schemas {
-                    let sql = match schema.as_str() {
-                        "temp" => "delete from temp.sqlite_sequence where name = ?",
-                        _ => "delete from main.sqlite_sequence where name = ?",
-                    };
-                    execution
-                        .connection
-                        .query(sql)
-                        .at(execution.location)
-                        .bind(name.name.as_str())
-                        .delete()
-                        .await?;
-                }
+                    .transaction(async |tx| {
+                        truncate().statement().await?;
+                        // Resolve unqualified names in SQLite's order: temp, main, then attached databases...
+                        let schema = tx
+                            .query(
+                                "select target.schema from ( \
+                             select t.schema from pragma_table_list t join pragma_database_list d on d.name = t.schema \
+                             where t.name = ? collate nocase and (? is null or t.schema = ? collate nocase) \
+                             order by case t.schema when 'temp' then -1 else d.seq end limit 1 \
+                             ) target where exists ( \
+                             select 1 from pragma_table_list where schema = target.schema and name = 'sqlite_sequence' \
+                             )",
+                            )
+                            .at(execution.location)
+                            .bind(name.name.as_str())
+                            .bind(name.schema.as_deref())
+                            .bind(name.schema.as_deref())
+                            .scalar::<String>()
+                            .await?;
+                        if let Some(schema) = schema {
+                            let mut sql = String::from("delete from ");
+                            push_quoted(&mut sql, Driver::Sqlite, &schema);
+                            sql.push_str(".sqlite_sequence where name = ? collate nocase");
+                            tx.query(AssertSqlSafe(sql))
+                                .at(execution.location)
+                                .bind(name.name.as_str())
+                                .delete()
+                                .await?;
+                        }
+                        Ok(())
+                    })
+                    .await;
             }
 
+            truncate().statement().await?;
             Ok(())
         }
     }

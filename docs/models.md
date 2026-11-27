@@ -1131,7 +1131,7 @@ Post::upsert(posts, [Post::id], [Post::votes, Post::views]).await?;
 User::upsert(users, [User::email], (User::name, User::email_verified_at)).await?;
 ```
 
-When a user with a matching email already exists, `upsert` updates only `name` and `updated_at` while leaving all other columns untouched. As with the [query builder's `upsert`](queries.md#upserts), the identifying columns must have a unique index.
+When a user with a matching email already exists, `upsert` updates only `name` and `updated_at` while leaving all other columns untouched. PostgreSQL and SQLite require a unique index on the identifying columns. MySQL and MariaDB detect conflicts using every primary or unique index on the table, as with the [query builder's `upsert`](queries.md#upserts).
 
 Because `insert` and `upsert` write rows without hydrating models, they do not run [hooks](#hooks), dispatch [events](#events), or create nested related models (pass an existing parent such as `user: &user` instead).
 

@@ -158,7 +158,6 @@ When you need to work through thousands of rows, you don't want them all in memo
 use laravel::db::{self, col, values};
 use laravel::stream::TryStreamExt;
 
-let mut archived = 0;
 let mut pages = db::table("users")
     .filter(col("active").eq(false))
     .chunk_by_id::<User>(100, "id");
@@ -166,7 +165,7 @@ let mut pages = db::table("users")
 while let Some(users) = pages.try_next().await? {
     let ids: Vec<i64> = users.iter().map(|user| user.id).collect();
 
-    archived += db::table("users")
+    db::table("users")
         .filter(col("id").is_in(&ids))
         .update(values! { archived: true })
         .await?;
@@ -528,7 +527,7 @@ db::table("documents")
     .await?;
 ```
 
-`similar_to(column, embedding, min_similarity)` filters to rows whose similarity to the embedding is at least `min_similarity`, ordering the closest matches first. Similarity scores range from 0 to 1, where 1 represents an exact match:
+`similar_to(column, embedding, min_similarity)` filters to rows whose similarity to the embedding is at least `min_similarity`, ordering the closest matches first. Cosine similarity ranges from -1 to 1. Vectors pointing in the same direction score 1, perpendicular vectors score 0, and vectors pointing in opposite directions score -1:
 
 ```rust
 #[derive(db::FromRow)]
@@ -783,7 +782,7 @@ If the table has an auto-incrementing ID, use `insert_get_id` to insert a row an
 let id = db::table("users").insert_get_id(values! { name: "Taylor" }, "id").await?;
 ```
 
-To silently skip rows that would violate a unique constraint, use `insert_or_ignore`:
+To skip rows that would violate a unique constraint, use `insert_or_ignore`:
 
 ```rust
 db::table("users")
@@ -793,6 +792,9 @@ db::table("users")
     ])
     .await?;
 ```
+
+> [!WARNING]
+> `insert_or_ignore` may suppress errors other than duplicate keys. For example, MySQL may substitute a default for an invalid value and insert the row. Use `insert` when invalid input must fail the write.
 
 To insert rows directly from the results of another query, use `insert_using`. The target column names are populated in the same order as the subquery's selected columns:
 
@@ -820,7 +822,9 @@ db::table("flights")
     .await?;
 ```
 
-The identifying columns must have a unique index. When you need to compute updated values from the existing row rather than replacing them outright, pass `values!` as the third argument and reference the incoming values with `db::excluded(column)`. Qualify existing columns with the table name so PostgreSQL can distinguish them from incoming values. For example, this upsert increments a page's view count when the path already exists:
+On PostgreSQL and SQLite, the identifying columns must have a unique index. MySQL and MariaDB ignore the list of identifying columns and detect conflicts using every primary or unique index on the table.
+
+When you need to compute updated values from the existing row rather than replacing them outright, pass `values!` as the third argument and reference the incoming values with `db::excluded(column)`. Qualify existing columns with the table name so PostgreSQL can distinguish them from incoming values. For example, this upsert increments a page's view count when the path already exists:
 
 ```rust
 db::table("page_views")
@@ -874,13 +878,15 @@ Table-level updates and deletes cannot include joins, `having`, unions, ordering
 <a name="deletes"></a>
 ## Deletes
 
-Use `delete` to remove rows matching your query constraints; it returns the number of deleted rows. To remove every row from a table and reset its auto-increment counter to zero, call `truncate`:
+Use `delete` to remove rows matching your query constraints; it returns the number of deleted rows. To remove every row from a table and reset its auto-increment counter, call `truncate`:
 
 ```rust
 db::table("users").filter(col("votes").lt(10)).delete().await?;
 
 db::table("sessions").truncate().await?;
 ```
+
+On PostgreSQL, `truncate` also truncates tables with foreign keys that reference the target table. On SQLite, Laravel deletes the rows and resets the counter in one transaction, so any guards registered with `before_starting_transaction` apply.
 
 <a name="connections-and-transactions"></a>
 ## Connections and transactions

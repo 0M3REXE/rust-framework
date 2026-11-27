@@ -1841,6 +1841,71 @@ async fn query_builder_runs_on_sqlite() -> laravel::Result<()> {
     execution_contract(definition("sqlite::memory:")).await
 }
 
+#[tokio::test]
+async fn sqlite_truncation_resets_only_the_target_tables_sequence() -> laravel::Result<()> {
+    let db = sqlite();
+    db.schema()
+        .create("visits", |table| {
+            table.id();
+        })
+        .await?;
+    db.table("visits").insert(values! { id: 41 }).await?;
+    db.table("visits").delete().await?;
+
+    db.transaction(async |tx| {
+        tx.schema()
+            .create("visits", |table| {
+                table.temporary();
+                table.id();
+            })
+            .await?;
+
+        for (name, next_main_id) in [("visits", 42), ("VISITS", 43)] {
+            db.table("temp.visits").insert(values! { id: 17 }).await?;
+            db.table(name).truncate().await?;
+
+            assert_eq!(db.table("temp.visits").count().await?, 0);
+            assert_eq!(
+                db.table("temp.visits")
+                    .insert_get_id(values! { id: None::<i64> }, "id")
+                    .await?,
+                1
+            );
+            assert_eq!(
+                db.table("main.visits")
+                    .insert_get_id(values! { id: None::<i64> }, "id")
+                    .await?,
+                next_main_id
+            );
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn sqlite_truncation_rolls_back_if_the_counter_cannot_reset() -> laravel::Result<()> {
+    let db = sqlite();
+    db.schema()
+        .create("visits", |table| {
+            table.id();
+        })
+        .await?;
+    db.table("visits").insert(values! { id: 10 }).await?;
+    db.before_executing(|query| {
+        if query.sql.contains(".sqlite_sequence") && query.sql.starts_with("delete") {
+            return Err(laravel::abort_with(500, "reset interrupted"));
+        }
+        Ok(())
+    });
+
+    let error = db.table("visits").truncate().await.unwrap_err();
+
+    assert!(error.to_string().contains("reset interrupted"));
+    assert_eq!(db.table("visits").pluck::<i64>("id").await?, [10]);
+    Ok(())
+}
+
 /// A query names its connection when it's built and resolves it when it runs.
 #[tokio::test]
 async fn queries_resolve_a_named_connection_when_they_run() -> laravel::Result<()> {
