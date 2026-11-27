@@ -54,7 +54,7 @@ If your application broadcasts events over WebSockets, run the local Reverb serv
 laravel reverb:start
 ```
 
-To learn more about configuring the local server, check out the [Reverb guide](reverb.md).
+To learn more about configuring the local server, check out the [WebSockets guide](websockets.md).
 
 <a name="verification-commands"></a>
 ### Verification commands
