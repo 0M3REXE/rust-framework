@@ -81,7 +81,7 @@ Most of your code lives in `src`, with a module for each kind of code, such as `
 
 `src/main.rs` runs that configuration. With no arguments, it serves your application, and with a command name, such as `laravel migrate`, it runs that [console command](console.md).
 
-`src/testing.rs` starts from the same `configure` function, so your tests run the application you ship. It adds `for_testing`, which isolates your tests from `.env`, and `refresh_database`, which gives each test its own database. `#[laravel::test]` calls its `create` function, so add test-only settings there, as [Configuring your tests](testing.md#configuring-your-tests) describes.
+`src/testing.rs` starts from the same `configure` function, so your tests run the application you ship. It calls `for_testing` to read `.env.testing` or `.env`, applies your test environment overrides, and enables `refresh_database`, which gives each test its own database. `#[laravel::test]` calls its `create` function, so add test-only overrides there, as [Configuring your tests](testing.md#configuring-your-tests) describes.
 
 `src/lib.rs` declares your application's modules, as [Adding your own modules](#adding-your-own-modules) describes.
 

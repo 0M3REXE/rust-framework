@@ -110,36 +110,47 @@ Cargo runs your tests in parallel, and `cargo nextest run` works too. Each test 
 <a name="configuring-your-tests"></a>
 ## Configuring your tests
 
-Application tests call `app::testing::create`, defined in `src/testing.rs`. It builds your application with `for_testing`, which ignores `.env` and your shell environment and sets these defaults instead:
-
-| Variable | Value |
-| --- | --- |
-| `APP_ENV` | `testing` |
-| `APP_DEBUG` | `true` |
-| `APP_KEY` | A new key for each application |
-| `APP_BASE_PATH` | The path you pass, usually `env!("CARGO_MANIFEST_DIR")` |
-| `SESSION_DRIVER` | `memory` |
-| `CACHE_STORE` | `memory` |
-| `FEATURE_STORE` | `memory` |
-| `BCRYPT_ROUNDS` | `4` |
-| `QUEUE_CONNECTION` | `sync` |
-| `WORKFLOW_STORE` | `memory` |
-
-In the `testing` environment, every job goes to the default queue connection, even one that names its own connection, so queued work runs during the test.
-
-Every other variable keeps its default. To set another variable for every test, such as one your own configuration reads, or to replace one above, pass it to `with_env`, or pass several to `with_envs`, in `src/testing.rs`:
+Application tests call `app::testing::create`, defined in `src/testing.rs`. It builds your application with `for_testing`, which loads your `.env` file (with variables set in your shell taking precedence), sets `APP_ENV` to `testing`, and applies the test overrides listed in `src/testing.rs`:
 
 ```rust
+use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
+
+pub fn create() -> Application {
+    configure().create()
+}
 
 pub fn configure() -> ApplicationBuilder {
     crate::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_envs([("BILLING_CURRENCY", "eur"), ("SESSION_LIFETIME", "5")])
+        .with_envs([
+            ("APP_ENV", "testing"),
+            ("APP_DEBUG", "true"),
+            ("BCRYPT_ROUNDS", "4"),
+            ("BROADCAST_CONNECTION", "discard"),
+            ("CACHE_STORE", "memory"),
+            ("FEATURE_STORE", "memory"),
+            ("INERTIA_SSR", "false"),
+            ("MAIL_MAILER", "log"),
+            ("OTEL_SDK_DISABLED", "true"),
+            ("QUEUE_CONNECTION", "sync"),
+            ("SESSION_DRIVER", "memory"),
+            ("SMS_SENDER", "log"),
+            ("WORKFLOW_STORE", "memory"),
+        ])
+        .refresh_database()
 }
 ```
 
-To configure the application for only some tests, write a function that starts from `app::testing::configure()` and returns an `Application`, then name it in the test's attribute:
+Any variable in `.env` that isn't overridden in `src/testing.rs`, such as `DATABASE_URL` or your application's own API keys, takes effect as usual. If a variable in `.env` is missing or empty, such as `APP_KEY` in CI without a `.env` file, `for_testing` fills in a fresh `APP_KEY` and the same fast, in-memory fallbacks above so tests still run.
+
+To change a variable for every test, add or edit an entry in `with_envs` inside `src/testing.rs`. To let a `.env` value take effect instead of an override above, such as testing against a Redis cache configured in `.env`, remove that line from `with_envs`.
+
+In the `testing` environment, every job goes to the default queue connection, even one that names its own connection, so queued work runs during the test.
+
+You may also create a `.env.testing` file in your project root. When `.env.testing` exists, `for_testing` reads it instead of `.env`, and the overrides in `src/testing.rs` still apply on top of it.
+
+To override a variable for only some tests, write a function that starts from `app::testing::configure()`, chains `with_env` or `with_envs`, and returns an `Application`, then name it in the test's attribute:
 
 ```rust
 use laravel::testing::prelude::*;
@@ -732,7 +743,7 @@ Tests that create users or place orders need a migrated database isolated from o
 <a name="refreshing-the-database"></a>
 ### Refreshing the database
 
-To give each test a clean database built from your [migrations](migrations.md), call `refresh_database` in `src/testing.rs`. Point `DATABASE_URL` at a dedicated test database:
+To give each test a clean database built from your [migrations](migrations.md), call `refresh_database` in `src/testing.rs` (new applications include it by default). It reads `DATABASE_URL` from your `.env` or `.env.testing` file, or you may point it at a separate test database in `src/testing.rs`:
 
 ```rust
 use laravel::foundation::ApplicationBuilder;

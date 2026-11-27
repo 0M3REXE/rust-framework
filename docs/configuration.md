@@ -259,7 +259,7 @@ Setting `APP_BASE_PATH` in `.env` doesn't work, because Laravel reads `.env` fro
 <a name="configuration-in-tests"></a>
 ## Configuration in tests
 
-Each test gets a configuration of its own, so changing a setting in one test never affects another. Tests also ignore your `.env` file, so they run the same on every machine. The [testing guide](testing.md#configuring-your-tests) lists the settings tests start with.
+Each test gets a configuration of its own, so changing a setting in one test never affects another. Tests read your `.env` file (or `.env.testing` when present) and apply the overrides in `src/testing.rs`. The [testing guide](testing.md#configuring-your-tests) lists the overrides new applications start with.
 
 To change a variable for one test, write a function in your test file that builds the application with `with_env`, then name it in the test's attribute:
 
@@ -276,4 +276,4 @@ async fn sessions_expire_after_five_minutes(app: Application) {
 }
 ```
 
-`with_env` changes only the variable you name. Every other setting keeps its test default.
+`with_env` changes only the variable you name. Every other setting keeps its value from `.env` and `src/testing.rs`.

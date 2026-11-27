@@ -610,7 +610,7 @@ async fn the_package_route_and_assets_work(app: Application) {
 }
 ```
 
-`#[laravel::test(app = app)]` boots the test application with a fixed environment, encryption key, and in-memory session and cache. The helper functions above are ordinary Rust functions that you can name however you like.
+`#[laravel::test(app = app)]` boots the test application in the `testing` environment with a fresh encryption key and in-memory fallbacks for unset settings. The helper functions above are ordinary Rust functions that you can name however you like.
 
 Returning an `ApplicationBuilder` from a builder helper (such as `installed()` above) lets you set shared test defaults like `.with_envs(..)` inside the helper itself. When a test needs custom environment variables or configuration overrides, omit the `Application` argument on `#[laravel::test]` and build the customized application inside the test:
 

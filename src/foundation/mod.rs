@@ -43,7 +43,7 @@ pub use self::provider::{Providers, ServiceProvider};
 pub(crate) use self::shutdown::Shutdown;
 use crate::cache::CacheManager;
 use crate::clock::Clock;
-use crate::config::{Config, Env, InvalidEnv};
+use crate::config::{Config, Env, EnvInternals as _, InvalidEnv};
 use crate::console::{Commands, CommandsInternals as _};
 use crate::container::{CallbackResult, Container, Inject, Registrar, Services};
 use crate::context::{App, Context, Internals};
@@ -371,10 +371,11 @@ impl ApplicationBuilder {
 
     /// Configure the application for tests.
     ///
-    /// The application reads a fixed environment instead of the process's environment and `.env`.
-    /// That environment has a new `APP_KEY`, turns on debug mode, keeps sessions and the cache in
-    /// memory, and hashes passwords fast. `base_path` is usually the crate's directory, so views and
-    /// other files resolve from it:
+    /// Reads `.env.testing` in `base_path` when present, or `.env` in `base_path` otherwise,
+    /// with process environment variables taking precedence over the file. Sets `APP_ENV` to
+    /// `testing` and `APP_BASE_PATH` to `base_path`, and fills in fast, in-memory fallbacks for
+    /// any of the variables below that aren't already set (including a generated `APP_KEY` when
+    /// `APP_KEY` is unset or empty).
     ///
     /// ```
     /// use laravel::config::app::Environment;
@@ -388,39 +389,54 @@ impl ApplicationBuilder {
     /// assert_eq!(app.config().app.name, "Bookings");
     /// ```
     ///
-    /// | Variable | Value |
+    /// | Variable | Fallback when unset |
     /// | --- | --- |
-    /// | `APP_ENV` | `testing` |
     /// | `APP_DEBUG` | `true` |
     /// | `APP_KEY` | A new key for each application |
-    /// | `APP_BASE_PATH` | `base_path` |
-    /// | `SESSION_DRIVER` | `memory` |
+    /// | `BCRYPT_ROUNDS` | `4` |
+    /// | `BROADCAST_CONNECTION` | `discard` |
     /// | `CACHE_STORE` | `memory` |
     /// | `FEATURE_STORE` | `memory` |
-    /// | `BCRYPT_ROUNDS` | `4` |
+    /// | `INERTIA_SSR` | `false` |
+    /// | `MAIL_MAILER` | `log` |
+    /// | `OTEL_SDK_DISABLED` | `true` |
     /// | `QUEUE_CONNECTION` | `sync` |
+    /// | `SESSION_DRIVER` | `memory` |
+    /// | `SMS_SENDER` | `log` |
     /// | `WORKFLOW_STORE` | `memory` |
+    ///
+    /// Because those entries are fallbacks, values set in `.env` or `.env.testing` take effect
+    /// unless overridden with [`with_env`](Self::with_env) or [`with_envs`](Self::with_envs) (for
+    /// example, in `src/testing.rs`).
     ///
     /// The `testing` environment also sends every queued job to the default connection, even a
     /// job that names its own, so queued work runs during the test.
-    ///
-    /// To set other variables, or replace these values, use [`with_env`](Self::with_env) or
-    /// [`with_envs`](Self::with_envs).
     pub fn for_testing(self, base_path: impl AsRef<Path>) -> Self {
-        let key = Encrypter::generate_key(Cipher::Aes256Cbc);
-
-        self.replace_env(Env::from_iter([
-            ("APP_ENV", "testing"),
+        let base_path = base_path.as_ref();
+        let mut env = Env::from_testing_dir(base_path);
+        env.set(vec![
+            ("APP_ENV".to_owned(), "testing".to_owned()),
+            ("APP_BASE_PATH".to_owned(), base_path.to_string_lossy().into_owned()),
+        ]);
+        if !env.is_set("APP_KEY") {
+            env.set(vec![("APP_KEY".to_owned(), Encrypter::generate_key(Cipher::Aes256Cbc))]);
+        }
+        env.set_fallbacks([
             ("APP_DEBUG", "true"),
-            ("APP_KEY", key.as_str()),
-            ("APP_BASE_PATH", &base_path.as_ref().to_string_lossy()),
-            ("SESSION_DRIVER", "memory"),
+            ("BCRYPT_ROUNDS", "4"),
+            ("BROADCAST_CONNECTION", "discard"),
             ("CACHE_STORE", "memory"),
             ("FEATURE_STORE", "memory"),
-            ("BCRYPT_ROUNDS", "4"),
+            ("INERTIA_SSR", "false"),
+            ("MAIL_MAILER", "log"),
+            ("OTEL_SDK_DISABLED", "true"),
             ("QUEUE_CONNECTION", "sync"),
+            ("SESSION_DRIVER", "memory"),
+            ("SMS_SENDER", "log"),
             ("WORKFLOW_STORE", "memory"),
-        ]))
+        ]);
+
+        self.replace_env(env)
     }
 
     /// Set an environment variable on top of the variables the application reads.

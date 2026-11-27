@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -68,19 +68,31 @@ impl Env {
     }
 
     fn from_process_and(dotenv: &Path) -> Self {
+        Self::from_process_and_files(&[(".env", dotenv.to_path_buf())], true)
+    }
+
+    fn from_process_and_files(files: &[(&str, PathBuf)], keep_dotenv: bool) -> Self {
         let mut env: Self = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
             .collect();
 
-        match super::dotenv::read(dotenv) {
-            Ok(Some(dotenv)) => {
-                for (key, value) in &dotenv {
-                    env.vars.entry(key.clone()).or_insert_with(|| value.clone());
+        for (label, path) in files {
+            match super::dotenv::read(path) {
+                Ok(Some(dotenv)) => {
+                    for (key, value) in &dotenv {
+                        env.vars.entry(key.clone()).or_insert_with(|| value.clone());
+                    }
+                    if keep_dotenv {
+                        env.dotenv = dotenv;
+                    }
+                    break;
                 }
-                env.dotenv = dotenv;
+                Ok(None) => {}
+                Err(message) => {
+                    env.record(label, message);
+                    break;
+                }
             }
-            Ok(None) => {}
-            Err(message) => env.record(".env", message),
         }
 
         env
@@ -213,6 +225,40 @@ impl Env {
 
     fn problems(&self) -> MutexGuard<'_, Vec<Problem>> {
         self.problems.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Framework-only helpers on [`Env`] used to assemble test environments.
+pub trait EnvInternals {
+    /// Returns the process's environment plus `.env.testing` in `dir` when it exists, or `.env`
+    /// in `dir` otherwise. Process variables take precedence over the file.
+    fn from_testing_dir(dir: &Path) -> Self;
+
+    /// Returns whether `key` is set to a non-blank value.
+    fn is_set(&self, key: &str) -> bool;
+
+    /// Inserts each `(key, value)` whose `key` is currently unset or blank.
+    fn set_fallbacks<'a>(&mut self, vars: impl IntoIterator<Item = (&'a str, &'a str)>);
+}
+
+impl EnvInternals for Env {
+    fn from_testing_dir(dir: &Path) -> Self {
+        Self::from_process_and_files(
+            &[(".env.testing", dir.join(".env.testing")), (".env", dir.join(".env"))],
+            false,
+        )
+    }
+
+    fn is_set(&self, key: &str) -> bool {
+        self.value(key).is_some()
+    }
+
+    fn set_fallbacks<'a>(&mut self, vars: impl IntoIterator<Item = (&'a str, &'a str)>) {
+        for (key, value) in vars {
+            if self.value(key).is_none() {
+                self.vars.insert(key.to_owned(), value.to_owned());
+            }
+        }
     }
 }
 
@@ -418,5 +464,45 @@ mod tests {
             env.take_dotenv()
                 .contains(&("LARAVEL_ENV_TEST_NAME".to_owned(), "Laravel".to_owned()))
         );
+    }
+
+    #[test]
+    fn testing_dir_prefers_env_testing_over_dotenv_and_keeps_set_values_over_fallbacks() {
+        let dir = std::env::temp_dir().join(format!("laravel-env-testing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(".env"),
+            "LARAVEL_FROM_DOTENV=yes\nLARAVEL_SHARED=dotenv\nLARAVEL_BLANK=\n",
+        )
+        .unwrap();
+
+        let mut from_dotenv = Env::from_testing_dir(&dir);
+        from_dotenv.set_fallbacks([("LARAVEL_SHARED", "fallback"), ("LARAVEL_BLANK", "filled")]);
+        assert_eq!(from_dotenv.get::<String>("LARAVEL_FROM_DOTENV").as_deref(), Some("yes"));
+        assert_eq!(from_dotenv.get::<String>("LARAVEL_SHARED").as_deref(), Some("dotenv"));
+        assert_eq!(from_dotenv.get::<String>("LARAVEL_BLANK").as_deref(), Some("filled"));
+        assert!(from_dotenv.take_dotenv().is_empty());
+
+        std::fs::write(dir.join(".env.testing"), "LARAVEL_SHARED=testing\n").unwrap();
+        let from_testing = Env::from_testing_dir(&dir);
+        assert_eq!(from_testing.get::<String>("LARAVEL_SHARED").as_deref(), Some("testing"));
+        assert_eq!(
+            from_testing.get::<String>("LARAVEL_FROM_DOTENV"),
+            None,
+            ".env.testing replaces .env instead of merging with it"
+        );
+
+        std::fs::write(dir.join(".env.testing"), "BROKEN LINE WITHOUT EQUALS\n").unwrap();
+        let broken = Env::from_testing_dir(&dir);
+        let error = broken.validate().expect_err("malformed .env.testing fails validation");
+        assert!(error.to_string().contains(".env.testing"), "{error}");
+        assert_eq!(
+            broken.get::<String>("LARAVEL_FROM_DOTENV"),
+            None,
+            "malformed .env.testing doesn't fall back to .env"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

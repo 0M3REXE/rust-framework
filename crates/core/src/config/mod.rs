@@ -37,7 +37,7 @@ pub mod workflow;
 
 pub use self::driver_settings::DriverSettings;
 use self::env::Problems;
-pub use self::env::{Env, InvalidEnv};
+pub use self::env::{Env, EnvInternals, InvalidEnv};
 use self::section::Sections;
 #[doc(hidden)]
 pub use self::section::{__Builtin, __Minutes, __Registration, __Seconds, __configure, __split};
