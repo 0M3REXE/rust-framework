@@ -219,6 +219,10 @@ fn write(
 
 /// One line per attempt: the job's name, how it ended, and how long it ran, with the error below.
 fn report(processed: &Processed, console: &mut Console) {
+    // Failures are reported to the logs, so `--quiet` hides every job line.
+    if console.is_quiet() {
+        return;
+    }
     let duration = console.muted(&elapsed(processed.duration));
     let name = type_label(&processed.name);
     let mut line = match processed.outcome {

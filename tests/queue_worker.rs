@@ -807,6 +807,21 @@ mod sqlite {
     }
 
     #[tokio::test]
+    async fn quiet_workers_print_no_job_lines_even_for_failures() {
+        use crate::queue_middleware::{Decision, Guarded};
+
+        let (_directory, url) = sqlite("queue-quiet");
+        let app = application(url).await;
+        for decision in [Decision::Run, Decision::Error, Decision::Fail] {
+            dispatch(&app, Guarded::new(decision)).await;
+        }
+
+        work(&app, "-q").await.assert_successful().assert_no_output();
+        assert_eq!(rows(&app).await, [row("default", 1, 10)], "the error still retries");
+        assert_eq!(failed(&app).await.len(), 1, "the failure is still kept");
+    }
+
+    #[tokio::test]
     async fn the_worker_runs_jobs_through_their_middleware() {
         use crate::queue_middleware::{Decision, Guarded, WRAPPED};
 
