@@ -237,6 +237,16 @@ async fn sometimes_fields_check_only_what_the_request_sends() {
 }
 
 #[tokio::test]
+async fn nul_bytes_that_skip_rules_as_blank_dont_reach_the_handler() {
+    app()
+        .post("/api/profile")
+        .json(json!({ "bio": "\0\0\0\0\0\0 \0" }))
+        .await
+        .assert_ok()
+        .assert_json_path("bio", Value::Null);
+}
+
+#[tokio::test]
 async fn browser_forms_redirect_with_errors_and_old_input_for_one_request() {
     let app = app();
     let response = app
