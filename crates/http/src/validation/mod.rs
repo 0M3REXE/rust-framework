@@ -1054,6 +1054,16 @@ impl Validation {
         }
     }
 
+    /// Reject a path with the `invalid` message, after the rules ran.
+    pub(crate) fn reject(&mut self, path: &str) {
+        let presentation = self.presentations.get(path).cloned().unwrap_or_default();
+        add_error(
+            &mut self.errors,
+            path,
+            Message::rule("invalid").render(path, &presentation, None),
+        );
+    }
+
     pub(crate) fn decoding_message(&self, path: &[String], message: &Message) -> String {
         let path = if path.is_empty() {
             "input".to_owned()

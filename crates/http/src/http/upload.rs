@@ -275,6 +275,32 @@ impl Files {
         std::borrow::Cow::Owned(input)
     }
 
+    /// The paths where a file meets other input, in upload order: a value at the file's path, text
+    /// at a step before it, or another file under it. Decoding can hold only one of them there, so
+    /// validation rejects each path instead of checking one and handing the handler the other.
+    pub(crate) fn overlaps(&self, input: &Map<String, Value>) -> Vec<String> {
+        let mut overlaps: Vec<String> = Vec::new();
+        for (path, _) in self.0.iter() {
+            let mut steps = path.match_indices('.').map(|(end, _)| &path[..end]);
+            let text = steps
+                .find(|step| input::get(input, step).is_some_and(|value| !value.is_object() && !value.is_array()))
+                .or_else(|| input::get(input, path).map(|_| path.as_str()));
+            let file_under = || {
+                self.0.iter().any(|(other, _)| {
+                    other
+                        .strip_prefix(path.as_str())
+                        .is_some_and(|rest| rest.starts_with('.'))
+                })
+            };
+            if let Some(overlap) = text.or_else(|| file_under().then_some(path.as_str()))
+                && !overlaps.iter().any(|known| known == overlap)
+            {
+                overlaps.push(overlap.to_owned());
+            }
+        }
+        overlaps
+    }
+
     /// Decode `input` with each file in it, for `UploadedFile` fields of validated structs.
     /// Each file's path holds a token naming it, which `UploadedFile` exchanges for the file while
     /// `decode` runs. Tokens start with a random key chosen for this decode, so text that a client

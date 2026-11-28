@@ -797,6 +797,25 @@ async fn an_upload_doesnt_decode_as_a_text_field() {
         .attach("name", Attachment::from_data(PNG, "name.png"))
         .attach("avatar", Attachment::from_data(PNG, "me.png"))
         .await
-        .assert_ok()
-        .assert_see("Taylor: me.png");
+        .assert_invalid_messages(&[("name", "The name field is invalid.")]);
+}
+
+#[tokio::test]
+async fn an_upload_and_other_input_at_overlapping_paths_are_invalid() {
+    let app = app();
+
+    app.post("/avatar-choice")
+        .form([("avatar_url", "")])
+        .attach("avatar_url", Attachment::from_data(PNG, "me.png"))
+        .await
+        .assert_invalid_messages(&[("avatar_url", "The avatar url field is invalid.")]);
+    app.post("/avatar-choice?avatar_url=https://example.com/me.png")
+        .attach("avatar_url[0]", Attachment::from_data(PNG, "me.png"))
+        .await
+        .assert_invalid_messages(&[("avatar_url", "The avatar url field is invalid.")]);
+    app.post("/attachments")
+        .attach("files[0]", Attachment::from_data(vec![b'a'; 10], "small.txt"))
+        .attach("files", Attachment::from_data(vec![b'a'; 1100], "large.txt"))
+        .await
+        .assert_invalid_messages(&[("files", "The files field is invalid.")]);
 }

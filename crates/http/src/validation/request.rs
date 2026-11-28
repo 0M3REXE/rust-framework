@@ -156,10 +156,13 @@ impl Request {
                     .map_err(ValidationError::Failed)?,
             );
             self.hide_passwords(rules.password_paths(input));
-            let validation = rules
+            let mut validation = rules
                 .validate_input(&self.uploads().shape(input), Some(self))
                 .await
                 .map_err(ValidationError::Failed)?;
+            for overlap in self.uploads().overlaps(input) {
+                validation.reject(&overlap);
+            }
             let decoded = std::cell::Cell::new(None);
             decode_validated(
                 self.uploads(),
