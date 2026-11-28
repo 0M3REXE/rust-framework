@@ -819,3 +819,16 @@ async fn an_upload_and_other_input_at_overlapping_paths_are_invalid() {
         .await
         .assert_invalid_messages(&[("files", "The files field is invalid.")]);
 }
+
+#[tokio::test]
+async fn files_without_a_name_are_dropped_as_text_fields_are() {
+    app()
+        .post("/gallery")
+        .attach("", Attachment::from_data(PNG, "a.png"))
+        .attach("[]", Attachment::from_data(PNG, "b.png"))
+        .attach("[x]", Attachment::from_data(PNG, "c.png"))
+        .attach("photos[]", Attachment::from_data(PNG, "one.png"))
+        .await
+        .assert_ok()
+        .assert_json_path("all", json!(["photos.0"]));
+}

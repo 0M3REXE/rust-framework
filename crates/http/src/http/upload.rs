@@ -431,6 +431,10 @@ pub async fn read(
             fields.push((name, String::from_utf8_lossy(&text).into_owned()));
             continue;
         };
+        // As with a text field, a file without a name, such as `[x]`, or nested too deeply is dropped...
+        if input::key_segments(&name).is_none_or(|segments| segments[0].is_empty()) {
+            continue;
+        }
         let first_chunk = next_chunk(&mut field, limit).await?;
 
         // A file input left empty still sends a part, without a name or content...
