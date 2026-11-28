@@ -249,11 +249,12 @@ To read only the query string, ignoring the body, use `query`:
 let search = request.query("search"); // Option<String>
 ```
 
-To retrieve some of the input's top-level fields, use `only` to keep the fields you list, or `except` to drop them. Both return a new map:
+To retrieve some of the input, use `only` to keep the fields you list, or `except` to drop them. Both return a new map, and both accept "dot" notation, so `only(&["user.name"])` returns the `name` field inside its `user` object:
 
 ```rust
 let credentials = request.only(&["email", "password"]);
 let everything_else = request.except(&["password"]);
+let name = request.only(&["user.name"]);
 ```
 
 Laravel's default middleware trim whitespace from every input value except passwords, and turn empty strings into `null`. They do this for the query string and the body alike. To learn more about turning either one off or exempting a field, check out the middleware guide's section on [customizing the defaults](middleware.md#customizing-the-defaults).

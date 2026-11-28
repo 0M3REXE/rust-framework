@@ -850,22 +850,39 @@ impl Request {
         }
     }
 
-    /// Only the given top-level input keys.
-    pub fn only(&self, keys: &[&str]) -> Map<String, Value> {
-        self.input
-            .iter()
-            .filter(|(key, _)| keys.contains(&key.as_str()))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect()
+    /// Only the input at these dot-notation paths, each at its path, so `only(&["user.name"])`
+    /// returns `{"user": {"name": ..}}`. Paths read the input as [`input`](Self::input) does.
+    pub fn only(&self, paths: &[&str]) -> Map<String, Value> {
+        let mut only = Map::new();
+        for path in paths {
+            let Some(value) = self.input(path) else { continue };
+            let (parents, last) = path
+                .rsplit_once('.')
+                .map_or((None, *path), |(parents, last)| (Some(parents), last));
+            let mut object = &mut only;
+            for segment in parents.into_iter().flat_map(|parents| parents.split('.')) {
+                let child = object.entry(segment).or_insert_with(|| Value::Object(Map::new()));
+                if !child.is_object() {
+                    *child = Value::Object(Map::new());
+                }
+                let Value::Object(child) = child else { unreachable!() };
+                object = child;
+            }
+            object.insert(last.to_owned(), value.clone());
+        }
+        only
     }
 
-    /// All input except the given top-level keys.
-    pub fn except(&self, keys: &[&str]) -> Map<String, Value> {
-        self.input
-            .iter()
-            .filter(|(key, _)| !keys.contains(&key.as_str()))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect()
+    /// All input except the input at these dot-notation paths, such as `password` or
+    /// `user.role`. A top-level key spelled with dots, such as a form field named `user.role`, is
+    /// left out too.
+    pub fn except(&self, paths: &[&str]) -> Map<String, Value> {
+        let mut input = Map::clone(&self.input);
+        for path in paths {
+            input.remove(*path);
+            input::forget(&mut input, path);
+        }
+        input
     }
 
     /// A query string parameter by its dot-notation path, ignoring the body's input. Returns
@@ -1063,6 +1080,24 @@ mod tests {
         assert!(request.boolean("admin"));
         assert!(!request.boolean("missing"));
         assert_eq!(request.query("name"), None);
+    }
+
+    #[tokio::test]
+    async fn only_and_except_read_dot_paths_as_input_does() {
+        let request = http::Request::post("/?user.role=admin")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"user":{"role":"member","name":"Taylor"},"team":"a"}"#))
+            .unwrap();
+        let request = Request::from_request(request, &()).await.unwrap();
+
+        assert_eq!(
+            Value::Object(request.only(&["user.role", "team", "missing.path"])),
+            serde_json::json!({ "user": { "role": "member" }, "team": "a" })
+        );
+        assert_eq!(
+            Value::Object(request.except(&["user.role", "team"])),
+            serde_json::json!({ "user": { "name": "Taylor" } })
+        );
     }
 
     #[tokio::test]
