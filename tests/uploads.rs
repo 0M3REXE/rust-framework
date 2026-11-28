@@ -90,6 +90,27 @@ struct Listing {
 }
 
 #[derive(serde::Deserialize, Validate)]
+#[validate(anyone)]
+struct Album {
+    #[validate(min_items = 2)]
+    items: Vec<AlbumItem>,
+}
+
+#[derive(serde::Deserialize, Validate)]
+struct AlbumItem {
+    caption: Option<String>,
+    photo: Option<UploadedFile>,
+}
+
+#[derive(serde::Deserialize, Validate)]
+#[validate(anyone)]
+struct Portrait {
+    #[serde(alias = "picture")]
+    #[validate(image)]
+    photo: Option<UploadedFile>,
+}
+
+#[derive(serde::Deserialize, Validate)]
 struct Cover {
     #[validate(required, image)]
     photo: UploadedFile,
@@ -134,6 +155,19 @@ fn app_with(configure: impl FnOnce(&mut laravel::config::Config) + 'static) -> A
                         .map(|cover| cover.caption.as_deref().unwrap_or(cover.photo.client_name()))
                         .collect();
                     format!("{} {}", listing.cover.photo.client_name(), gallery.join(" "))
+                });
+                route.post("/album", async |Valid(album): Valid<Album>| {
+                    let items = album.items.iter().map(|item| match (&item.caption, &item.photo) {
+                        (Some(caption), None) => caption.clone(),
+                        (None, Some(photo)) => photo.client_name().to_owned(),
+                        _ => "?".to_owned(),
+                    });
+                    items.collect::<Vec<_>>().join(" ")
+                });
+                route.post("/portrait", async |Valid(portrait): Valid<Portrait>| {
+                    portrait
+                        .photo
+                        .map_or("no photo".to_owned(), |photo| photo.client_name().to_owned())
                 });
                 route.post("/attachment", async |Valid(document): Valid<Document>| {
                     document.file.client_name().to_owned()
@@ -603,6 +637,11 @@ async fn file_rules_check_every_file_of_a_list_and_skip_a_missing_optional_file(
         .await
         .assert_invalid_messages(&[("photos", "The photos field must be a file of type: jpg, png.")]);
     app.post("/import")
+        .attach("photos[0]", Attachment::from_data(PNG, "one.png"))
+        .attach("photos[+1]", Attachment::from_data("Just text", "two.png"))
+        .await
+        .assert_invalid_messages(&[("photos", "The photos field must be a file of type: jpg, png.")]);
+    app.post("/import")
         .attach("photos[]", Attachment::from_data(PNG, "one.png"))
         .attach("contacts", Attachment::from_data("a@example.com", "list.CSV"))
         .await
@@ -716,4 +755,48 @@ async fn a_text_field_cant_claim_another_fields_upload() {
         .await
         .assert_redirect()
         .assert_invalid_messages(&[("photos.1", "The photos.1 field is invalid.")]);
+}
+
+#[tokio::test]
+async fn a_file_under_a_fields_alias_checks_the_fields_rules() {
+    let app = app();
+
+    app.post("/portrait")
+        .attach("picture", Attachment::from_data("Just text", "evil.png"))
+        .await
+        .assert_invalid_messages(&[("picture", "The picture field must be an image.")]);
+    app.post("/portrait")
+        .attach("picture", Attachment::from_data(PNG, "me.png"))
+        .await
+        .assert_ok()
+        .assert_see("me.png");
+}
+
+#[tokio::test]
+async fn text_entries_of_a_list_with_a_file_reach_the_handler() {
+    app()
+        .post("/album")
+        .form([("items[][caption]", "Lakeside")])
+        .attach("items[1][photo]", Attachment::from_data(PNG, "one.png"))
+        .await
+        .assert_ok()
+        .assert_see("Lakeside one.png");
+}
+
+#[tokio::test]
+async fn an_upload_doesnt_decode_as_a_text_field() {
+    let app = app();
+
+    app.post("/profile")
+        .attach("name", Attachment::from_data(PNG, "name.png"))
+        .attach("avatar", Attachment::from_data(PNG, "me.png"))
+        .await
+        .assert_invalid_messages(&[("name", "The name field must be a string.")]);
+    app.post("/profile")
+        .form([("name", "Taylor")])
+        .attach("name", Attachment::from_data(PNG, "name.png"))
+        .attach("avatar", Attachment::from_data(PNG, "me.png"))
+        .await
+        .assert_ok()
+        .assert_see("Taylor: me.png");
 }

@@ -248,7 +248,8 @@ impl Files {
                     || name
                         .strip_prefix(path)
                         .and_then(|rest| rest.strip_prefix('.'))
-                        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+                        // The same entries a list decodes from, which include `+1`...
+                        .is_some_and(|index| index.parse::<usize>().is_ok())
             })
             .map(|(_, file)| file)
             .collect()
@@ -258,36 +259,18 @@ impl Files {
         self.0.iter().map(|(name, file)| (name.as_str(), file))
     }
 
-    /// `input` with an entry at each step of every nested file's path that the text input leaves
-    /// out, such as `photos.0` or `cover.photo`, so validation reaches the rules of a list item or
-    /// nested field that holds only files. A step where the text input has text stays as it is, so
-    /// the text fails the field's shape instead of hiding the files.
+    /// `input` with an entry at each step of every file's path that the text input leaves out,
+    /// such as `photos.0`, `cover.photo`, or a field's alias, so validation reaches the rules of
+    /// the field, list item, or nested field that holds the file. A step where the text input
+    /// has text stays as it is, so the text fails the field's shape instead of hiding the files.
     pub(crate) fn shape<'a>(&self, input: &'a Map<String, Value>) -> std::borrow::Cow<'a, Map<String, Value>> {
-        let mut nested = self.0.iter().filter(|(path, _)| path.contains('.')).peekable();
-        if nested.peek().is_none() {
+        if self.0.is_empty() {
             return std::borrow::Cow::Borrowed(input);
         }
 
         let mut input = input.clone();
-        for (path, _) in nested {
-            let mut segments = path.split('.');
-            let mut target = input.entry(segments.next().unwrap_or_default()).or_insert(Value::Null);
-            for segment in segments {
-                if target.is_null() {
-                    *target = Value::Object(Map::new());
-                }
-                if let Value::Array(items) = target
-                    && segment.parse::<usize>().map_or(true, |index| index >= items.len())
-                {
-                    let items = std::mem::take(items).into_iter().enumerate();
-                    *target = Value::Object(items.map(|(index, item)| (index.to_string(), item)).collect());
-                }
-                target = match target {
-                    Value::Array(items) => &mut items[segment.parse::<usize>().unwrap_or_default()],
-                    Value::Object(object) => object.entry(segment).or_insert(Value::Null),
-                    _ => break,
-                };
-            }
+        for (path, _) in self.0.iter() {
+            slot(&mut input, path);
         }
         std::borrow::Cow::Owned(input)
     }
@@ -296,6 +279,10 @@ impl Files {
     /// Each file's path holds a token naming it, which `UploadedFile` exchanges for the file while
     /// `decode` runs. Tokens start with a random key chosen for this decode, so text that a client
     /// submits can't name a file, not even one of this request's files under another field.
+    ///
+    /// The steps to each file take the shape [`shape`](Self::shape) gave validation, and a token
+    /// goes only where the text input has no value, so the decoded value is the one validation
+    /// checked: text under a file's name stays text.
     pub(crate) fn decode<T>(&self, input: &Map<String, Value>, decode: impl FnOnce(&Map<String, Value>) -> T) -> T {
         if self.0.is_empty() {
             return decode(input);
@@ -307,22 +294,45 @@ impl Files {
 
         let mut input = input.clone();
         for (path, _) in self.0.iter() {
-            let mut segments = path.split('.');
-            let first = segments.next().unwrap_or_default();
-            let mut target = input.entry(first).or_insert(Value::Null);
-            for segment in segments {
-                if !target.is_object() {
-                    *target = Value::Object(Map::new());
-                }
-                let Value::Object(object) = target else { unreachable!() };
-                target = object.entry(segment).or_insert(Value::Null);
+            if let Some((target, true)) = slot(&mut input, path) {
+                *target = Value::String(format!("{prefix}{path}"));
             }
-            *target = Value::String(format!("{prefix}{path}"));
         }
 
         let _decoding = Decoding(DECODING.replace(Some((prefix, self.clone()))));
         decode(&input)
     }
+}
+
+/// The value at a file's dotted `path` in `input`, and whether the text input left it out. A step
+/// that the text input leaves out or holds null at becomes an object, and a list that the path
+/// indexes past its end becomes an object keyed by index that keeps the list's entries. Returns
+/// `None` when a step before the file holds text.
+fn slot<'a>(input: &'a mut Map<String, Value>, path: &str) -> Option<(&'a mut Value, bool)> {
+    let mut segments = path.split('.');
+    let first = segments.next().unwrap_or_default();
+    let mut left_out = !input.contains_key(first);
+    let mut target = input.entry(first).or_insert(Value::Null);
+    for segment in segments {
+        if target.is_null() {
+            *target = Value::Object(Map::new());
+        }
+        if let Value::Array(items) = target
+            && segment.parse::<usize>().map_or(true, |index| index >= items.len())
+        {
+            let items = std::mem::take(items).into_iter().enumerate();
+            *target = Value::Object(items.map(|(index, item)| (index.to_string(), item)).collect());
+        }
+        (target, left_out) = match target {
+            Value::Array(items) => (&mut items[segment.parse::<usize>().unwrap_or_default()], false),
+            Value::Object(object) => {
+                let left_out = !object.contains_key(segment);
+                (object.entry(segment).or_insert(Value::Null), left_out)
+            }
+            _ => return None,
+        };
+    }
+    Some((target, left_out))
 }
 
 /// Restores the files that were decoding, even when decoding panics, so a later decode on this
@@ -335,7 +345,7 @@ impl Drop for Decoding {
     }
 }
 
-const UPLOAD_TOKEN: &str = "\0laravel-upload:";
+pub(crate) const UPLOAD_TOKEN: &str = "\0laravel-upload:";
 
 std::thread_local! {
     static DECODING: std::cell::RefCell<Option<(String, Files)>> = const { std::cell::RefCell::new(None) };

@@ -343,6 +343,10 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
                     Err(de::Error::custom("JSON number exceeds the finite numeric range"))
                 }
             }
+            Value::String(text) if is_upload_token(text) && !decodes_file::<V::Value>() => {
+                self.mismatch(Message::rule("invalid"));
+                visitor.visit_borrowed_str("")
+            }
             Value::String(text) => visitor.visit_borrowed_str(text),
             Value::Array(items) => {
                 let items = items.iter().enumerate().map(|(index, item)| (index.to_string(), item));
@@ -415,7 +419,9 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
 
     fn deserialize_str<V: Visitor<'a>>(self, visitor: V) -> Result<V::Value, Failure> {
         match self.slot {
-            Slot::Value(Value::String(text)) => self.at(visitor.visit_borrowed_str(text)),
+            Slot::Value(Value::String(text)) if !is_upload_token(text) || decodes_file::<V::Value>() => {
+                self.at(visitor.visit_borrowed_str(text))
+            }
             Slot::Placeholder(attempt) => {
                 self.serve(PLACEHOLDER_TEXT.len());
                 self.at(visitor.visit_borrowed_str(PLACEHOLDER_TEXT[attempt.min(PLACEHOLDER_TEXT.len() - 1)]))
@@ -433,7 +439,9 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
 
     fn deserialize_bytes<V: Visitor<'a>>(self, visitor: V) -> Result<V::Value, Failure> {
         match self.slot {
-            Slot::Value(Value::String(text)) => self.at(visitor.visit_borrowed_bytes(text.as_bytes())),
+            Slot::Value(Value::String(text)) if !is_upload_token(text) => {
+                self.at(visitor.visit_borrowed_bytes(text.as_bytes()))
+            }
             _ => self.deserialize_seq(visitor),
         }
     }
@@ -750,6 +758,17 @@ impl<'a> de::MapAccess<'a> for Fields<'_, 'a, '_> {
         let path = child.path.clone();
         seed.deserialize(child).map_err(|failure| failure.at(&path))
     }
+}
+
+/// Whether `text` is a file's token from [`Files::decode`](crate::http::upload::Files::decode), or
+/// text posing as one. Only an `UploadedFile` decodes a token, so a text field under a file's name
+/// fails to decode instead of holding the token.
+fn is_upload_token(text: &str) -> bool {
+    text.starts_with(crate::http::upload::UPLOAD_TOKEN)
+}
+
+fn decodes_file<T>() -> bool {
+    std::any::type_name::<T>() == std::any::type_name::<crate::http::UploadedFile>()
 }
 
 fn is_sometimes<T>() -> bool {
