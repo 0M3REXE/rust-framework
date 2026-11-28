@@ -157,7 +157,7 @@ impl Request {
             );
             self.hide_passwords(rules.password_paths(input));
             let validation = rules
-                .validate_input(input, Some(self))
+                .validate_input(&self.uploads().shape(input), Some(self))
                 .await
                 .map_err(ValidationError::Failed)?;
             let decoded = std::cell::Cell::new(None);

@@ -258,6 +258,40 @@ impl Files {
         self.0.iter().map(|(name, file)| (name.as_str(), file))
     }
 
+    /// `input` with an entry at each step of every nested file's path that the text input leaves
+    /// out, such as `photos.0` or `cover.photo`, so validation reaches the rules of a list item or
+    /// nested field that holds only files. A step where the text input has text stays as it is, so
+    /// the text fails the field's shape instead of hiding the files.
+    pub(crate) fn shape<'a>(&self, input: &'a Map<String, Value>) -> std::borrow::Cow<'a, Map<String, Value>> {
+        let mut nested = self.0.iter().filter(|(path, _)| path.contains('.')).peekable();
+        if nested.peek().is_none() {
+            return std::borrow::Cow::Borrowed(input);
+        }
+
+        let mut input = input.clone();
+        for (path, _) in nested {
+            let mut segments = path.split('.');
+            let mut target = input.entry(segments.next().unwrap_or_default()).or_insert(Value::Null);
+            for segment in segments {
+                if target.is_null() {
+                    *target = Value::Object(Map::new());
+                }
+                if let Value::Array(items) = target
+                    && segment.parse::<usize>().map_or(true, |index| index >= items.len())
+                {
+                    let items = std::mem::take(items).into_iter().enumerate();
+                    *target = Value::Object(items.map(|(index, item)| (index.to_string(), item)).collect());
+                }
+                target = match target {
+                    Value::Array(items) => &mut items[segment.parse::<usize>().unwrap_or_default()],
+                    Value::Object(object) => object.entry(segment).or_insert(Value::Null),
+                    _ => break,
+                };
+            }
+        }
+        std::borrow::Cow::Owned(input)
+    }
+
     /// Decode `input` with each file in it, for `UploadedFile` fields of validated structs.
     /// Each file's path holds a token naming it, which `UploadedFile` exchanges for the file while
     /// `decode` runs. Tokens start with a random key chosen for this decode, so text that a client

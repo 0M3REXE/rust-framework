@@ -75,6 +75,28 @@ struct AvatarChoice {
     attachment: Option<UploadedFile>,
 }
 
+#[derive(serde::Deserialize, Validate)]
+#[validate(anyone)]
+struct Attachments {
+    #[validate(required, each(max_kilobytes = 1))]
+    files: Vec<UploadedFile>,
+}
+
+#[derive(serde::Deserialize, Validate)]
+#[validate(anyone)]
+struct Listing {
+    cover: Cover,
+    gallery: Vec<Cover>,
+}
+
+#[derive(serde::Deserialize, Validate)]
+struct Cover {
+    #[validate(required, image)]
+    photo: UploadedFile,
+    #[validate(max_length = 5)]
+    caption: Option<String>,
+}
+
 fn png(size: usize) -> Vec<u8> {
     [PNG, &vec![0; size - PNG.len()]].concat()
 }
@@ -100,6 +122,18 @@ fn app_with(configure: impl FnOnce(&mut laravel::config::Config) + 'static) -> A
                     let photos: Vec<_> = import.photos.iter().map(|photo| photo.client_name()).collect();
                     let contacts = import.contacts.as_ref().map(|contacts| contacts.client_name());
                     format!("{} {}", photos.join(" "), contacts.unwrap_or("no contacts"))
+                });
+                route.post("/attachments", async |Valid(attachments): Valid<Attachments>| {
+                    let names: Vec<_> = attachments.files.iter().map(UploadedFile::client_name).collect();
+                    names.join(" ")
+                });
+                route.post("/listing", async |Valid(listing): Valid<Listing>| {
+                    let gallery: Vec<_> = listing
+                        .gallery
+                        .iter()
+                        .map(|cover| cover.caption.as_deref().unwrap_or(cover.photo.client_name()))
+                        .collect();
+                    format!("{} {}", listing.cover.photo.client_name(), gallery.join(" "))
                 });
                 route.post("/attachment", async |Valid(document): Valid<Document>| {
                     document.file.client_name().to_owned()
@@ -582,6 +616,71 @@ async fn file_rules_check_every_file_of_a_list_and_skip_a_missing_optional_file(
             "contacts",
             "The contacts field must have one of the following extensions: csv.",
         )]);
+}
+
+#[tokio::test]
+async fn each_checks_every_file_of_a_list() {
+    let app = app();
+
+    app.post("/attachments")
+        .attach("files[]", Attachment::from_data(vec![b'a'; 10], "small.txt"))
+        .attach("files[]", Attachment::from_data(vec![b'a'; 1025], "large.txt"))
+        .await
+        .assert_invalid_messages(&[("files.1", "The files.1 field must not be greater than 1 kilobytes.")]);
+    app.post("/attachments")
+        .attach("files[]", Attachment::from_data(vec![b'a'; 1024], "one.txt"))
+        .attach("files[]", Attachment::from_data(vec![b'a'; 100], "two.txt"))
+        .await
+        .assert_ok()
+        .assert_see("one.txt two.txt");
+}
+
+#[tokio::test]
+async fn text_under_a_file_lists_name_doesnt_skip_its_files_rules() {
+    let app = app();
+
+    for (query, field) in [("?files=x", "files[]"), ("?files=x", "files[0]"), ("", "files[]")] {
+        let mut request = app
+            .post(format!("/attachments{query}"))
+            .attach(field, Attachment::from_data(vec![b'a'; 1100], "large.txt"));
+        if query.is_empty() {
+            request = request.form([("files", "x")]);
+        }
+        request
+            .await
+            .assert_invalid_messages(&[("files", "The files field must be an array.")]);
+    }
+    app.post("/attachments?files[]=x")
+        .attach("files[]", Attachment::from_data(vec![b'a'; 1100], "large.txt"))
+        .await
+        .assert_invalid_messages(&[("files.0", "The files.0 field must not be greater than 1 kilobytes.")]);
+}
+
+#[tokio::test]
+async fn nested_structs_and_lists_that_hold_only_files_check_their_rules() {
+    let app = app();
+
+    app.post("/listing")
+        .attach("cover[photo]", Attachment::from_data(PNG, "cover.png"))
+        .attach("gallery[0][photo]", Attachment::from_data(PNG, "one.png"))
+        .attach("gallery[1][photo]", Attachment::from_data(PNG, "two.png"))
+        .await
+        .assert_ok()
+        .assert_see("cover.png one.png two.png");
+    app.post("/listing")
+        .form([("gallery[0][caption]", "Lakeside")])
+        .attach("cover[photo]", Attachment::from_data("Just text", "cover.png"))
+        .attach("gallery[0][photo]", Attachment::from_data(PNG, "one.png"))
+        .attach("gallery[1][photo]", Attachment::from_data("Just text", "two.png"))
+        .await
+        .assert_invalid_messages(&[
+            ("cover.photo", "The cover.photo field must be an image."),
+            (
+                "gallery.0.caption",
+                "The gallery.0.caption field must not be greater than 5 characters.",
+            ),
+            ("gallery.1.photo", "The gallery.1.photo field must be an image."),
+        ]);
 }
 
 #[tokio::test]
