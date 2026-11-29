@@ -1,7 +1,6 @@
 # Requests
 
 - [Introduction](#introduction)
-- [Typed, validated input](#typed-validated-input)
 - [Accessing the request](#accessing-the-request)
 - [Request path, host, and method](#request-path-host-and-method)
 - [Request headers](#request-headers)
@@ -16,6 +15,7 @@
     - [Retrieving uploaded files](#retrieving-uploaded-files)
     - [File names, types, and extensions](#file-names-types-and-extensions)
     - [Keeping uploaded files](#keeping-uploaded-files)
+- [Typed, validated input](#typed-validated-input)
 - [Input in middleware](#input-in-middleware)
     - [Transforming input](#transforming-input)
 
@@ -25,32 +25,6 @@
 Laravel's `Request` type lets you work with the HTTP request your application is currently handling. Through it, you may read the request's URL, headers, and cookies, as well as the input and files the client submitted. For example, a sign-up form's handler might read the name and email address the user typed, and an API endpoint might read the JSON its client sent.
 
 For most forms and API endpoints, you won't need the `Request` itself. Instead, you may describe the input you expect as a struct, and Laravel validates the input before your handler runs.
-
-<a name="typed-validated-input"></a>
-## Typed, validated input
-
-To receive a form's fields or a JSON body as a type of your own, describe them in a struct marked with `#[laravel::input]`, and take a `Valid<T>` argument in your handler. For example, this handler receives a new user's name and email address:
-
-```rust
-use laravel::prelude::*;
-
-#[laravel::input]
-#[validate(anyone)]
-pub struct NewUser {
-    #[validate(required, max_length = 100)]
-    name: String,
-    #[validate(required, email)]
-    email: String,
-}
-
-pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
-    // Store the user...
-
-    redirect!(users::index)
-}
-```
-
-Your handler only runs when the input fits the struct and passes its rules. Otherwise, Laravel redirects a browser back to the form with the errors and the input the user typed, and an API client gets a `422` JSON response that lists the errors. `Valid<T>` reads the request's body, so it must be the handler's last argument. To learn more about the rules you may use, check out the [validation guide](validation.md).
 
 <a name="accessing-the-request"></a>
 ## Accessing the request
@@ -69,7 +43,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 }
 ```
 
-Laravel reads the request's body before your handler runs, so JSON and form input are ready to use. Like `Valid<T>`, a `Request` argument must be the handler's last argument. If your handler also takes route parameters or other arguments, put them before the request:
+Laravel reads the request's body before your handler runs, so JSON and form input are ready to use. Because it reads the body, a `Request` argument must be the handler's last argument. If your handler also takes route parameters or other arguments, put them before the request:
 
 ```rust
 use laravel::prelude::*;
@@ -454,6 +428,32 @@ let path = avatar.store_as("avatars", "profile.png").disk("public").await?;
 ```
 
 To learn more about storing uploads, such as validating an upload first, check out the file storage guide's section on [file uploads](filesystem.md#file-uploads).
+
+<a name="typed-validated-input"></a>
+## Typed, validated input
+
+To receive a form's fields or a JSON body as a type of your own, describe them in a struct marked with `#[laravel::input]`, and take a `Valid<T>` argument in your handler. For example, this handler receives a new user's name and email address:
+
+```rust
+use laravel::prelude::*;
+
+#[laravel::input]
+#[validate(anyone)]
+pub struct NewUser {
+    #[validate(required, max_length = 100)]
+    name: String,
+    #[validate(required, email)]
+    email: String,
+}
+
+pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
+    // Store the user...
+
+    redirect!(users::index)
+}
+```
+
+Your handler only runs when the input fits the struct and passes its rules. Otherwise, Laravel redirects a browser back to the form with the errors and the input the user typed, and an API client gets a `422` JSON response that lists the errors. `Valid<T>` reads the request's body, so it must be the handler's last argument. To learn more about the rules you may use, check out the [validation guide](validation.md).
 
 <a name="input-in-middleware"></a>
 ## Input in middleware
