@@ -25,7 +25,7 @@ use crate::schedule::Schedule;
 use crate::session::Drivers;
 use crate::task::Ticks;
 use crate::type_map::TypeMap;
-use crate::view::ViewConfig;
+use crate::view::{ViewConfig, ViewConfigInternals as _};
 
 /// Registers services and subsystem definitions, such as routes, commands, and drivers.
 ///
@@ -140,11 +140,6 @@ impl Registrar {
 
     pub(crate) fn is_bound<T: ?Sized + 'static>(&self) -> bool {
         self.services.is_bound::<T>()
-    }
-
-    pub(crate) fn register_events(&mut self) {
-        let events = std::mem::take(&mut self.events);
-        self.instance(events);
     }
 
     /// Returns the application's final configuration, after every config file has run.
@@ -686,7 +681,7 @@ impl Registrar {
         self
     }
 
-    pub(crate) fn discover_services(&mut self, crate_name: &str) {
+    fn discover_services(&mut self, crate_name: &str) {
         if !self.discovered_crates.insert(crate_name.to_owned()) {
             return;
         }

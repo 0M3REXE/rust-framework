@@ -145,7 +145,7 @@ impl Drivers {
     /// `GITLAB_CLIENT_ID`.
     ///
     /// The factory receives the final configuration, so it may read the provider's own
-    /// [configuration section](crate::config::Section), such as the address of a self-hosted
+    /// [configuration section](struct@crate::config::Section), such as the address of a self-hosted
     /// server.
     pub fn extend<D, F>(&mut self, name: impl Into<Provider>, factory: F) -> &mut Self
     where
@@ -321,10 +321,7 @@ impl Tokens<'_> {
             },
             name: string(&claims, "name"),
             nickname: string(&claims, "preferred_username"),
-            email: string(&claims, "email").map(|address| Email {
-                address,
-                verified: claims.get("email_verified").and_then(Value::as_bool) == Some(true),
-            }),
+            email: email(&claims),
             avatar: string(&claims, "picture"),
             raw: claims,
         })
@@ -360,4 +357,12 @@ pub struct Profile {
 
 pub(super) fn string(value: &Value, name: &str) -> Option<String> {
     value.get(name)?.as_str().map(str::to_owned)
+}
+
+/// The OpenID Connect `email` claim, verified when `email_verified` is `true`.
+pub(super) fn email(claims: &Value) -> Option<Email> {
+    Some(Email {
+        address: string(claims, "email")?,
+        verified: claims.get("email_verified").and_then(Value::as_bool) == Some(true),
+    })
 }
