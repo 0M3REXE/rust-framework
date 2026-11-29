@@ -294,8 +294,21 @@ impl Run<'_> {
                     return Ok(JobOutcome::Released);
                 }
             }
+            // A job reports its error once, when it fails for good, so an attempt that will be
+            // retried only warns. A retry that would come back past `retry_for` fails now, so the
+            // failed job keeps this attempt's error rather than one saying the window has passed.
             Outcome::Failed { error, retry } => {
-                if !retry
+                let delay = backoff(&self.options.backoff, self.job.attempts());
+                if retry && expires_within(self.payload, &self.options, delay) {
+                    let job = &self.payload.job;
+                    self.fail(
+                        error.context(format!(
+                            "`{job}` has run out of its `retry_for`, so it won't be retried"
+                        )),
+                        context,
+                    )
+                    .await?
+                } else if !retry
                     || self
                         .out_of_retries()
                         .instrument(crate::foundation::telemetry::untraced())
@@ -303,12 +316,23 @@ impl Run<'_> {
                 {
                     self.fail(error, context).await?
                 } else {
+                    let (job, attempt) = (&self.payload.job, self.job.attempts());
+                    let retry_in_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
                     self.payload
                         .in_context_with(context, async {
-                            Context::expect("a failed job").report_rendered(&error);
+                            crate::errors::report::log_rendered(|| {
+                                crate::foundation::telemetry::logging(&error, || {
+                                    tracing::warn!(
+                                        target: "laravel::queue",
+                                        job = %job,
+                                        attempt,
+                                        retry_in_ms,
+                                        "The job failed and will be retried: {error}"
+                                    );
+                                });
+                            });
                         })
                         .await;
-                    let delay = backoff(&self.options.backoff, self.job.attempts());
                     self.worker.finish(
                         self.job
                             .release(delay)

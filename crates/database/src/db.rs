@@ -45,6 +45,11 @@ pub use self::builder::{
     Source, Sql, Values, Vector, all, any, col, excluded, exists, expr, random, search, sub, table, union, union_all,
     vector,
 };
+/// What the framework's search crate reads from conditions, orders, and queries. `laravel`
+/// doesn't export them.
+pub use self::builder::{
+    BuilderInternals, ColumnTest, ConditionInternals, ExprInternals, Operator, OrderInternals, Test,
+};
 pub(crate) use self::builder::{ColumnName, ExprKind, On, Requalify, SourceKind, row_number};
 pub(crate) use self::builder::{Creates, Entries, Loader, Timestamps};
 pub use self::callbacks::{AfterCommitError, after_commit};

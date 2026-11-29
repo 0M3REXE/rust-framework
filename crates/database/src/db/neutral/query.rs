@@ -44,6 +44,18 @@ macro_rules! bind_uuid {
     };
 }
 
+/// Binds a vector as pgvector's type on PostgreSQL, and as MariaDB's packed little-endian floats
+/// elsewhere. SQLite and MySQL have no vector columns, so the bytes reach a column that rejects
+/// them.
+macro_rules! bind_vector {
+    ($query:expr, $method:ident, $value:expr, Postgres $(, $sql:expr)?) => {
+        $query.$method($($sql,)? $value.map(super::value::PgVector))
+    };
+    ($query:expr, $method:ident, $value:expr, $driver:ident $(, $sql:expr)?) => {
+        $query.$method($($sql,)? $value.map(|value| value.iter().flat_map(|component| component.to_le_bytes()).collect::<Vec<u8>>()))
+    };
+}
+
 macro_rules! bind_decimal {
     ($query:expr, $method:ident, $value:expr, Sqlite $(, $sql:expr)?) => {
         $query.$method($($sql,)? $value.map(|value| value.to_string()))
@@ -105,6 +117,9 @@ macro_rules! bind_value {
             Value::Json(value) => $query.$method($($sql,)? value.map(sqlx::types::Json)),
             Value::Uuid(value) => bind_uuid!($query, $method, value, $driver $(, $sql)?),
             Value::Ulid(value) => $query.$method($($sql,)? value.map(|value| value.to_string())),
+            // A query builder writes vectors with each database's vector syntax, so only raw SQL
+            // binds one.
+            Value::Vector(value) => bind_vector!($query, $method, value, $driver $(, $sql)?),
         }
     }};
 }

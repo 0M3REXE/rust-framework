@@ -56,6 +56,7 @@
     - [Getting Started](models.md)
     - [Relationships](model-relationships.md)
     - [Factories](factories.md)
+    - [Search](search.md)
 - ## Security
     - [Authentication](authentication.md)
     - [Authorization](authorization.md)

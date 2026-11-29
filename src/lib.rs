@@ -63,6 +63,7 @@
 //! | `ses` | The `ses` mail transport |
 //! | `opentelemetry` | Trace export over OTLP, configured by the `OTEL_*` variables |
 //! | `reverb` | The `reverb:start` command, which runs a Reverb server for local development |
+//! | `search` | Full-text search over models, in `laravel::search`. It needs a database driver feature too |
 //!
 //! Enabling `database` without a driver feature is a compile error, so enable a driver feature
 //! instead.
@@ -117,6 +118,8 @@ pub mod rate_limit;
 pub mod redis;
 pub mod routing;
 pub mod schedule;
+#[cfg(feature = "search")]
+pub mod search;
 pub mod session;
 pub mod slack;
 pub mod sms;
@@ -160,7 +163,9 @@ pub use laravel_rust_macros::embed;
 /// A test with no arguments runs without an application. A test that takes an
 /// `Application` argument gets a new application, booted, and its helpers run in
 /// that application's scope. The application comes from `app::testing::create`
-/// by default. To use another factory, write `#[laravel::test(app = path::to::factory)]`.
+/// by default. To use another factory, write `#[laravel::test(app = path::to::factory)]`. A test
+/// that names a factory runs in its application's scope even without the argument, so it may leave
+/// the argument out when it only calls functions such as `laravel::config()`.
 ///
 /// Async tests run on a current-thread Tokio runtime. Return values and attributes
 /// such as `#[should_panic]` and `#[ignore]` work as they do in ordinary Rust tests.
@@ -191,11 +196,6 @@ pub use laravel_rust_macros::embed;
 /// ```compile_fail
 /// #[laravel::test]
 /// async fn too_many_arguments(a: laravel::Application, b: laravel::Application) {}
-/// ```
-///
-/// ```compile_fail
-/// #[laravel::test(app = create)]
-/// async fn missing_application_argument() {}
 /// ```
 pub use laravel_rust_macros::test;
 

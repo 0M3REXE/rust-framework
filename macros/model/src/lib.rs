@@ -11,6 +11,7 @@ mod join_row;
 mod model;
 mod morph;
 mod relation;
+mod search;
 mod write;
 
 use laravel_rust_macro_support::{self as syntax, NoArguments, attribute, expand};
@@ -59,6 +60,17 @@ pub fn join_row(args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_derive(Fill, attributes(fill, fills))]
 pub fn fill(input: TokenStream) -> TokenStream {
     expand(input, fill::expand)
+}
+
+#[proc_macro_derive(Document, attributes(search))]
+pub fn document(input: TokenStream) -> TokenStream {
+    if !cfg!(feature = "search") {
+        return quote::quote! {
+            ::core::compile_error!("`#[derive(search::Document)]` needs the `search` feature: enable it on `laravel-rust`");
+        }
+        .into();
+    }
+    expand(input, search::derive_document)
 }
 
 #[proc_macro]

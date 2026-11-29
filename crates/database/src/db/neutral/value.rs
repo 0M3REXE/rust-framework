@@ -80,6 +80,12 @@ pub enum Value<'a> {
     Uuid(Option<Uuid>),
     /// A ULID stored as text.
     Ulid(Option<Ulid>),
+    /// A vector embedding or SQL NULL, on PostgreSQL with pgvector and on MariaDB 11.7 or later.
+    ///
+    /// Raw SQL binds it as a `vector` on PostgreSQL and as packed floats on MariaDB, which both
+    /// read without a cast, as in `INSERT INTO posts (embedding) VALUES ($1)` or
+    /// `ORDER BY embedding <=> $1`.
+    Vector(Option<Cow<'a, [f32]>>),
 }
 
 impl Value<'_> {
@@ -122,6 +128,7 @@ impl Value<'_> {
             Self::Json(value) => Value::Json(value),
             Self::Uuid(value) => Value::Uuid(value),
             Self::Ulid(value) => Value::Ulid(value),
+            Self::Vector(value) => Value::Vector(value.map(|value| Cow::Owned(value.into_owned()))),
         }
     }
 
@@ -144,6 +151,7 @@ impl Value<'_> {
             Self::Json(value) => value.is_none(),
             Self::Uuid(value) => value.is_none(),
             Self::Ulid(value) => value.is_none(),
+            Self::Vector(value) => value.is_none(),
         }
     }
 
@@ -168,6 +176,7 @@ impl Value<'_> {
             Self::Json(Some(EncodedJson(json))) => return json.clone().map_err(crate::Error::from),
             Self::Uuid(value) => serde_json::to_value(value),
             Self::Ulid(value) => serde_json::to_value(value),
+            Self::Vector(value) => serde_json::to_value(value),
         };
 
         Ok(json?)
@@ -321,6 +330,35 @@ where
     }
 }
 
+/// A vector bound as pgvector's own type in its binary form: the dimension count, an unused
+/// word, and big-endian floats. PostgreSQL then reads the parameter as a `vector`, so raw SQL
+/// needs no cast.
+#[cfg(feature = "database-postgres")]
+#[derive(Debug)]
+pub(super) struct PgVector<'a>(pub Cow<'a, [f32]>);
+
+#[cfg(feature = "database-postgres")]
+impl sqlx::Type<sqlx::Postgres> for PgVector<'_> {
+    fn type_info() -> sqlx::postgres::PgTypeInfo {
+        sqlx::postgres::PgTypeInfo::with_name("vector")
+    }
+}
+
+#[cfg(feature = "database-postgres")]
+impl sqlx::Encode<'_, sqlx::Postgres> for PgVector<'_> {
+    fn encode_by_ref(
+        &self,
+        buffer: &mut sqlx::postgres::PgArgumentBuffer,
+    ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
+        buffer.extend(u16::try_from(self.0.len())?.to_be_bytes());
+        buffer.extend(0_u16.to_be_bytes());
+        for component in self.0.iter() {
+            buffer.extend(component.to_be_bytes());
+        }
+        Ok(sqlx::encode::IsNull::No)
+    }
+}
+
 impl Nullable for Decimal {
     fn null() -> Value<'static> {
         Value::Decimal(None)
@@ -360,6 +398,30 @@ impl From<&i8> for Value<'_> {
 impl From<&&i8> for Value<'_> {
     fn from(value: &&i8) -> Self {
         Self::SmallInteger(Some((**value).into()))
+    }
+}
+
+impl Nullable for crate::db::Vector {
+    fn null() -> Value<'static> {
+        Value::Vector(None)
+    }
+}
+
+impl From<crate::db::Vector> for Value<'_> {
+    fn from(value: crate::db::Vector) -> Self {
+        Self::Vector(Some(Cow::Owned(value.into())))
+    }
+}
+
+impl<'a> From<&'a crate::db::Vector> for Value<'a> {
+    fn from(value: &'a crate::db::Vector) -> Self {
+        Self::Vector(Some(Cow::Borrowed(value)))
+    }
+}
+
+impl<'a> From<&&'a crate::db::Vector> for Value<'a> {
+    fn from(value: &&'a crate::db::Vector) -> Self {
+        Self::Vector(Some(Cow::Borrowed(*value)))
     }
 }
 
