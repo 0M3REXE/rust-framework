@@ -303,7 +303,7 @@ Because `Query<T>` doesn't read the request body, it may appear in any position 
 <a name="the-raw-body-and-json"></a>
 ### The raw body and JSON
 
-Input is always a map of fields. So a JSON body that's a list or a single value, such as `[{"sku": "A"}]`, isn't available as input. To deserialize the whole body into any type, use `json` instead:
+`Valid<T>` and `request.parse()` only read named fields, so they can't read a JSON body whose top level is an array or a single value, such as `[{"sku": "A"}]`. To deserialize the JSON body directly into any type, use `request.json()` instead:
 
 ```rust
 use laravel::prelude::*;
