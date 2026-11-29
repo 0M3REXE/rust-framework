@@ -42,7 +42,7 @@ pub(crate) fn log(error: &Error, console_rendered: bool) {
         .map(|cause| crate::error::message(cause).into())
         .collect();
     // A panic has no caller location of its own, so its location is where it panicked...
-    let location = error.location().map(ToString::to_string).or_else(|| {
+    let location = error.location().map(crate::error::display_location).or_else(|| {
         error
             .downcast_ref::<panic::Panic>()?
             .location()
