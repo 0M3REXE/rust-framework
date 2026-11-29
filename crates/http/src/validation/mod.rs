@@ -108,7 +108,7 @@ pub mod __private {
         }
 
         fn schema(&self, rules: Rules, name: &'static str) -> Rules {
-            rules.schema::<T>(name)
+            rules.nested::<T>(name)
         }
     }
 
@@ -810,11 +810,6 @@ impl Rules {
     /// ```
     #[must_use]
     pub fn nested<T: Validate>(mut self, name: impl Into<String>) -> Self {
-        self.0.entry(name.into()).or_default().children = Some(Children::Schema(T::__schema));
-        self
-    }
-
-    pub(crate) fn schema<T: Validate>(mut self, name: impl Into<String>) -> Self {
         self.0.entry(name.into()).or_default().children = Some(Children::Schema(T::__schema));
         self
     }

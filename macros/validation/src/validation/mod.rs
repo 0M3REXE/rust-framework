@@ -127,7 +127,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             .iter()
             .map(|alias| quote!(.alias(#field_name, #alias)));
         let keyed = keyed.then(|| quote!(.keyed(#field_name)));
-        let field_rules = quote!(rules.field(#field_name, #rules) #nullable #sometimes #keyed #(#aliases)*);
+        let field_rules = quote!(rules.field(#field_name, #rules) #nullable #sometimes #(#aliases)*);
         let nullable_items = item
             .is_some_and(|(nullable_item, _)| nullable_item)
             .then(|| quote!(.nullable_items(#field_name)));
@@ -145,15 +145,15 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             }
             (Some(Children::Each), Some((_, item))) => {
                 add_bound(item, &input.ident, &mut input.generics);
-                quote!(let rules = #field_rules .each::<#item>(#field_name) #nullable_items #presentation;)
+                quote!(let rules = #field_rules #keyed .each::<#item>(#field_name) #nullable_items #presentation;)
             }
             (Some(Children::Values(entries)), Some((_, item))) => {
                 let entries = ParsedRules::new(entries)?;
                 let item_presentation = entries.presentation(&field_name, Scope::Item);
                 let item_rules = entries.rule_list(item);
                 quote! {
-                    let rules = #field_rules .each_value(#field_name, #item_rules) #item_presentation #nullable_items
-                        #presentation;
+                    let rules = #field_rules #keyed .each_value(#field_name, #item_rules) #item_presentation
+                        #nullable_items #presentation;
                 }
             }
             (Some(Children::Each | Children::Values(_)), None) => unreachable!("`each` parses only on a list"),

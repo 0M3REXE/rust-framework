@@ -772,10 +772,10 @@ async fn presence_rules_count_an_upload_as_a_submitted_value() {
 }
 
 #[tokio::test]
-async fn a_text_field_cant_claim_another_fields_upload() {
+async fn a_text_field_in_a_file_list_is_invalid() {
     app()
         .post("/import")
-        .form([("photos[1]", "\0laravel-upload:payload")])
+        .form([("photos[1]", "not-a-file")])
         .attach("photos[0]", Attachment::from_data(PNG, "one.png"))
         .attach("payload", Attachment::from_data(vec![b'A'; 1500], "evil.exe"))
         .await

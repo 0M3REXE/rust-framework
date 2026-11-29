@@ -610,7 +610,7 @@ pub(crate) fn get_input<'a>(input: &'a InputObject, path: &str) -> Option<&'a In
     Some(value)
 }
 
-pub fn get_mut<'a>(input: &'a mut Map<String, Value>, path: &str) -> Option<&'a mut Value> {
+fn get_mut<'a>(input: &'a mut Map<String, Value>, path: &str) -> Option<&'a mut Value> {
     let mut segments = path.split('.');
     let mut value = input.get_mut(segments.next()?)?;
 
