@@ -10,6 +10,7 @@ use std::sync::Arc;
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 
 use crate::context::Internals;
+use crate::foundation::telemetry::{Failure, Summarizer, Summary};
 use crate::http::status::IntoStatusCode;
 
 /// A `Result` whose error renders as an HTTP response.
@@ -159,14 +160,26 @@ impl Error {
         let name = match name.try_into() {
             Ok(name) => name,
             Err(error) => {
-                tracing::warn!(%location, ?error, "Skipped an error's header with an invalid name");
+                let text = format!("{error:?}");
+                crate::foundation::telemetry::logging_text(
+                    text.clone(),
+                    text,
+                    Summary::new("_OTHER", "invalid header name"),
+                    || tracing::warn!(%location, ?error, "Skipped an error's header with an invalid name"),
+                );
                 return self;
             }
         };
         let value = match value.try_into() {
             Ok(value) => value,
             Err(error) => {
-                tracing::warn!(header = %name, %location, ?error, "Skipped an error's header with an invalid value");
+                let text = format!("{error:?}");
+                crate::foundation::telemetry::logging_text(
+                    text.clone(),
+                    text,
+                    Summary::new("_OTHER", "invalid header value"),
+                    || tracing::warn!(header = %name, %location, ?error, "Skipped an error's header with an invalid value"),
+                );
                 return self;
             }
         };
@@ -468,6 +481,36 @@ impl fmt::Display for Boxed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(&self.0, f)
     }
+}
+
+impl Failure for Error {
+    fn summary(&self) -> Summary {
+        // An abort without a message names only its status, as a response without an error does...
+        if self.is_abort() && self.without_context().to_string() == reason(self.status()) {
+            return Summary::server_status(self.status());
+        }
+
+        summarize(self.chain()).unwrap_or_else(|| Summary::new("_OTHER", self.to_string()))
+    }
+}
+
+impl<E: StdError + 'static> Failure for E {
+    fn summary(&self) -> Summary {
+        let chain = std::iter::successors(Some(self as &(dyn StdError + 'static)), |error| (*error).source());
+
+        summarize(chain).unwrap_or_else(|| Summary::new("_OTHER", self.to_string()))
+    }
+}
+
+/// The summary of the first error in `chain` that a crate's [`Summarizer`] recognizes, looking
+/// inside an [`Error`] that was boxed as a standard error.
+fn summarize<'a>(mut chain: impl Iterator<Item = &'a (dyn StdError + 'static)>) -> Option<Summary> {
+    chain.find_map(|error| match error.downcast_ref::<Boxed>() {
+        Some(boxed) => summarize(boxed.0.chain()),
+        None => inventory::iter::<Summarizer>
+            .into_iter()
+            .find_map(|summarizer| (summarizer.0)(error)),
+    })
 }
 
 impl StdError for Boxed {

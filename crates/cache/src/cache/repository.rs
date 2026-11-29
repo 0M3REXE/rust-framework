@@ -115,11 +115,12 @@ impl Repository {
     ///
     /// Panics outside an application context.
     pub async fn get<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
-        let Some(value) = self.read(key).await? else {
+        let (value, span) = self.read(key).await?;
+        let Some(value) = value else {
             return Ok(None);
         };
 
-        Ok(Some(self.decode(key, &value)?))
+        Ok(Some(self.decode_read(&span, key, &value)?))
     }
 
     /// Whether a key has a value that hasn't expired.
@@ -132,7 +133,7 @@ impl Repository {
     ///
     /// Panics outside an application context.
     pub async fn has(&self, key: &str) -> Result<bool> {
-        Ok(self.read(key).await?.is_some())
+        Ok(self.read(key).await?.0.is_some())
     }
 
     /// The values of several keys, in the order of `keys`, with `None` for each key that's missing
@@ -158,11 +159,12 @@ impl Repository {
     ) -> Result<Vec<Option<T>>> {
         let keys: Vec<String> = keys.into_iter().map(|key| key.as_ref().to_owned()).collect();
 
-        self.read_many(&keys, |_| true)
-            .await?
+        let (values, span) = self.read_many(&keys, |_| true).await?;
+
+        values
             .into_iter()
             .zip(&keys)
-            .map(|(value, key)| value.map(|value| self.decode(key, &value)).transpose())
+            .map(|(value, key)| value.map(|value| self.decode_read(&span, key, &value)).transpose())
             .collect()
     }
 
@@ -517,7 +519,7 @@ impl Repository {
         Fut: Future<Output = Result<T>>,
     {
         let ttl = exact_duration(ttl);
-        if let Some(value) = self.read(key).await?
+        if let (Some(value), _) = self.read(key).await?
             && let Ok(value) = serde_json::from_str(&value)
         {
             return Ok(value);
@@ -577,7 +579,7 @@ impl Repository {
     {
         let (fresh, stale) = (exact_duration(fresh), exact_duration(stale));
         let keys = [key.to_owned(), flexible_created_key(key)];
-        let mut found = self.read_many(&keys, |read| read == key).await?.into_iter();
+        let mut found = self.read_many(&keys, |read| read == key).await?.0.into_iter();
         let (value, created) = (found.next().flatten(), found.next().flatten());
 
         if let (Some(value), Some(created)) = (value, created)
@@ -691,6 +693,19 @@ impl Repository {
         })
     }
 
+    /// Decode a value read in `span`, failing the span when the value can't be decoded.
+    fn decode_read<T: DeserializeOwned>(&self, span: &tracing::Span, key: &str, value: &str) -> Result<T> {
+        let decoded = self.decode(key, value);
+        if decoded.is_err() {
+            crate::foundation::telemetry::fail(
+                span,
+                &crate::foundation::telemetry::Summary::new("decode", "cache decode failed"),
+            );
+        }
+
+        decoded
+    }
+
     fn decode<T: DeserializeOwned>(&self, key: &str, value: &str) -> Result<T> {
         serde_json::from_str(value).map_err(|error| {
             Error::from(error).context(format!(
@@ -700,14 +715,15 @@ impl Repository {
         })
     }
 
-    async fn read(&self, key: &str) -> Result<Option<String>> {
+    /// The key's value, and the span of the read, which a memoized value doesn't have.
+    async fn read(&self, key: &str) -> Result<(Option<String>, tracing::Span)> {
         let prefixed = self.key(key);
         let memos = self.memos(context());
         if let Some(value) = memos
             .as_ref()
             .and_then(|context| context.local::<crate::cache::Memos>().get(self.id, &prefixed))
         {
-            return Ok(value);
+            return Ok((value, tracing::Span::none()));
         }
 
         let started = Instant::now();
@@ -722,10 +738,15 @@ impl Repository {
                 .remember(self.id, prefixed, value.clone());
         }
 
-        Ok(value)
+        Ok((value, span))
     }
 
-    async fn read_many(&self, keys: &[String], logged: impl Fn(&str) -> bool) -> Result<Vec<Option<String>>> {
+    /// The keys' values, and the span of the read, which has none when every value is memoized.
+    async fn read_many(
+        &self,
+        keys: &[String],
+        logged: impl Fn(&str) -> bool,
+    ) -> Result<(Vec<Option<String>>, tracing::Span)> {
         let prefixed: Vec<String> = keys.iter().map(|key| self.key(key)).collect();
         let memos = self.memos(context());
         let mut values: Vec<Option<Option<String>>> = prefixed
@@ -738,6 +759,7 @@ impl Repository {
             .collect();
 
         let missing: Vec<usize> = (0..keys.len()).filter(|&index| values[index].is_none()).collect();
+        let mut read_span = tracing::Span::none();
         if !missing.is_empty() {
             let unread: Vec<String> = missing.iter().map(|&index| prefixed[index].clone()).collect();
             let started = Instant::now();
@@ -756,9 +778,10 @@ impl Repository {
                 }
                 values[index] = Some(value);
             }
+            read_span = span;
         }
 
-        Ok(values.into_iter().map(Option::flatten).collect())
+        Ok((values.into_iter().map(Option::flatten).collect(), read_span))
     }
 
     fn memos(&self, context: Context) -> Option<Context> {
