@@ -43,6 +43,10 @@ impl Prepared {
                 .err()
                 .and_then(|error| self.retry_wait(error, attempt, deadline))
             else {
+                // Recorded once, since a span exports each recording of a field as another attribute...
+                if attempt > 1 {
+                    tracing::Span::current().record("http.request.resend_count", i64::from(attempt - 1));
+                }
                 return outcome;
             };
 
@@ -53,7 +57,6 @@ impl Prepared {
             } else {
                 tokio::time::sleep(wait).await;
             }
-            tracing::Span::current().record("http.request.resend_count", i64::from(attempt));
             attempt += 1;
         }
     }
@@ -165,7 +168,7 @@ impl Prepared {
             let response = builder.send().await?;
             let (status, headers, url) = (response.status(), response.headers().clone(), response.url().clone());
             let body = if self.streaming {
-                Body::Network(response, timeout)
+                Body::Network(response, timeout, tracing::Span::none())
             } else {
                 Body::Read(response.bytes().await?)
             };
@@ -192,7 +195,7 @@ async fn diagnostic(mut response: StreamedResponse) -> StreamedResponse {
             body.truncate(ERROR_BODY_LIMIT);
             Body::Read(body)
         }
-        Body::Network(mut network, idle) => {
+        Body::Network(mut network, idle, _span) => {
             let mut body = BytesMut::new();
             // A diagnostic body mustn't hide a known status, or grow without a bound...
             let _ = within(idle, &response.url, async {
@@ -221,9 +224,6 @@ fn log(request: &Request, outcome: Result<StatusCode, &Error>, started: Instant)
     match outcome {
         Ok(status) => {
             let status = status.as_u16();
-            let span = tracing::Span::current();
-            span.record("status", status);
-            span.record("http.response.status_code", i64::from(status));
             tracing::debug!(target: "laravel::http::client", status, duration_ms, "{method} {url} {status} {elapsed:.1?}");
         }
         Err(error) => {

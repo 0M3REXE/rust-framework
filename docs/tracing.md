@@ -76,6 +76,8 @@ OTEL_TRACES_SAMPLER_ARG=0.1
 
 With these settings, Laravel keeps 10% of traces that originate in your service. When a request continues an existing trace from another service, Laravel follows that upstream sampling decision instead so traces are never split in half.
 
+`OTEL_TRACES_SAMPLER` accepts `always_on`, `always_off`, `traceidratio`, `parentbased_always_on` (the default), `parentbased_always_off`, and `parentbased_traceidratio`.
+
 <a name="whats-traced"></a>
 ## What's traced
 
@@ -83,20 +85,22 @@ Laravel names each span and attaches attributes following OpenTelemetry's semant
 
 | Span | Name |
 | --- | --- |
-| Each HTTP request | The method and route, such as `GET /users/{user}` |
+| Each HTTP request, except the [health route](routing.md#the-health-route) | The method and route, such as `GET /users/{user}`, with `HTTP` in place of a non-standard method such as `PURGE` |
 | Each [console command](console.md), except [long-running commands](console.md#long-running-commands) | The command's name, such as `reports:generate` |
 | Each attempt of a [queued job](queues.md) | The job's name |
 | Each [scheduled task](scheduling.md) | The task's description |
+| Each [tick](tasks.md#ticks) | The tick's name |
+| Each [background task](tasks.md#background-work) started with `task::background` | `background` |
 | Each advance of a [workflow run](workflows.md#events) | `workflow` and the workflow's name, such as `workflow users.onboard` |
 | Each attempt of a [workflow step](workflows.md#steps) | `step` and the step's name, such as `step charge card` |
-| Each [outgoing HTTP request](http-client.md) | The HTTP method, such as `GET` |
+| Each [outgoing HTTP request](http-client.md) | The HTTP method, such as `GET`, or `HTTP` for a non-standard method |
 | Each [database](database.md) query | The SQL operation and table, such as `SELECT orders`, or the operation alone when no table applies |
 | Each [cache](cache.md) operation | The operation name, such as `cache.get` |
-| Each [Redis](redis.md) command | The command name, such as `GET` |
+| Each [Redis](redis.md) command or pipeline | The command name, such as `GET`, or `PIPELINE` |
 | Each [email](mail.md#tracing-and-logging) rendered and sent | `mail.render` or `mail.send` |
 | Each [SMS](sms.md) sent | `sms.send` |
 
-Laravel marks a span as failed when a request returns a `5xx` status, a command exits with an error, a job attempt, scheduled task, workflow run, or workflow step fails, or a database query, Redis command, outgoing request, mail send, or SMS send fails. When a span fails due to an error, Laravel attaches the error message (such as `the payment gateway timed out`) so your tracing tool shows why it failed. Spans never include bound query parameters, Redis command arguments, phone numbers, or email addresses and bodies.
+Laravel marks a span as failed when a request returns a `5xx` status, a command exits with an error, a job attempt, scheduled task, tick, background task, workflow run, or workflow step fails, or a database query, cache operation, Redis command, outgoing request, mail send, or SMS send fails. When a span fails due to an error, Laravel attaches the error message (such as `the payment gateway timed out`) so your tracing tool shows why it failed. Spans never include bound query parameters, Redis command arguments, phone numbers, or email addresses and bodies.
 
 When OpenTelemetry tracing is enabled, JSON log lines also include the active span's `trace_id` and `span_id` so log tools can link directly to the trace.
 

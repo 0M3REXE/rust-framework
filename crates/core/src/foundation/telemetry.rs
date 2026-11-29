@@ -1,5 +1,57 @@
 //! The tracing targets of the framework's own spans, and trace propagation between services.
 
+/// Carries the active HTTP request's span in request extensions so route matching updates the
+/// request span directly even when global middleware enters spans of its own.
+#[derive(Clone, Debug)]
+pub struct RequestSpan(pub tracing::Span);
+
+/// An HTTP method as OpenTelemetry's semantic conventions record it.
+#[derive(Debug)]
+pub struct HttpMethod<'a> {
+    /// `http.request.method`: the method, or `_OTHER` for a non-standard one.
+    pub attribute: &'static str,
+    /// `http.request.method_original`: a non-standard method as the request sent it.
+    pub original: Option<&'a str>,
+    /// The method in the span's name: the method, or `HTTP` for a non-standard one.
+    pub name: &'static str,
+}
+
+pub fn http_method(raw: &str) -> HttpMethod<'_> {
+    let standard = match raw {
+        "GET" => "GET",
+        "HEAD" => "HEAD",
+        "POST" => "POST",
+        "PUT" => "PUT",
+        "PATCH" => "PATCH",
+        "DELETE" => "DELETE",
+        "OPTIONS" => "OPTIONS",
+        "CONNECT" => "CONNECT",
+        "TRACE" => "TRACE",
+        other => {
+            return HttpMethod {
+                attribute: "_OTHER",
+                original: Some(other),
+                name: "HTTP",
+            };
+        }
+    };
+
+    HttpMethod {
+        attribute: standard,
+        original: None,
+        name: standard,
+    }
+}
+
+/// End `span`'s OpenTelemetry span immediately, so cloned handles held by detached background
+/// tasks don't extend its duration. No-op when `opentelemetry` is disabled.
+pub fn end_now(span: &tracing::Span) {
+    #[cfg(feature = "opentelemetry")]
+    propagation::end_now(span);
+    #[cfg(not(feature = "opentelemetry"))]
+    let _ = span;
+}
+
 pub fn untraced() -> tracing::Span {
     let span = tracing::debug_span!(target: UNTRACED_TARGET, "untraced");
     #[cfg(feature = "opentelemetry")]
@@ -96,6 +148,14 @@ mod propagation {
 
     pub fn rename(span: &Span, name: String) {
         span.context().span().update_name(name);
+    }
+
+    pub fn end_now(span: &Span) {
+        let context = span.context();
+        let otel_span = context.span();
+        if otel_span.is_recording() {
+            otel_span.end();
+        }
     }
 
     pub fn continue_trace(span: &Span, headers: &HeaderMap) {
