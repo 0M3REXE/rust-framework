@@ -39,17 +39,18 @@
 //! # Input
 //!
 //! [`Valid`] reads the query string and the request body, after input middleware such as
-//! `TrimStrings` and `ConvertEmptyStringsToNull` have run. Rules check the submitted values before
-//! serde defaults fill in missing fields, so `accepted` on a `#[serde(default)]` checkbox fails when
-//! the box is unchecked. The errors list decoding errors and rule errors together, so a bad type in
-//! one field doesn't hide a rule error in another. Validation stops once 1,000 fields have failed,
-//! so the errors for a very long list of bad items name only the first items.
+//! `TrimStrings` and `ConvertEmptyStringsToNull` have run. Input decodes into your struct first,
+//! and rules then validate the decoded values. Presence rules such as `required` and `accepted`
+//! still check whether a field was submitted, so `accepted` on a `#[serde(default)]` checkbox
+//! fails when the box is unchecked. The errors list decoding errors and rule errors together, so a
+//! bad type in one field doesn't hide a rule error in another. Validation stops once 1,000 fields
+//! have failed, so the errors for a very long list of bad items name only the first items.
 //!
 //! The derive supports named structs and serde's `rename`, `rename_all`, `alias`, `default`, and
-//! `skip` attributes. It recognizes `String`, `Option`, `Vec`, [`Sometimes`], and
-//! [`Password`](crate::hash::Password) fields by the type name written in the struct. A field that
-//! uses a type alias, `flatten`, or `deserialize_with` needs a manual [`Validate`] implementation.
-//! Field names can't contain dots, because a dot means nesting in a rule path.
+//! `skip` attributes. It applies child rules through nested structs, wrappers, lists, sets, maps,
+//! tuples, and type aliases. A field that uses `flatten` or `deserialize_with` needs a manual
+//! [`Validate`] implementation. Field names can't contain dots, because a dot means nesting in a
+//! rule path.
 //!
 //! Serde buffers the input for `untagged` enums and `flatten` fields, and the buffering may convert
 //! numbers through floating point before a [`Decimal`](crate::numeric::Decimal) field sees them.
@@ -88,9 +89,9 @@
 //! - `unique` and `exists` with a `filter` that reads `route::<Project>("project")`.
 //! - `current_password`.
 //!
-//! [`Rules::validate`] has no request, so these rules fail there with a `500`. `ignore = user` and
-//! `current_password` read the session guard's user. On a route that has neither a session nor a
-//! request guard, they fail with a `500` whose message names the fix.
+//! [`Validate::validate`] and [`Rules::validate`] have no request, so these rules fail there with a
+//! `500`. `ignore = user` and `current_password` read the session guard's user. On a route that has
+//! neither a session nor a request guard, they fail with a `500` whose message names the fix.
 
 #[cfg(feature = "database")]
 mod database;
@@ -101,8 +102,9 @@ pub use laravel_http::validation::invalid;
 pub(crate) use laravel_http::validation::*;
 #[doc(inline)]
 pub use laravel_http::validation::{
-    Field, InputObject, InputValue, IntoRules, InvalidInput, Message, Number, PasswordRule, Rule, RuleError, RuleValue,
-    Rules, Sometimes, Valid, ValidRequest, Validate, ValidatesRequest, ValidationError, ValidationRule, regex,
+    Field, FromInput, InputObject, InputValue, IntoRules, InvalidInput, Message, Number, PasswordRule, Rule, RuleError,
+    RuleValue, Rules, Sometimes, Valid, ValidRequest, Validate, ValidatesRequest, ValidationError, ValidationRule,
+    regex,
 };
 
 /// Derives [`Validate`] from `#[validate(..)]` attributes on a named struct's fields.
@@ -110,8 +112,15 @@ pub use laravel_http::validation::{
 /// A `String` field accepts only strings, and an `Option` field accepts null. The derive reads
 /// serde's field names and aliases, and a field attribute may name a custom rule expression. A
 /// field whose type implements `Validate` (including nested structs, `Option`, `Box`, `Vec`,
-/// `HashMap`, `BTreeMap`, `IndexMap`, and type aliases of them) applies that type's rules
-/// recursively. `#[laravel::input]` derives `Validate` together with `Deserialize`.
+/// `HashSet`, `BTreeSet`, `IndexSet`, `HashMap`, `BTreeMap`, `IndexMap`, and type aliases of them)
+/// applies that type's rules recursively. `#[laravel::input]` derives `Validate` together with
+/// `Deserialize`.
+///
+/// Every field's type must be one that validation can read: text, numbers, `bool`, `Decimal`, the
+/// `jiff` date and time types, `Uuid`, `Ulid`, IP addresses, `Password`, `UploadedFile`,
+/// `serde_json::Value`, a type that derives `Validate`, `Enum`, `Newtype`, or `db::Json`,
+/// or one of the containers above holding them. Any other field type, such as a tuple, fails to
+/// compile with an error that names the derive to add.
 ///
 /// These attributes go on the struct itself:
 ///
@@ -122,13 +131,13 @@ pub use laravel_http::validation::{
 /// ```
 /// use laravel::validation::Validate;
 ///
-/// #[derive(Validate)]
+/// #[derive(serde::Deserialize, Validate)]
 /// struct Address {
 ///     #[validate(required)]
 ///     city: String,
 /// }
 ///
-/// #[derive(Validate)]
+/// #[derive(serde::Deserialize, Validate)]
 /// struct Profile {
 ///     #[validate(required)]
 ///     address: Option<Address>,
@@ -143,7 +152,9 @@ pub use laravel_http::validation::{
 /// `required` or `uuid(7)`, keep their own messages. For lists and maps, chain `.label("...")` and
 /// `.invalid("...")` onto `each(...)`.
 ///
-/// When a field has both a rule error and a decoding error, the rule error is reported.
+/// When a field fails decoding, implicit rules (such as `required`) and format rules (such as
+/// `uuid`, `ip`, `date`, or `file`) supply field-specific messages while value and custom rules
+/// skip the failed field.
 ///
 /// A bare `#[validate]` requires the field's type to implement `Validate`, such as a field whose
 /// type is a generic type parameter:
@@ -186,6 +197,20 @@ pub use laravel_http::validation::{
 ///     phone: Option<String>,
 /// }
 /// ```
+///
+/// Generic fields automatically require `Validate`, so a wrapper can't silently skip a nested
+/// type's rules:
+///
+/// ```compile_fail
+/// use laravel::validation::Validate;
+///
+/// #[derive(Validate)]
+/// struct Wrapper<T> {
+///     inner: T,
+/// }
+///
+/// let _ = Wrapper::<String>::declared_rules();
+/// ```
 pub use laravel_rust_validation_macros::Validate;
 
 #[doc(hidden)]
@@ -197,9 +222,11 @@ pub use self::database::{DatabaseRules, Exists, Unique};
 #[doc(hidden)]
 pub mod __private {
     pub use laravel_http::validation::__private::{
-        Children, FieldNav, FieldPath, UnvalidatedChildren, ValidateFields, ValidatedChildren, serde, value,
+        Children, Decoded, DecodedStructBuilder, FieldNav, FieldPath, Project, ProjectContext, UnvalidatedChildren,
+        ValidateFields, ValidatedChildren, field_path, project_confirm, project_enum, project_json, serde,
+        submitted_field_raw, value,
     };
-    pub use laravel_http::validation::Lenient;
+    pub use laravel_http::validation::{Lenient, Schema};
     pub use laravel_rust_validation_macros::QueryInput;
 
     #[cfg(feature = "database")]

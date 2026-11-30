@@ -22,7 +22,7 @@ pub enum Lenient {
 impl Lenient {
     pub(crate) fn contains(self, rules: &Rules, field: &str) -> bool {
         match self {
-            Self::All => true,
+            Self::All => rules.definition(field).is_some(),
             Self::Fields(fields) => fields.iter().any(|declared| rules.names(declared).contains(&field)),
         }
     }
@@ -94,7 +94,7 @@ impl<T: QueryInput> DerefMut for Query<T> {
 impl<S, T> FromRequestParts<S> for Query<T>
 where
     S: Send + Sync,
-    T: DeserializeOwned + QueryInput,
+    T: DeserializeOwned + QueryInput + Send,
 {
     type Rejection = crate::Error;
 

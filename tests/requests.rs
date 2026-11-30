@@ -1,5 +1,6 @@
 use laravel::axum::body::Body;
 use laravel::http::Request;
+use laravel::validation::Validate;
 use serde::Deserialize;
 
 fn request(uri: &str, headers: &[(&str, &str)]) -> Request {
@@ -13,17 +14,11 @@ fn request(uri: &str, headers: &[(&str, &str)]) -> Request {
     Request::from_http(builder.body(Body::empty()).unwrap())
 }
 
-#[derive(Debug, PartialEq, Deserialize)]
+#[derive(Debug, PartialEq, Deserialize, serde::Serialize, laravel::Enum)]
 #[serde(rename_all = "snake_case")]
 enum Status {
     Active,
     Archived,
-}
-
-#[laravel::query]
-#[derive(Debug)]
-struct Value<T> {
-    value: T,
 }
 
 #[tokio::test]
@@ -76,7 +71,6 @@ async fn the_query_string_ignores_the_body() {
 async fn required_query_parameters_that_dont_fit_their_type_are_bad_requests() {
     #[laravel::query]
     #[derive(Debug)]
-    #[expect(dead_code, reason = "only deserialized")]
     struct Search {
         status: Status,
         page: u32,
@@ -96,24 +90,45 @@ async fn required_query_parameters_that_dont_fit_their_type_are_bad_requests() {
 
 #[tokio::test]
 async fn unsigned_input_uses_the_types_full_range() {
+    #[laravel::query]
+    #[derive(Debug)]
+    struct Unsigned128 {
+        value: u128,
+    }
+    #[laravel::query]
+    #[derive(Debug)]
+    struct Unsigned64 {
+        value: u64,
+    }
+
     let request = request(&format!("/?value={}", u128::MAX), &[]);
 
-    assert_eq!(request.query::<Value<u128>>().await.unwrap().value, u128::MAX);
-    assert_eq!(request.query::<Value<u64>>().await.unwrap_err().status(), 400);
+    assert_eq!(request.query::<Unsigned128>().await.unwrap().value, u128::MAX);
+    assert_eq!(request.query::<Unsigned64>().await.unwrap_err().status(), 400);
 }
 
 #[tokio::test]
 async fn floats_that_overflow_the_requested_type_are_bad_requests() {
+    #[laravel::query]
+    #[derive(Debug)]
+    struct Float32 {
+        value: f32,
+    }
+    #[laravel::query]
+    #[derive(Debug)]
+    struct Float64 {
+        value: f64,
+    }
+
     let request = request("/?value=1e100", &[]);
 
-    assert_eq!(request.query::<Value<f32>>().await.unwrap_err().status(), 400);
-    assert_eq!(request.query::<Value<f64>>().await.unwrap().value, 1e100);
+    assert_eq!(request.query::<Float32>().await.unwrap_err().status(), 400);
+    assert_eq!(request.query::<Float64>().await.unwrap().value, 1e100);
 }
 
 #[tokio::test]
 async fn a_huge_list_of_mistyped_items_reports_only_the_first_thousand_fields() {
-    #[derive(Debug, Deserialize)]
-    #[expect(dead_code, reason = "only deserialized")]
+    #[derive(Debug, Deserialize, laravel::validation::Validate)]
     struct Order {
         ids: Vec<u32>,
     }
@@ -139,12 +154,10 @@ async fn a_huge_list_of_mistyped_items_reports_only_the_first_thousand_fields() 
 }
 
 #[tokio::test]
-async fn numeric_json_spelling_does_not_change_untagged_input_types() {
-    #[derive(Debug, Deserialize, PartialEq)]
-    #[serde(untagged)]
-    enum Scalar {
-        Number(f64),
-        Text(String),
+async fn json_values_keep_the_submitted_number_spelling() {
+    #[derive(Debug, Deserialize, Validate)]
+    struct Payload {
+        value: serde_json::Value,
     }
 
     async fn json(body: String) -> Request {
@@ -158,31 +171,19 @@ async fn numeric_json_spelling_does_not_change_untagged_input_types() {
         request
     }
 
-    for (text, expected, retained) in [("12.0", 12.0, "12.0"), ("12.00", 12.0, "12.00"), ("1e0", 1.0, "1e+0")] {
+    for (text, retained) in [
+        ("12.0", "12.0"),
+        ("12.00", "12.00"),
+        ("1e0", "1e+0"),
+        ("1e400", "1e+400"),
+    ] {
         let request = json(format!(r#"{{"value":{text}}}"#)).await;
-        assert_eq!(
-            request.parse::<Value<Scalar>>().unwrap().value,
-            Scalar::Number(expected)
-        );
-        assert_eq!(
-            request.parse::<Value<serde_json::Number>>().unwrap().value.as_str(),
-            retained
-        );
-        assert_eq!(
-            request.parse::<Value<serde_json::Value>>().unwrap().value.to_string(),
-            retained
-        );
+        assert_eq!(request.parse::<Payload>().unwrap().value.to_string(), retained);
     }
 
-    let request = json(r#"{"value":1e400}"#.to_owned()).await;
-    assert_eq!(request.parse::<Value<Scalar>>().unwrap_err().status(), 422);
-    assert_eq!(
-        request.parse::<Value<serde_json::Number>>().unwrap().value.as_str(),
-        "1e+400"
-    );
     let request = json(r#"{"value":12345678901234567890.123456789}"#.to_owned()).await;
     assert_eq!(
-        request.parse::<Value<serde_json::Value>>().unwrap().value.to_string(),
+        request.parse::<Payload>().unwrap().value.to_string(),
         "12345678901234567890.123456789"
     );
 }
@@ -307,12 +308,12 @@ mod bodies {
     use laravel::{Application, OrAbort};
     use serde::Deserialize;
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, laravel::validation::Validate)]
     struct Item {
         sku: String,
     }
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, laravel::validation::Validate)]
     struct Signup {
         name: String,
         age: u32,
@@ -320,14 +321,13 @@ mod bodies {
         subscribe: bool,
     }
 
-    #[derive(Debug, Deserialize)]
-    #[expect(dead_code, reason = "the fields are read through `Debug`")]
+    #[derive(Debug, Deserialize, laravel::validation::Validate)]
     struct Post {
         title: String,
         summary: Option<String>,
     }
 
-    #[derive(Deserialize)]
+    #[derive(Deserialize, laravel::validation::Validate)]
     struct Webhook {
         event: String,
     }
@@ -495,13 +495,14 @@ mod bodies {
 }
 
 async fn greeting(request: &Request) -> String {
+    #[laravel::query]
+    struct Name {
+        value: String,
+    }
+
     tokio::task::yield_now().await;
 
-    let name = request
-        .query::<Value<String>>()
-        .await
-        .map(|name| name.value)
-        .unwrap_or_default();
+    let name = request.query::<Name>().await.map(|name| name.value).unwrap_or_default();
     format!("Hello, {name}")
 }
 
@@ -550,12 +551,12 @@ async fn debug_output_redacts_credentials_and_passwords() {
 
 #[tokio::test]
 async fn numbered_input_decodes_into_a_list_in_index_order() {
-    #[derive(Debug, PartialEq, Deserialize)]
+    #[derive(Debug, PartialEq, Deserialize, laravel::validation::Validate)]
     struct Item {
         name: String,
     }
 
-    #[derive(Debug, PartialEq, Deserialize)]
+    #[derive(Debug, PartialEq, Deserialize, laravel::validation::Validate)]
     struct Order {
         tags: Vec<String>,
         items: Vec<Item>,

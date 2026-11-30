@@ -1,5 +1,5 @@
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
+use quote::{format_ident, quote, quote_spanned};
 use syn::parse::ParseStream;
 use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Fields, Type};
@@ -30,8 +30,8 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             "`Validate` requires a struct with named fields",
         ));
     };
-    // Every input field's Rust identifier, Rust name, input name, and type, so rules may reference
-    // other fields by Rust name and step into nested structs at compile time...
+    // Every input field's Rust identifier, Rust name, input name, and type, so rules may
+    // reference other fields by Rust name and step into nested structs at compile time...
     let mut paths = Vec::new();
     for field in &fields.named {
         let names_field = names(&field.attrs)?;
@@ -64,6 +64,235 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         .collect::<syn::Result<Vec<_>>>()?;
     let name = &input.ident;
     let fields_ident = format_ident!("{name}Fields");
+
+    let mut declarations = Vec::new();
+    let mut projections = Vec::new();
+    let mut detects_children = false;
+    for field in &fields.named {
+        let names_field = names(&field.attrs)?;
+        let sometimes_field = sometimes_inner(&field.ty);
+        let (nullable, ty) = optional(sometimes_field.unwrap_or(&field.ty));
+        let keyed = collection_item(ty).is_some_and(|(keyed, _)| keyed);
+        let list = collection_item(ty).is_some_and(|(keyed, _)| !keyed);
+        let item = collection_item(ty).map(|(_, item)| optional(item));
+        let target = Target {
+            scope: Scope::Field,
+            field,
+            ty,
+            fields: &rust_names,
+        };
+        let mut entries = Vec::new();
+        for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("validate")) {
+            if matches!(&attr.meta, syn::Meta::Path(_)) {
+                let children = if item.is_some() {
+                    Children::Each(ItemSettings::default())
+                } else {
+                    Children::Nested
+                };
+                entries.push(Entry::Children(attr.path().span(), children));
+            } else {
+                entries.extend(attr.parse_args_with(|input: ParseStream<'_>| Entry::parse_list(input, target))?);
+            }
+        }
+        let parsed = ParsedRules::new(entries)?;
+        if names_field.skip {
+            if !parsed.is_empty() {
+                return Err(syn::Error::new_spanned(
+                    field,
+                    "a skipped input field cannot have validation rules",
+                ));
+            }
+            continue;
+        }
+        let ident = field.ident.as_ref().expect("named field");
+        let original = ident.to_string().trim_start_matches("r#").to_owned();
+        let field_name = match names_field.rename {
+            Some(name) => name,
+            None => rename(&original, container.rename_all.as_ref())?,
+        };
+        if field_name.contains('.') || names_field.aliases.iter().any(|alias| alias.contains('.')) {
+            return Err(syn::Error::new_spanned(
+                field,
+                "`Validate` doesn't support literal dotted input names",
+            ));
+        }
+        if let Some(lookup) = ["unique", "exists"]
+            .into_iter()
+            .find(|rule| parsed.builtins.contains(*rule))
+            && collection_item(option_inner(ty).unwrap_or(ty)).is_some()
+        {
+            return Err(syn::Error::new_spanned(
+                field,
+                format!("`{lookup}` checks one value; check each entry of a list or map with `each({lookup}(..))`"),
+            ));
+        }
+        let presentation = parsed.presentation(&field_name);
+        let rules = parsed.rule_list(ty);
+        let nullable_decl = nullable.then(|| quote!(.nullable(#field_name)));
+        let sometimes_decl = sometimes_field.is_some().then(|| quote!(.sometimes(#field_name)));
+        let aliases_decl = names_field
+            .aliases
+            .iter()
+            .map(|alias| quote!(.alias(#field_name, #alias)));
+        let keyed_decl = keyed.then(|| quote!(.keyed(#field_name)));
+        let list_decl = list.then(|| quote!(.__list(#field_name)));
+        let field_rules = quote!(rules.field(#field_name, #rules) #nullable_decl #sometimes_decl #(#aliases_decl)* #keyed_decl #list_decl);
+        let nullable_items = item
+            .is_some_and(|(nullable_item, _)| nullable_item)
+            .then(|| quote!(.nullable_items(#field_name)));
+
+        let full_ty = &field.ty;
+        let is_sometimes = sometimes_field.is_some();
+        let is_option = nullable && !is_sometimes;
+        let alias_strs = &names_field.aliases;
+        let field_generic = depends_on_type_generics(ty, &input.generics);
+
+        enum ProjectMode {
+            Autoderef,
+            Validated,
+            DirectProject,
+        }
+
+        let project_mode = match (parsed.children, item) {
+            // Generic fields require `Validate` directly so they can never silently skip child rules or aliases...
+            (None, _) if field_generic => {
+                add_bound(ty, &input.ident, &mut input.generics);
+                declarations.push(quote!(let rules = #field_rules .nested::<#ty>(#field_name) #presentation;));
+                ProjectMode::Validated
+            }
+            (None, _) => {
+                detects_children = true;
+                let children = quote!(::laravel::validation::__private::Children);
+                declarations.push(quote!(
+                    let rules = #field_rules #presentation;
+                    let rules = (&#children::<#ty>::NEW).schema(rules, #field_name);
+                ));
+                ProjectMode::Autoderef
+            }
+            (Some(Children::Nested), _) => {
+                add_bound(ty, &input.ident, &mut input.generics);
+                declarations.push(quote!(let rules = #field_rules .nested::<#ty>(#field_name) #presentation;));
+                if field_generic {
+                    ProjectMode::Validated
+                } else {
+                    ProjectMode::Autoderef
+                }
+            }
+            (Some(Children::Each(item_settings)), Some((_, item))) => {
+                let item_presentation = item_settings.presentation(&field_name);
+                add_bound(item, &input.ident, &mut input.generics);
+                if field_generic {
+                    add_bound(ty, &input.ident, &mut input.generics);
+                }
+                declarations.push(quote!(
+                    let rules = #field_rules .each::<#item>(#field_name) #item_presentation #nullable_items #presentation;
+                ));
+                if field_generic {
+                    ProjectMode::Validated
+                } else {
+                    ProjectMode::Autoderef
+                }
+            }
+            (Some(Children::Values(entries, item_settings)), Some((_, item))) => {
+                let entries = ParsedRules::new(entries)?;
+                let item_presentation = item_settings.presentation(&field_name);
+                let item_rules = entries.rule_list(item);
+                let item_generic = depends_on_type_generics(item, &input.generics);
+                let item_schema = if item_generic {
+                    add_bound(item, &input.ident, &mut input.generics);
+                    if field_generic {
+                        add_bound(ty, &input.ident, &mut input.generics);
+                    }
+                    quote!(let rules = rules.each::<#item>(#field_name);)
+                } else {
+                    detects_children = true;
+                    let children = quote!(::laravel::validation::__private::Children);
+                    quote!(let rules = (&#children::<#item>::NEW).each_schema(rules, #field_name);)
+                };
+                declarations.push(quote! {
+                    let rules = #field_rules .each_value(#field_name, #item_rules) #item_presentation
+                        #nullable_items #presentation;
+                    #item_schema
+                });
+                if item_generic {
+                    ProjectMode::Validated
+                } else if field_generic {
+                    add_project_bound(full_ty, &input.ident, &mut input.generics);
+                    ProjectMode::DirectProject
+                } else {
+                    ProjectMode::Autoderef
+                }
+            }
+            (Some(Children::Each(_) | Children::Values(_, _)), None) => unreachable!("`each` parses only on a list"),
+        };
+
+        let project_expr = match project_mode {
+            ProjectMode::Autoderef => {
+                // Spanned on the field's type, so a type that can't be a form field reports there...
+                let project = quote_spanned! {ty.span()=>
+                    ::laravel::validation::__private::Project::project(
+                        &self.#ident,
+                        __laravel_raw,
+                        &__laravel_path,
+                        __laravel_ctx,
+                    )
+                };
+                let confirm = quote_spanned! {ty.span()=>
+                    ::laravel::validation::__private::project_confirm(&self.#ident)
+                };
+                quote! {
+                    let __laravel_val = #project;
+                    let __laravel_confirm = if __laravel_ctx.has_confirmed() {
+                        #confirm
+                    } else {
+                        ::core::option::Option::None
+                    };
+                }
+            }
+            ProjectMode::Validated => {
+                quote! {
+                    let __laravel_val = ::laravel::validation::__private::Project::project(
+                        &self.#ident,
+                        __laravel_raw,
+                        &__laravel_path,
+                        __laravel_ctx,
+                    );
+                    let __laravel_confirm = ::core::option::Option::None;
+                }
+            }
+            ProjectMode::DirectProject => {
+                quote! {
+                    let __laravel_val = ::laravel::validation::__private::Project::project(
+                        &self.#ident,
+                        __laravel_raw,
+                        &__laravel_path,
+                        __laravel_ctx,
+                    );
+                    let __laravel_confirm = ::core::option::Option::None;
+                }
+            }
+        };
+
+        projections.push(quote! {
+            {
+                let __laravel_raw = ::laravel::validation::__private::submitted_field_raw(
+                    __laravel_object,
+                    &[#field_name #(, #alias_strs)*],
+                );
+                let __laravel_path = ::laravel::validation::__private::field_path(__laravel_prefix, #field_name);
+                #project_expr
+                __laravel_builder.field(
+                    #field_name,
+                    __laravel_val,
+                    #is_sometimes,
+                    #is_option,
+                    __laravel_confirm,
+                );
+            }
+        });
+    }
+
+    // Emit `ValidateFields` after collecting bounds so generic fields share the exact `Validate` bounds...
     let fields_impl = {
         let (fields_impl_generics, fields_ty_generics, fields_where_clause) = input.generics.split_for_impl();
         quote! {
@@ -102,126 +331,25 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             };
         }
     };
-
-    let mut declarations = Vec::new();
-    let mut validated_only = Vec::new();
-    let mut detects_children = false;
-    for field in &fields.named {
-        let names_field = names(&field.attrs)?;
-        let sometimes_field = sometimes_inner(&field.ty);
-        let (nullable, ty) = optional(sometimes_field.unwrap_or(&field.ty));
-        let keyed = collection_item(ty).is_some_and(|(keyed, _)| keyed);
-        let item = collection_item(ty).map(|(_, item)| optional(item));
-        let target = Target {
-            scope: Scope::Field,
-            field,
-            ty,
-            fields: &rust_names,
-        };
-        let mut entries = Vec::new();
-        for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("validate")) {
-            if matches!(&attr.meta, syn::Meta::Path(_)) {
-                let children = if item.is_some() {
-                    Children::Each(ItemSettings::default())
-                } else {
-                    Children::Nested
-                };
-                entries.push(Entry::Children(attr.path().span(), children));
-            } else {
-                entries.extend(attr.parse_args_with(|input: ParseStream<'_>| Entry::parse_list(input, target))?);
-            }
-        }
-        let parsed = ParsedRules::new(entries)?;
-        if names_field.skip {
-            if !parsed.is_empty() {
-                return Err(syn::Error::new_spanned(
-                    field,
-                    "a skipped input field cannot have validation rules",
-                ));
-            }
-            continue;
-        }
-        let ident = field.ident.as_ref().expect("named field");
-        if parsed.builtins.contains("current_password") {
-            validated_only.push(ident);
-        }
-        let original = ident.to_string().trim_start_matches("r#").to_owned();
-        let field_name = match names_field.rename {
-            Some(name) => name,
-            None => rename(&original, container.rename_all.as_ref())?,
-        };
-        if field_name.contains('.') || names_field.aliases.iter().any(|alias| alias.contains('.')) {
-            return Err(syn::Error::new_spanned(
-                field,
-                "`Validate` doesn't support literal dotted input names",
-            ));
-        }
-        if let Some(lookup) = ["unique", "exists"]
-            .into_iter()
-            .find(|rule| parsed.builtins.contains(*rule))
-            && collection_item(option_inner(ty).unwrap_or(ty)).is_some()
-        {
-            return Err(syn::Error::new_spanned(
-                field,
-                format!("`{lookup}` checks one value; check each entry of a list or map with `each({lookup}(..))`"),
-            ));
-        }
-        let presentation = parsed.presentation(&field_name);
-        let rules = parsed.rule_list(ty);
-        let nullable = nullable.then(|| quote!(.nullable(#field_name)));
-        let sometimes = sometimes_field.is_some().then(|| quote!(.sometimes(#field_name)));
-        let aliases = names_field
-            .aliases
-            .iter()
-            .map(|alias| quote!(.alias(#field_name, #alias)));
-        let keyed = keyed.then(|| quote!(.keyed(#field_name)));
-        let field_rules = quote!(rules.field(#field_name, #rules) #nullable #sometimes #(#aliases)*);
-        let nullable_items = item
-            .is_some_and(|(nullable_item, _)| nullable_item)
-            .then(|| quote!(.nullable_items(#field_name)));
-        declarations.push(match (parsed.children, item) {
-            // Without `nested` or `each`, the field's type supplies its schema when it implements `Validate`
-            // (including `Vec<T>`, `Option<T>`, `Box<T>`, `HashMap`/`BTreeMap`/`IndexMap`, and type aliases).
-            (None, _) => {
-                detects_children = true;
-                let children = quote!(::laravel::validation::__private::Children);
-                quote!(let rules = #field_rules #presentation; let rules = (&#children::<#ty>::NEW).schema(rules, #field_name);)
-            }
-            (Some(Children::Nested), _) => {
-                add_bound(ty, &input.ident, &mut input.generics);
-                quote!(let rules = #field_rules .nested::<#ty>(#field_name) #presentation;)
-            }
-            (Some(Children::Each(item_settings)), Some((_, item))) => {
-                let item_presentation = item_settings.presentation(&field_name);
-                add_bound(item, &input.ident, &mut input.generics);
-                quote!(let rules = #field_rules #keyed .each::<#item>(#field_name) #item_presentation #nullable_items #presentation;)
-            }
-            (Some(Children::Values(entries, item_settings)), Some((_, item))) => {
-                let entries = ParsedRules::new(entries)?;
-                let item_presentation = item_settings.presentation(&field_name);
-                let item_rules = entries.rule_list(item);
-                quote! {
-                    let rules = #field_rules #keyed .each_value(#field_name, #item_rules) #item_presentation
-                        #nullable_items #presentation;
-                }
-            }
-            (Some(Children::Each(_) | Children::Values(_, _)), None) => unreachable!("`each` parses only on a list"),
-        });
-    }
-    // A current password field is often only validated, so validating it counts as reading it.
-    let reads = (!validated_only.is_empty())
-        .then(|| quote!(let _ = |__laravel_input: &Self| { #(let _ = &__laravel_input.#validated_only;)* };));
     let detection = detects_children.then(|| {
         quote!(
             use ::laravel::validation::__private::{ValidatedChildren as _, UnvalidatedChildren as _};
         )
     });
+    let field_count = projections.len();
+    let project_body = quote! {
+        let mut __laravel_builder = ::laravel::validation::__private::DecodedStructBuilder::new(
+            <Self as ::laravel::validation::Validate>::declared_rules,
+            #field_count,
+        );
+        #(#projections)*
+        __laravel_builder.finish()
+    };
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let authorize = authorize.map(|authorize| authorize.implementation(&input));
     Ok(quote! {
         impl #impl_generics ::laravel::validation::Validate for #name #ty_generics #where_clause {
             fn declared_rules() -> ::laravel::validation::Rules {
-                #reads
                 #detection
                 let rules = ::laravel::validation::Rules::new();
                 #(#declarations)*
@@ -229,6 +357,33 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             }
 
             #form
+
+            fn __project_root<'__laravel_a>(
+                &'__laravel_a self,
+                __laravel_input: &'__laravel_a ::laravel::validation::InputObject,
+                __laravel_ctx: &::laravel::validation::__private::ProjectContext,
+            ) -> ::laravel::validation::__private::Decoded<'__laravel_a> {
+                let __laravel_object = ::core::option::Option::Some(__laravel_input);
+                let __laravel_prefix = "";
+                #project_body
+            }
+        }
+
+        impl #impl_generics ::laravel::validation::__private::Project for #name #ty_generics #where_clause {
+            fn project<'__laravel_a>(
+                &'__laravel_a self,
+                __laravel_raw: ::core::option::Option<&'__laravel_a ::laravel::validation::InputValue>,
+                __laravel_prefix: &str,
+                __laravel_ctx: &::laravel::validation::__private::ProjectContext,
+            ) -> ::laravel::validation::__private::Decoded<'__laravel_a> {
+                let __laravel_object = match __laravel_raw {
+                    ::core::option::Option::Some(::laravel::validation::InputValue::Object(__laravel_obj)) => {
+                        ::core::option::Option::Some(__laravel_obj)
+                    }
+                    _ => ::core::option::Option::None,
+                };
+                #project_body
+            }
         }
 
         #fields_impl
@@ -237,7 +392,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
-pub(crate) fn expand_query(input: DeriveInput) -> syn::Result<TokenStream> {
+pub(crate) fn expand_query(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let Settings { form, authorize } = settings(&input.attrs)?;
     if form.is_some() || authorize.is_some() {
         return Err(syn::Error::new_spanned(
@@ -289,6 +444,13 @@ pub(crate) fn expand_query(input: DeriveInput) -> syn::Result<TokenStream> {
     };
 
     let name = &input.ident;
+    if input.generics.type_params().next().is_some() {
+        input
+            .generics
+            .make_where_clause()
+            .predicates
+            .push(syn::parse_quote!(Self: ::laravel::validation::Validate));
+    }
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     Ok(quote! {
         impl #impl_generics ::laravel::http::QueryInput for #name #ty_generics #where_clause {
@@ -299,8 +461,23 @@ pub(crate) fn expand_query(input: DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
+fn cow_inner(ty: &Type) -> Option<&Type> {
+    let Type::Path(path) = ty else { return None };
+    let segment = path.path.segments.last()?;
+    if segment.ident != "Cow" {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+        return None;
+    };
+    arguments.args.iter().find_map(|arg| match arg {
+        syn::GenericArgument::Type(inner) => Some(inner),
+        _ => None,
+    })
+}
+
 fn add_bound(ty: &Type, name: &syn::Ident, generics: &mut syn::Generics) {
-    if depends_on_generics(ty, generics)
+    if depends_on_type_generics(ty, generics)
         && !contains(quote!(#ty), name)
         && !contains(quote!(#ty), &syn::Ident::new("Self", proc_macro2::Span::call_site()))
     {
@@ -308,6 +485,18 @@ fn add_bound(ty: &Type, name: &syn::Ident, generics: &mut syn::Generics) {
             .make_where_clause()
             .predicates
             .push(syn::parse_quote!(#ty: ::laravel::validation::Validate));
+    }
+}
+
+fn add_project_bound(ty: &Type, name: &syn::Ident, generics: &mut syn::Generics) {
+    if depends_on_type_generics(ty, generics)
+        && !contains(quote!(#ty), name)
+        && !contains(quote!(#ty), &syn::Ident::new("Self", proc_macro2::Span::call_site()))
+    {
+        generics
+            .make_where_clause()
+            .predicates
+            .push(syn::parse_quote!(#ty: ::laravel::validation::__private::Project));
     }
 }
 
@@ -319,20 +508,40 @@ fn contains(tokens: TokenStream, ident: &syn::Ident) -> bool {
     })
 }
 
-fn depends_on_generics(ty: &Type, generics: &syn::Generics) -> bool {
+fn depends_on_type_generics(ty: &Type, generics: &syn::Generics) -> bool {
     generics.params.iter().any(|parameter| match parameter {
         syn::GenericParam::Type(parameter) => contains(quote!(#ty), &parameter.ident),
-        syn::GenericParam::Const(parameter) => contains(quote!(#ty), &parameter.ident),
-        syn::GenericParam::Lifetime(_) => false,
+        syn::GenericParam::Const(_) | syn::GenericParam::Lifetime(_) => false,
     })
 }
 
-/// The item type of a list or map field, such as `Line` in `Vec<Line>` or
-/// `BTreeMap<String, Line>`, and whether the field is a map, whose item rules check the value
+/// The item type of a list, set, array, or map field, such as `Line` in `Vec<Line>`, `[Line; 2]`,
+/// or `BTreeMap<String, Line>`, and whether the field is a map, whose item rules check the value
 /// under every key.
 pub(super) fn collection_item(ty: &Type) -> Option<(bool, &Type)> {
-    if let Some(item) = type_argument(ty, "Vec") {
-        return Some((false, item));
+    if let Type::Array(array) = ty {
+        return Some((false, &array.elem));
+    }
+    for wrapper in ["Box", "Arc", "Rc"] {
+        if let Some(Type::Slice(slice)) = type_argument(ty, wrapper) {
+            return Some((false, &slice.elem));
+        }
+    }
+    if let Some(Type::Slice(slice)) = cow_inner(ty) {
+        return Some((false, &slice.elem));
+    }
+    for list in [
+        "Vec",
+        "VecDeque",
+        "LinkedList",
+        "HashSet",
+        "BTreeSet",
+        "IndexSet",
+        "BinaryHeap",
+    ] {
+        if let Some(item) = type_argument(ty, list) {
+            return Some((false, item));
+        }
     }
     let syn::Type::Path(path) = ty else { return None };
     let segment = path.path.segments.last()?;

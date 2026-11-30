@@ -202,7 +202,7 @@ impl Arguments {
         ident: &syn::Ident,
         input: ParseStream<'_>,
         target: Target<'_>,
-    ) -> syn::Result<TokenStream> {
+    ) -> syn::Result<(TokenStream, Vec<Vec<syn::Ident>>)> {
         let rule = quote!(::laravel::validation::Rule);
         let usage = |span| syn::Error::new(span, self.usage(&ident.to_string()));
         let fix = |error: syn::Error| usage(error.span());
@@ -210,7 +210,8 @@ impl Arguments {
             .cursor()
             .group(proc_macro2::Delimiter::Parenthesis)
             .map_or_else(|| input.span(), |(_, group, _)| group.join());
-        Ok(match (self, Shape::parse(input)?) {
+        let mut refs = Vec::new();
+        let tokens = match (self, Shape::parse(input)?) {
             (Self::Bare, Shape::Bare) => quote!(#rule::#ident()),
             (Self::Bare, _) => return Err(usage(span)),
             (Self::Uuid, Shape::Bare) => quote!(#rule::uuid(::core::option::Option::None)),
@@ -291,8 +292,9 @@ impl Arguments {
                 if !content.is_empty() {
                     return Err(usage(span));
                 }
-                let other = reference(&other, target.fields)?;
-                quote!(#rule::#ident(#other))
+                let resolved = reference(&other, target.fields)?;
+                refs.push(other);
+                quote!(#rule::#ident(#resolved))
             }
             (Self::References, Shape::Listed(content)) => {
                 let mut others = Vec::new();
@@ -305,11 +307,12 @@ impl Arguments {
                 if others.is_empty() || !content.is_empty() {
                     return Err(usage(span));
                 }
-                let others = others
+                let resolved = others
                     .iter()
                     .map(|other| reference(other, target.fields))
                     .collect::<syn::Result<Vec<_>>>()?;
-                quote!(#rule::#ident([#(#others),*]))
+                refs.extend(others);
+                quote!(#rule::#ident([#(#resolved),*]))
             }
             (Self::Choices, Shape::Listed(content)) => {
                 let choices = strings(&content).map_err(fix)?;
@@ -330,8 +333,9 @@ impl Arguments {
                 if !content.is_empty() {
                     return Err(usage(span));
                 }
-                let other = reference(&other, target.fields)?;
-                quote!(#rule::#ident(#other, #value))
+                let resolved = reference(&other, target.fields)?;
+                refs.push(other);
+                quote!(#rule::#ident(#resolved, #value))
             }
             (Self::Values, Shape::Listed(content)) => {
                 let values = content.parse_terminated(Expr::parse, Token![,]).map_err(fix)?;
@@ -471,7 +475,8 @@ impl Arguments {
                 _ => return Err(usage(span)),
             },
             _ => return Err(usage(ident.span())),
-        })
+        };
+        Ok((tokens, refs))
     }
 }
 

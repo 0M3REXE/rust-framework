@@ -104,7 +104,7 @@ impl Entry {
             let name = ident.to_string();
             if let Some(rule) = BUILTINS.iter().find(|rule| rule.name == name) {
                 input.call(syn::Ident::parse_any)?;
-                let mut tokens = rule.arguments.parse(&ident, input, target)?;
+                let (mut tokens, _) = rule.arguments.parse(&ident, input, target)?;
                 if let Some(message) = parse_chained_message(input)? {
                     if rule.name == "bail" {
                         return Err(syn::Error::new_spanned(message, "`bail` doesn't fail with a message"));

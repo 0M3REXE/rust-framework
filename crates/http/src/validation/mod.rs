@@ -1,11 +1,15 @@
 //! `laravel::validation`, which the `laravel-rust` package documents.
 
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::future::Future;
+use std::hash::{BuildHasher, Hash};
+use std::sync::LazyLock;
 
 use axum::body::Body;
 use axum::extract::FromRequest;
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
@@ -24,6 +28,7 @@ mod addresses;
 #[doc(hidden)]
 pub use addresses::valid_email;
 mod collections;
+pub(crate) mod decoded;
 mod passwords;
 pub use laravel_core::validation::Sometimes;
 pub use passwords::PasswordRule;
@@ -54,65 +59,150 @@ pub use rules::{Rule, RuleValue};
 mod rule_error;
 pub use rule_error::RuleError;
 
+use decoded::{ConfirmOps, Decoded, DecodedRef, ProjectContext, ValidationMode};
+use typed::{DecodeError, DecodeFailure};
+
+static EMPTY_OBJECT: LazyLock<InputObject> = LazyLock::new(InputObject::new);
+static MISSING_DECODED: Decoded<'static> = Decoded::Missing;
+static NULL_DECODED: Decoded<'static> = Decoded::Null;
+static DEFAULT_PRESENTATION: Presentation = Presentation {
+    label: None,
+    invalid: None,
+};
+
+/// Structural shape of a [`Validate`] type, used for standalone [`Rules::validate`], field labels,
+/// and early password redaction before [`ValidatesRequest::authorize`] runs.
 #[doc(hidden)]
 #[derive(Debug)]
 pub enum Schema {
     /// A struct with named fields and their validation rules.
     Object(Rules),
-    /// A list whose every item matches the inner schema.
+    /// A list or set whose items match the inner schema.
     List(Box<Self>),
-    /// A map whose every entry value matches the inner schema.
+    /// A map whose entry values match the inner schema.
     Map(Box<Self>),
     /// A nullable wrapper (`Option<T>`) around an inner schema.
     Nullable(Box<Self>),
+    /// Item-level rules followed by an inner schema (such as `each(required)` on `Vec<LineItem>`).
+    And(Vec<Rule>, Box<Self>),
     /// Leaf value rules (such as from `each(rule, ...)` or `Rules::each_value`).
     Values(Vec<Rule>),
     /// A [`Password`](crate::hash::Password) leaf, scrubbed from old input and limited to 72 bytes.
     Password,
 }
 
+impl Schema {
+    /// Wraps `inner` in [`Schema::Nullable`], collapsing redundant nested `Nullable` layers.
+    #[must_use]
+    pub fn nullable(inner: Self) -> Self {
+        match inner {
+            Self::Nullable(_) => inner,
+            other => Self::Nullable(Box::new(other)),
+        }
+    }
+}
+
 #[doc(hidden)]
 pub mod __private {
-    //! How the derive applies a field type's own rules when the type implements `Validate`. The
-    //! derive calls `(&Children::<T>::NEW).schema(..)`: method lookup tries `Children<T>` before
-    //! `&Children<T>`, so `ValidatedChildren` wins when `T: Validate`, and `UnvalidatedChildren`
-    //! leaves the rules unchanged for any other type...
+    //! Derive support for `#[derive(Validate)]` and `#[laravel::query]`: recursive `Validate`
+    //! child discovery, live decoded-value projection, typed `confirmed` checking, and compile-time
+    //! field path navigation.
 
     use std::marker::PhantomData;
 
-    use super::{Rules, Validate};
+    use super::{InputObject, InputValue, Rules, Schema, Validate};
 
     /// The serde crate that `#[laravel::input]` derives `Deserialize` from.
     pub use serde;
+
+    pub use super::decoded::{
+        Decoded, DecodedStructBuilder, Project, ProjectContext, project_confirm, project_enum, project_json,
+    };
 
     /// A `contains(..)` argument, as JSON...
     pub fn value(value: impl Into<super::RuleValue>) -> serde_json::Value {
         value.into().into_json()
     }
 
-    #[derive(Debug)]
-    pub struct Children<T>(PhantomData<fn() -> T>);
+    /// Looks up a field's raw submitted value by its primary name or any serde alias.
+    pub fn submitted_field_raw<'a>(object: Option<&'a InputObject>, names: &[&str]) -> Option<&'a InputValue> {
+        let object = object?;
+        names.iter().find_map(|name| object.get(*name))
+    }
 
-    impl<T> Children<T> {
+    /// Converts a decoded field value back to an [`InputValue`] for database rule binding when a
+    /// `#[laravel::query]` field was populated from a serde default.
+    pub fn decoded_input_value(field: &super::Field<'_>) -> Option<InputValue> {
+        match field.decoded {
+            Decoded::Missing | Decoded::Null => None,
+            Decoded::Bool(b) => Some(InputValue::Bool(*b)),
+            Decoded::Int(n) => Some(InputValue::String(n.to_string())),
+            Decoded::UInt(n) => Some(InputValue::String(n.to_string())),
+            Decoded::F32(n) => Some(InputValue::String(n.to_string())),
+            Decoded::F64(n) => Some(InputValue::String(n.to_string())),
+            Decoded::Decimal(d) => Some(InputValue::String(d.to_string())),
+            Decoded::String(s) => Some(InputValue::String(s.clone())),
+            Decoded::Uuid(u) => Some(InputValue::String(u.to_string())),
+            Decoded::Ulid(u) => Some(InputValue::String(u.to_string())),
+            Decoded::Ip(ip) => Some(InputValue::String(ip.to_string())),
+            Decoded::Timestamp(t) => Some(InputValue::String(t.to_string())),
+            Decoded::Date(d) => Some(InputValue::String(d.to_string())),
+            Decoded::DateTime(dt) => Some(InputValue::String(dt.to_string())),
+            Decoded::Time(t) => Some(InputValue::String(t.to_string())),
+            Decoded::ZonedDateTime(z) => Some(InputValue::String(z.to_string())),
+            Decoded::SignedDuration(d) => Some(InputValue::String(d.to_string())),
+            Decoded::Json(v) => Some(InputValue::from(v.clone())),
+            Decoded::Raw(raw) => Some((*raw).clone()),
+            _ => None,
+        }
+    }
+
+    /// Formats a child dotted path segment for projection.
+    pub fn field_path(prefix: &str, name: &str) -> String {
+        super::child_path(prefix, name)
+    }
+
+    #[derive(Debug)]
+    pub struct Children<T: ?Sized>(PhantomData<fn() -> T>);
+
+    impl<T: ?Sized> Children<T> {
         pub const NEW: Self = Self(PhantomData);
     }
 
     pub trait ValidatedChildren {
         fn schema(&self, rules: Rules, name: &'static str) -> Rules;
+        fn each_schema(&self, rules: Rules, name: &'static str) -> Rules;
+        fn element_schema(&self) -> Option<Schema>;
     }
 
-    impl<T: Validate> ValidatedChildren for Children<T> {
+    impl<T: Validate + ?Sized> ValidatedChildren for Children<T> {
         fn schema(&self, rules: Rules, name: &'static str) -> Rules {
             rules.nested::<T>(name)
+        }
+
+        fn each_schema(&self, rules: Rules, name: &'static str) -> Rules {
+            rules.each::<T>(name)
+        }
+
+        fn element_schema(&self) -> Option<Schema> {
+            Some(T::__schema())
         }
     }
 
     pub trait UnvalidatedChildren {
         fn schema(&self, rules: Rules, name: &'static str) -> Rules;
+        fn each_schema(&self, rules: Rules, name: &'static str) -> Rules;
+        fn element_schema(&self) -> Option<Schema> {
+            None
+        }
     }
 
-    impl<T> UnvalidatedChildren for &Children<T> {
+    impl<T: ?Sized> UnvalidatedChildren for &Children<T> {
         fn schema(&self, rules: Rules, _: &'static str) -> Rules {
+            rules
+        }
+
+        fn each_schema(&self, rules: Rules, _: &'static str) -> Rules {
             rules
         }
     }
@@ -170,7 +260,7 @@ pub mod __private {
         }
     }
 
-    impl<T: ValidateFields> ValidateFields for Box<T> {
+    impl<T: ValidateFields + ?Sized> ValidateFields for Box<T> {
         type Fields = T::Fields;
 
         fn fields() -> Self::Fields {
@@ -187,17 +277,16 @@ pub mod __private {
     }
 }
 
-/// The rules an input type declares, which run on the submitted values before decoding.
+/// The rules an input type declares, validated against the decoded value.
 ///
 /// Derive this trait, or implement it by hand for rules or field paths that the derive can't
-/// express. Rules see the submitted values, not serde defaults. To validate a request with the
-/// type, also implement [`ValidatesRequest`].
+/// express. To validate a request with the type, also implement [`ValidatesRequest`].
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't declare validation rules",
     label = "`{Self}` doesn't implement `Validate`",
     note = "derive it with `#[derive(Deserialize, Validate)]`; scalar fields and lists use rules such as `#[validate(required)]` or `#[validate(each(required))]` instead of a bare `#[validate]`"
 )]
-pub trait Validate {
+pub trait Validate: decoded::Project {
     /// Returns the input's rules, in declaration order. A parent type applies these rules to its
     /// nested fields, list fields, and map fields of this type.
     fn declared_rules() -> Rules;
@@ -210,16 +299,114 @@ pub trait Validate {
         "default"
     }
 
-    /// The recursive validation schema of this type. Structs validate as `Schema::Object`, while
-    /// container types (`Vec`, `Option`, `Box`, `Sometimes`, `HashMap`, `BTreeMap`, `IndexMap`)
-    /// use their inner type's schema.
+    /// Validates this value against its declared rules without an HTTP request.
+    ///
+    /// Rules check the struct's fields directly, including nested `Validate` structs, collections,
+    /// custom rules, and database rules such as `unique` and `exists`. `Option::None` counts as
+    /// missing, so `required` rejects it while non-implicit rules skip it; `Sometimes::Missing`
+    /// skips all of its rules, including `required`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ValidationError::Invalid`] with the field errors when rules fail, or
+    /// [`ValidationError::Failed`] when a rule cannot run (such as a failed database query or a
+    /// request-only rule like `current_password`).
+    ///
+    /// ```no_run
+    /// use laravel::validation::{Validate, ValidationError};
+    ///
+    /// #[derive(Validate)]
+    /// struct ImportedPost {
+    ///     #[validate(required, max_length(255))]
+    ///     title: String,
+    ///     #[validate(required)]
+    ///     body: String,
+    /// }
+    ///
+    /// async fn check(post: &ImportedPost) -> Result<(), ValidationError> {
+    ///     post.validate().await
+    /// }
+    /// ```
+    fn validate(&self) -> impl Future<Output = Result<(), ValidationError>> + Send
+    where
+        Self: Sync,
+    {
+        validate_root(self)
+    }
+
+    /// The recursive validation schema of this type, used for standalone `Rules::validate`, labels,
+    /// and early password path discovery.
     #[doc(hidden)]
     fn __schema() -> Schema {
         Schema::Object(Self::declared_rules())
     }
+
+    /// Projects the root request or query struct against the root [`InputObject`].
+    #[doc(hidden)]
+    fn __project_root<'a>(&'a self, input: &'a InputObject, ctx: &ProjectContext) -> Decoded<'a> {
+        let _ = (input, ctx);
+        Decoded::Missing
+    }
 }
 
-impl<T: Validate> Validate for Box<T> {
+async fn validate_root<T: Validate + Sync + ?Sized>(value: &T) -> Result<(), ValidationError> {
+    let mut visited = HashSet::new();
+    let ctx = ProjectContext {
+        has_confirmed: T::__schema().has_confirmed_inner(&mut visited),
+    };
+    let raw = value.project(None, "", &ctx).to_input_value();
+    let tree = value.project(Some(&raw), "", &ctx);
+    let empty_failures = HashMap::new();
+    let mut validation = Validation::default();
+
+    match (&tree, &raw) {
+        (Decoded::Struct(decoded_struct), InputValue::Object(input)) => {
+            let rules = (decoded_struct.rules)();
+            validation = rules
+                .validate_decoded(&tree, input, &empty_failures, None, ValidationMode::Request)
+                .await
+                .map_err(ValidationError::Failed)?;
+        }
+        (Decoded::List(_) | Decoded::Set(_) | Decoded::Map(_), _) => {
+            let empty_rules = Rules::new();
+            let vctx = ValidateContext {
+                input: &EMPTY_OBJECT,
+                failed_paths: &empty_failures,
+                request: None,
+                mode: ValidationMode::Request,
+            };
+            validate_decoded_children(
+                &tree,
+                Some(&raw),
+                "",
+                &[],
+                &DEFAULT_PRESENTATION,
+                &DEFAULT_PRESENTATION,
+                None,
+                false,
+                None,
+                &EMPTY_OBJECT,
+                "",
+                &[],
+                &empty_rules,
+                None,
+                &vctx,
+                &mut validation,
+            )
+            .await
+            .map_err(ValidationError::Failed)?;
+        }
+        _ => {}
+    }
+
+    if validation.errors.is_empty() {
+        Ok(())
+    } else {
+        Err(ValidationError::Invalid(validation.errors.for_form(T::form())))
+    }
+}
+
+impl<T: Validate + ?Sized> Validate for Box<T> {
     fn declared_rules() -> Rules {
         T::declared_rules()
     }
@@ -231,6 +418,10 @@ impl<T: Validate> Validate for Box<T> {
     fn __schema() -> Schema {
         T::__schema()
     }
+
+    fn __project_root<'a>(&'a self, input: &'a InputObject, ctx: &ProjectContext) -> Decoded<'a> {
+        (**self).__project_root(input, ctx)
+    }
 }
 
 impl<T: Validate> Validate for Option<T> {
@@ -239,7 +430,7 @@ impl<T: Validate> Validate for Option<T> {
     }
 
     fn __schema() -> Schema {
-        Schema::Nullable(Box::new(T::__schema()))
+        Schema::nullable(T::__schema())
     }
 }
 
@@ -263,7 +454,37 @@ impl<T: Validate> Validate for Vec<T> {
     }
 }
 
-impl<K, V: Validate, S> Validate for std::collections::HashMap<K, V, S> {
+impl<T: Validate + DeserializeOwned + Eq + Hash, S: BuildHasher> Validate for HashSet<T, S> {
+    fn declared_rules() -> Rules {
+        Rules::new()
+    }
+
+    fn __schema() -> Schema {
+        Schema::List(Box::new(T::__schema()))
+    }
+}
+
+impl<T: Validate + DeserializeOwned + Ord> Validate for BTreeSet<T> {
+    fn declared_rules() -> Rules {
+        Rules::new()
+    }
+
+    fn __schema() -> Schema {
+        Schema::List(Box::new(T::__schema()))
+    }
+}
+
+impl<T: Validate + DeserializeOwned + Eq + Hash, S: BuildHasher> Validate for IndexSet<T, S> {
+    fn declared_rules() -> Rules {
+        Rules::new()
+    }
+
+    fn __schema() -> Schema {
+        Schema::List(Box::new(T::__schema()))
+    }
+}
+
+impl<K: decoded::Project + DeserializeOwned + Eq + Hash, V: Validate, S: BuildHasher> Validate for HashMap<K, V, S> {
     fn declared_rules() -> Rules {
         Rules::new()
     }
@@ -273,7 +494,7 @@ impl<K, V: Validate, S> Validate for std::collections::HashMap<K, V, S> {
     }
 }
 
-impl<K, V: Validate> Validate for std::collections::BTreeMap<K, V> {
+impl<K: decoded::Project + DeserializeOwned + Ord, V: Validate> Validate for BTreeMap<K, V> {
     fn declared_rules() -> Rules {
         Rules::new()
     }
@@ -283,7 +504,7 @@ impl<K, V: Validate> Validate for std::collections::BTreeMap<K, V> {
     }
 }
 
-impl<K, V: Validate, S> Validate for IndexMap<K, V, S> {
+impl<K: decoded::Project + DeserializeOwned + Eq + Hash, V: Validate, S: BuildHasher> Validate for IndexMap<K, V, S> {
     fn declared_rules() -> Rules {
         Rules::new()
     }
@@ -303,10 +524,48 @@ impl Validate for crate::hash::Password {
     }
 }
 
+/// A type that request input decodes into: text, a number, a `bool`, a `Decimal`, a date or time,
+/// a `Uuid` or `Ulid`, an IP address, a `Password`, an `UploadedFile`, a `serde_json::Value`, a
+/// struct that derives [`Validate`], an enum or struct that derives `Enum` or `Newtype`, or an
+/// `Option`, `Sometimes`, `Box`, `Vec`, set, or map of those.
+///
+/// [`Request::parse`], [`Request::json`], and the [`Json`](crate::http::Json) extractor require
+/// it. Every type above implements it, so you never implement it yourself.
+///
+/// ```no_run
+/// #[derive(serde::Deserialize, laravel::validation::Validate)]
+/// struct Item {
+///     sku: String,
+/// }
+///
+/// async fn import(request: laravel::http::Request) -> laravel::Result<String> {
+///     let items: Vec<Item> = request.json()?;
+///     Ok(format!("{} items", items.len()))
+/// }
+/// ```
+///
+/// A type outside that set, such as a tuple, doesn't compile:
+///
+/// ```compile_fail
+/// async fn store(request: laravel::http::Request) -> laravel::Result<()> {
+///     let (name, age): (String, u32) = request.json()?;
+///     Ok(())
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "Laravel can't read `{Self}` from request input",
+    label = "`{Self}` isn't an input type",
+    note = "for a struct, derive `Deserialize` and `Validate`, or use `#[laravel::input]`; for a fieldless enum, derive `Enum`; for a one-field struct such as `struct Email(String)`, derive `Newtype`",
+    note = "request input can't decode into tuples, enums with data, or types such as `Cell`, `Cow`, or `PathBuf`"
+)]
+pub trait FromInput: DeserializeOwned + decoded::Project {}
+
+impl<T: DeserializeOwned + decoded::Project> FromInput for T {}
+
 /// An input type that a request may submit: who may submit it, and the rules to validate it with.
 ///
-/// [`Valid`], [`ValidRequest`], [`Request::validate`], and [`Request::validate_with`] require this
-/// trait. The derive implements it from one of these attributes on the type:
+/// [`Valid`], [`ValidRequest`], and [`Request::validate`] require this trait. The derive implements
+/// it from one of these attributes on the type:
 ///
 /// - `#[validate(anyone)]` lets any request submit the input.
 /// - `#[validate(authenticated)]` lets any logged-in user submit the input. A guest gets the same
@@ -316,8 +575,8 @@ impl Validate for crate::hash::Password {
 ///   [policy](crate::auth::policy) method with the records that the route parameters name.
 ///
 /// [`authorize`](Self::authorize) runs first, and when it returns `false`, the request fails with a
-/// `403`. Then [`rules`](Self::rules) receives the declared rules and returns the rules to validate
-/// with.
+/// `403`. Then the request decodes into `Self`, and [`rules`](Self::rules) receives `&self` and the
+/// declared rules and returns the rules to validate with.
 ///
 /// ```no_run
 /// use laravel::http::Request;
@@ -334,7 +593,7 @@ impl Validate for crate::hash::Password {
 ///         Ok(request.bearer_token().is_some())
 ///     }
 ///
-///     async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
+///     async fn rules(&self, request: &Request, rules: Rules) -> laravel::Result<Rules> {
 ///         let reserved = request.route("team").unwrap_or_default().to_owned();
 ///
 ///         Ok(rules.field("name", [laravel::validation::Rule::not_one_of([reserved])]))
@@ -364,22 +623,24 @@ impl Validate for crate::hash::Password {
     note = "implement `ValidatesRequest` for `{Self}` with `async fn authorize(request: &Request) -> laravel::Result<bool>`, or add `#[validate(authorize(PostPolicy::update))]` to check a policy, or `#[validate(authenticated)]` to let any logged-in user submit it, or `#[validate(anyone)]` to let anyone submit it"
 )]
 pub trait ValidatesRequest: Validate {
-    /// Returns whether the request may submit this input. It runs before validation.
+    /// Returns whether the request may submit this input. It runs before decoding and validation.
     ///
     /// # Errors
     ///
     /// Returns an error when the check can't run, such as when the user can't be loaded.
     fn authorize(request: &Request) -> impl Future<Output = crate::Result<bool>> + Send;
 
-    /// Returns the rules to validate the request with, given the declared rules. The default
-    /// implementation returns the declared rules unchanged.
+    /// Returns the rules to validate the decoded input with, given the declared rules. The default
+    /// implementation returns the declared rules unchanged. Laravel checks the returned rules only
+    /// when every field decoded. When a field fails, `self` holds a stand-in value for it, and
+    /// Laravel uses the returned rules only to keep `Password` fields out of the old input.
     ///
     /// # Errors
     ///
     /// Returns an error when the rules can't be built, such as when a database lookup fails.
-    fn rules(request: &Request, rules: Rules) -> impl Future<Output = crate::Result<Rules>> + Send {
-        let _ = request;
-        async { Ok(rules) }
+    fn rules(&self, request: &Request, rules: Rules) -> impl Future<Output = crate::Result<Rules>> + Send {
+        let _ = (self, request);
+        std::future::ready(Ok(rules))
     }
 }
 
@@ -387,7 +648,7 @@ pub trait ValidatesRequest: Validate {
 ///
 /// A field inside a list uses its submitted keys in its path, such as `users.2.name`. `input` holds
 /// the whole input, so a rule can compare the field with other fields.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Field<'a> {
     /// The field's dotted path, such as `address.city`.
     pub name: &'a str,
@@ -395,6 +656,10 @@ pub struct Field<'a> {
     pub value: Option<&'a InputValue>,
     /// The complete input, including fields outside the current list or map entry.
     pub input: &'a InputObject,
+    /// The live decoded value for this field, or `Decoded::Raw` / `Decoded::Missing` in untyped mode.
+    pub(super) decoded: &'a Decoded<'a>,
+    /// The enclosing decoded struct for sibling lookups, when available.
+    decoded_object: Option<&'a Decoded<'a>>,
     /// The object declaring this rule (same as `input` at the root), so sibling lookups never
     /// split ancestor map keys on `.`.
     object: &'a InputObject,
@@ -402,12 +667,28 @@ pub struct Field<'a> {
     key: Option<&'a str>,
     /// The dotted path of `object`, empty at the root.
     scope: &'a str,
+    /// Path segments of `object`, so confirmation redaction never splits map keys containing `.`.
+    parent_segments: &'a [String],
     rules: &'a Rules,
     presentation: &'a Presentation,
-    request: Option<&'a Request>,
+    pub(super) request: Option<&'a Request>,
     message_override: Option<&'a str>,
     /// Whether the rule being checked is one the field's type implies, as for a `Uuid` field.
     from_type: bool,
+    mode: ValidationMode,
+    is_option: bool,
+    pub(super) confirm: Option<&'a dyn ConfirmOps>,
+    failed_paths: &'a HashMap<String, DecodeFailure>,
+}
+
+impl std::fmt::Debug for Field<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Field")
+            .field("name", &self.name)
+            .field("value", &self.value)
+            .field("input", &self.input)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> Field<'a> {
@@ -478,11 +759,89 @@ impl<'a> Field<'a> {
     }
 
     pub(super) fn confirmation(&self) -> Option<&'a InputValue> {
-        self.key.and_then(|key| self.lookup(&format!("{key}_confirmation")))
+        self.key.and_then(|key| self.get(&format!("{key}_confirmation")))
     }
 
-    fn lookup(&self, name: &str) -> Option<&'a InputValue> {
-        crate::http::input::get_input(self.object, name)
+    pub(super) fn confirmation_segments(&self) -> Option<Vec<String>> {
+        let key = self.key?;
+        let mut segments = self.parent_segments.to_vec();
+        segments.push(format!("{key}_confirmation"));
+        Some(segments)
+    }
+
+    pub(super) fn is_present(&self) -> bool {
+        match self.mode {
+            ValidationMode::Request => self.value.is_some(),
+            ValidationMode::Query => {
+                self.value.is_some() || (!self.decoded.is_missing() && !(self.is_option && self.decoded.is_null()))
+            }
+        }
+    }
+
+    pub(super) fn is_filled(&self) -> bool {
+        if !self.is_present() {
+            return false;
+        }
+        if let Some(raw) = self.value
+            && matches!(self.decoded, Decoded::Struct(_))
+        {
+            return presence::raw_filled(Some(raw));
+        }
+        self.decoded.is_filled()
+    }
+
+    fn other_failed(&self, name: &str) -> bool {
+        let qualified = self.qualify(name);
+        if self.failed_paths.contains_key(&qualified) {
+            return true;
+        }
+        if let Some((submitted_name, _)) = self.rules.resolve_submitted(self.object, name) {
+            let submitted_qualified = self.qualify(&submitted_name);
+            if self.failed_paths.contains_key(&submitted_qualified) {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(super) fn other_decoded(&self, name: &str) -> DecodedRef<'a> {
+        if !self.other_failed(name)
+            && let Some(decoded_obj) = self.decoded_object
+            && let Some((decoded, _, _)) = decoded_obj.get_path(name, self.rules)
+        {
+            return DecodedRef::Borrowed(decoded);
+        }
+        match self.get(name) {
+            Some(raw) => DecodedRef::Owned(Decoded::Raw(raw)),
+            None => DecodedRef::Owned(Decoded::Missing),
+        }
+    }
+
+    pub(super) fn other_is_present(&self, name: &str) -> bool {
+        if self.get(name).is_some() {
+            return true;
+        }
+        if self.mode == ValidationMode::Query
+            && !self.other_failed(name)
+            && let Some(decoded_obj) = self.decoded_object
+            && let Some((decoded, _, is_option)) = decoded_obj.get_path(name, self.rules)
+        {
+            return !decoded.is_missing() && !(is_option && decoded.is_null());
+        }
+        false
+    }
+
+    pub(super) fn other_is_filled(&self, name: &str) -> bool {
+        if !self.other_is_present(name) {
+            return false;
+        }
+        let decoded = self.other_decoded(name);
+        if let Some(raw) = self.get(name)
+            && matches!(&*decoded, Decoded::Struct(_))
+        {
+            return presence::raw_filled(Some(raw));
+        }
+        decoded.is_filled()
     }
 
     fn qualify(&self, name: &str) -> String {
@@ -552,23 +911,23 @@ pub trait ValidationRule: Send + Sync {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Children {
     /// Recursive schema of a `Validate` type (`Address`, `Vec<Line>`, `BTreeMap<String, Vec<Line>>`, etc.).
     Schema(fn() -> Schema),
     /// One-level list or map of typed `Validate` items, from [`Rules::each`].
     EachTyped(fn() -> Schema),
-    /// One-level list or map of leaf value rules, from [`Rules::each_value`].
-    EachValues(Vec<Rule>),
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Definition {
     rules: Vec<Rule>,
     nullable: bool,
     sometimes: bool,
     aliases: Vec<String>,
     children: Option<Children>,
+    each_rules: Option<Vec<Rule>>,
+    list: bool,
     keyed: bool,
     nullable_items: bool,
     presentation: Presentation,
@@ -580,10 +939,14 @@ impl Definition {
         std::iter::once(declared).chain(self.aliases.iter().map(String::as_str))
     }
 
-    /// The first of the declared name and its aliases that `object` has, with its value.
-    fn submitted<'a, 'v>(&'a self, declared: &'a str, object: &'v InputObject) -> Option<(&'a str, &'v InputValue)> {
+    /// The first of the declared name and its aliases that `object` directly contains, with its value.
+    fn submitted_direct<'a, 'v>(
+        &'a self,
+        declared: &'a str,
+        object: &'v InputObject,
+    ) -> Option<(&'a str, &'v InputValue)> {
         self.names(declared)
-            .find_map(|name| crate::http::input::get_input(object, name).map(|value| (name, value)))
+            .find_map(|name| object.get(name).map(|value| (name, value)))
     }
 
     fn has_item_settings(&self) -> bool {
@@ -593,7 +956,7 @@ impl Definition {
     fn resolved_schema(&self) -> Option<Schema> {
         let wrap_collection = |inner: Schema| {
             let inner = if self.nullable_items {
-                Schema::Nullable(Box::new(inner))
+                Schema::nullable(inner)
             } else {
                 inner
             };
@@ -604,20 +967,61 @@ impl Definition {
             }
         };
 
-        match &self.children {
-            None => None,
-            Some(Children::Schema(schema)) => Some(schema()),
-            Some(Children::EachTyped(schema)) => Some(wrap_collection(schema())),
-            Some(Children::EachValues(rules)) => Some(wrap_collection(Schema::Values(rules.clone()))),
-        }
+        let schema = match (&self.children, &self.each_rules) {
+            (None, None) => return None,
+            (None, Some(rules)) => wrap_collection(Schema::Values(rules.clone())),
+            (Some(Children::EachTyped(schema)), None) => wrap_collection(schema()),
+            (Some(Children::EachTyped(schema)), Some(rules)) => {
+                wrap_collection(attach_to_item(schema(), rules.clone()))
+            }
+            (Some(Children::Schema(schema)), None) => schema(),
+            (Some(Children::Schema(schema)), Some(rules)) => attach_item_rules(schema(), rules.clone()),
+        };
+
+        Some(schema)
     }
 
     fn is_collection_schema(&self) -> bool {
-        match &self.children {
-            None => false,
-            Some(Children::EachTyped(_) | Children::EachValues(_)) => true,
-            Some(Children::Schema(schema)) => matches!(schema(), Schema::List(_) | Schema::Map(_)),
+        self.each_rules.is_some()
+            || match &self.children {
+                None => false,
+                Some(Children::EachTyped(_)) => true,
+                Some(Children::Schema(schema)) => schema().is_collection(),
+            }
+    }
+}
+
+fn peel_nullable(mut schema: &Schema) -> &Schema {
+    while let Schema::Nullable(inner) = schema {
+        schema = inner;
+    }
+    schema
+}
+
+fn attach_item_rules(schema: Schema, rules: Vec<Rule>) -> Schema {
+    match schema {
+        Schema::Nullable(inner) => Schema::nullable(attach_item_rules(*inner, rules)),
+        Schema::List(inner) => Schema::List(Box::new(attach_to_item(*inner, rules))),
+        Schema::Map(inner) => Schema::Map(Box::new(attach_to_item(*inner, rules))),
+        other => attach_to_item(other, rules),
+    }
+}
+
+fn attach_to_item(schema: Schema, rules: Vec<Rule>) -> Schema {
+    if rules.is_empty() {
+        return schema;
+    }
+    match schema {
+        Schema::Nullable(inner) => Schema::nullable(attach_to_item(*inner, rules)),
+        Schema::And(mut existing, inner) => {
+            existing.extend(rules);
+            Schema::And(existing, inner)
         }
+        Schema::Values(mut existing) => {
+            existing.extend(rules);
+            Schema::Values(existing)
+        }
+        inner => Schema::And(rules, Box::new(inner)),
     }
 }
 
@@ -832,13 +1236,16 @@ impl Rules {
     /// # }
     /// ```
     #[must_use]
-    pub fn nested<T: Validate>(mut self, name: impl Into<String>) -> Self {
-        self.0.entry(name.into()).or_default().children = Some(Children::Schema(T::__schema));
+    pub fn nested<T: Validate + ?Sized>(mut self, name: impl Into<String>) -> Self {
+        let definition = self.0.entry(name.into()).or_default();
+        definition.children = Some(Children::Schema(T::__schema));
+        definition.each_rules = None;
         self
     }
 
     /// Validates every object in a list with the rules of the item type, `T`. This replaces the
-    /// field's [`nested`](Self::nested) or [`each_value`](Self::each_value) rules.
+    /// field's [`nested`](Self::nested) schema and runs alongside any [`each_value`](Self::each_value)
+    /// rules on the field.
     ///
     /// The item rules are built when validation first needs them, so an input type may contain a
     /// list of itself.
@@ -866,13 +1273,14 @@ impl Rules {
     /// # }
     /// ```
     #[must_use]
-    pub fn each<T: Validate>(mut self, name: impl Into<String>) -> Self {
+    pub fn each<T: Validate + ?Sized>(mut self, name: impl Into<String>) -> Self {
         self.0.entry(name.into()).or_default().children = Some(Children::EachTyped(T::__schema));
         self
     }
 
-    /// Applies rules to every value in a list, in declaration order. This replaces the field's
-    /// [`nested`](Self::nested) or [`each`](Self::each) rules.
+    /// Applies rules to every value in a list, in declaration order. On a typed list or map, these
+    /// rules run before each entry's own [`Validate`] schema; on a non-collection [`nested`](Self::nested)
+    /// field, this replaces the nested schema.
     ///
     /// ```
     /// # async fn example() -> laravel::Result<()> {
@@ -892,7 +1300,21 @@ impl Rules {
     /// ```
     #[must_use]
     pub fn each_value<M>(mut self, name: impl Into<String>, rules: impl IntoRules<M>) -> Self {
-        self.0.entry(name.into()).or_default().children = Some(Children::EachValues(rules.into_rules().collect()));
+        let definition = self.0.entry(name.into()).or_default();
+        if matches!(
+            &definition.children,
+            Some(Children::Schema(schema))
+                if {
+                    let schema = schema();
+                    !schema.is_collection()
+                }
+        ) {
+            definition.children = None;
+        }
+        definition
+            .each_rules
+            .get_or_insert_with(Vec::new)
+            .extend(rules.into_rules());
         self
     }
 
@@ -909,6 +1331,14 @@ impl Rules {
     #[must_use]
     pub fn nullable_items(mut self, name: impl Into<String>) -> Self {
         self.0.entry(name.into()).or_default().nullable_items = true;
+        self
+    }
+
+    /// Marks the field as an indexed list so positional lookups (`items.0`) match `typed::deserialize_seq`.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __list(mut self, name: impl Into<String>) -> Self {
+        self.0.entry(name.into()).or_default().list = true;
         self
     }
 
@@ -932,104 +1362,277 @@ impl Rules {
     /// [`ValidationError::Failed`] with a `500`.
     pub async fn validate(&self, input: &Map<String, Value>) -> Result<(), ValidationError> {
         let input = crate::http::input::from_json_map(input.clone());
-        self.validate_input(&input, None)
+        let empty_failures = HashMap::new();
+        let validation = self
+            .validate_decoded(
+                &Decoded::Missing,
+                &input,
+                &empty_failures,
+                None,
+                ValidationMode::Request,
+            )
             .await
-            .map_err(ValidationError::Failed)?
-            .finish(Ok(()))
-            .map_err(ValidationError::Invalid)
+            .map_err(ValidationError::Failed)?;
+        if validation.errors.is_empty() {
+            Ok(())
+        } else {
+            Err(ValidationError::Invalid(validation.errors))
+        }
     }
 
-    pub(crate) async fn validate_input(
+    pub(crate) async fn validate_decoded(
         &self,
+        decoded: &Decoded<'_>,
         input: &InputObject,
+        failed_paths: &HashMap<String, DecodeFailure>,
         request: Option<&Request>,
+        mode: ValidationMode,
     ) -> crate::Result<Validation> {
         let mut validation = Validation::default();
-        self.validate_object(input, "", input, request, &mut validation).await?;
+        let ctx = ValidateContext {
+            input,
+            failed_paths,
+            request,
+            mode,
+        };
+        let root_struct = matches!(decoded, Decoded::Struct(_)).then_some(decoded);
+        self.validate_decoded_object(root_struct, input, "", &[], &ctx, &mut validation)
+            .await?;
         Ok(validation)
     }
 
-    async fn validate_object(
-        &self,
-        object: &InputObject,
-        prefix: &str,
-        input: &InputObject,
-        request: Option<&Request>,
-        validation: &mut Validation,
-    ) -> crate::Result<()> {
-        for (declared_name, definition) in &self.0 {
-            if validation.errors.is_full() {
-                return Ok(());
-            }
-            if definition.has_item_settings() && !definition.is_collection_schema() {
-                return Err(crate::error::fail(format!(
-                    "the `{declared_name}` field has list entry settings but no `each` or `each_value` rules"
-                )));
-            }
+    pub(crate) fn has_confirmed(&self) -> bool {
+        let mut visited = HashSet::new();
+        self.has_confirmed_inner(&mut visited)
+    }
 
-            let (name, value) = definition
-                .submitted(declared_name, object)
-                .map_or((declared_name.as_str(), None), |(name, value)| (name, Some(value)));
-            let path = child_path(prefix, name);
-            if name != declared_name {
-                validation
-                    .submitted_paths
-                    .insert(child_path(prefix, declared_name), path.clone());
+    fn has_confirmed_inner(&self, visited: &mut HashSet<usize>) -> bool {
+        for definition in self.0.values() {
+            if definition.rules.iter().any(Rule::is_confirmed)
+                || definition
+                    .each_rules
+                    .as_ref()
+                    .is_some_and(|rules| rules.iter().any(Rule::is_confirmed))
+            {
+                return true;
             }
-            validation.remember_presentation(&path, &definition.presentation);
+            if let Some(Children::Schema(f) | Children::EachTyped(f)) = &definition.children
+                && visited.insert(*f as usize)
+                && f().has_confirmed_inner(visited)
+            {
+                return true;
+            }
+        }
+        false
+    }
 
-            let field = Field {
-                name: &path,
-                value,
-                input,
-                object,
-                key: Some(name),
-                scope: prefix,
-                rules: self,
-                presentation: &definition.presentation,
-                request,
-                message_override: None,
-                from_type: false,
-            };
-            if value.is_none() && definition.sometimes {
-                continue;
-            }
-            if !validate_rules(&definition.rules, definition.nullable, &field, validation).await? {
-                continue;
-            }
-            let Some(value) = value else { continue };
-            if value.is_null() && definition.nullable {
-                continue;
-            }
+    fn validate_decoded_object<'a>(
+        &'a self,
+        decoded_object: Option<&'a Decoded<'a>>,
+        object: &'a InputObject,
+        prefix: &'a str,
+        parent_segments: &'a [String],
+        ctx: &'a ValidateContext<'a>,
+        validation: &'a mut Validation,
+    ) -> std::pin::Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            for (declared_name, definition) in &self.0 {
+                if validation.errors.is_full() {
+                    return Ok(());
+                }
+                if definition.has_item_settings() && !definition.is_collection_schema() {
+                    return Err(crate::error::fail(format!(
+                        "the `{declared_name}` field has list entry settings but no `each` or `each_value` rules"
+                    )));
+                }
 
-            let Some(schema) = definition.resolved_schema() else {
-                continue;
-            };
-            // A direct `Password` field already ran `Rule::__password()` in `definition.rules`.
-            if matches!(schema, Schema::Password) && definition.rules.iter().any(Rule::is_password) {
-                continue;
-            }
+                let (name, raw_value) = self.submitted_for(declared_name, definition, object);
+                let name = name.as_ref();
+                let path = child_path(prefix, name);
+                let declared_path = child_path(prefix, declared_name);
+                if name != declared_name {
+                    validation.submitted_paths.insert(declared_path.clone(), path.clone());
+                }
+                validation.remember_presentation(&path, &definition.presentation);
 
-            let context = SchemaContext {
-                object,
-                scope: prefix,
-                rules: self,
-                input,
-                request,
-            };
-            schema
-                .validate_value(
-                    value,
+                let (decoded_ref, is_option, confirm) =
+                    lookup_decoded_field(decoded_object, declared_name, self, raw_value);
+
+                let decode_failure = ctx
+                    .failed_paths
+                    .get(&path)
+                    .or_else(|| {
+                        (name != declared_name)
+                            .then(|| ctx.failed_paths.get(&declared_path))
+                            .flatten()
+                    })
+                    .copied();
+
+                match decode_failure {
+                    Some(DecodeFailure::MissingOrNull) => {
+                        let missing_or_null = if raw_value.is_some() {
+                            &NULL_DECODED
+                        } else {
+                            &MISSING_DECODED
+                        };
+                        let field = Field {
+                            name: &path,
+                            value: raw_value,
+                            input: ctx.input,
+                            decoded: missing_or_null,
+                            decoded_object,
+                            object,
+                            key: Some(name),
+                            scope: prefix,
+                            parent_segments,
+                            rules: self,
+                            presentation: &definition.presentation,
+                            request: ctx.request,
+                            message_override: None,
+                            from_type: false,
+                            mode: ctx.mode,
+                            is_option,
+                            confirm: None,
+                            failed_paths: ctx.failed_paths,
+                        };
+                        if definition.sometimes && !field.is_present() {
+                            continue;
+                        }
+                        validate_matching_rules(
+                            &definition.rules,
+                            definition.nullable,
+                            &field,
+                            validation,
+                            Rule::implicit,
+                        )
+                        .await?;
+                        continue;
+                    }
+                    Some(DecodeFailure::TypeMismatch) => {
+                        let raw_decoded = raw_value.map_or(Decoded::Missing, Decoded::Raw);
+                        let field = Field {
+                            name: &path,
+                            value: raw_value,
+                            input: ctx.input,
+                            decoded: &raw_decoded,
+                            decoded_object,
+                            object,
+                            key: Some(name),
+                            scope: prefix,
+                            parent_segments,
+                            rules: self,
+                            presentation: &definition.presentation,
+                            request: ctx.request,
+                            message_override: None,
+                            from_type: false,
+                            mode: ctx.mode,
+                            is_option,
+                            confirm: None,
+                            failed_paths: ctx.failed_paths,
+                        };
+                        validate_matching_rules(
+                            &definition.rules,
+                            definition.nullable,
+                            &field,
+                            validation,
+                            Rule::is_format_or_type_rule,
+                        )
+                        .await?;
+                        continue;
+                    }
+                    None => {}
+                }
+
+                let field = Field {
+                    name: &path,
+                    value: raw_value,
+                    input: ctx.input,
+                    decoded: &decoded_ref,
+                    decoded_object,
+                    object,
+                    key: Some(name),
+                    scope: prefix,
+                    parent_segments,
+                    rules: self,
+                    presentation: &definition.presentation,
+                    request: ctx.request,
+                    message_override: None,
+                    from_type: false,
+                    mode: ctx.mode,
+                    is_option,
+                    confirm,
+                    failed_paths: ctx.failed_paths,
+                };
+                if definition.sometimes && !field.is_present() {
+                    continue;
+                }
+                if !validate_rules(&definition.rules, definition.nullable, &field, validation).await? {
+                    continue;
+                }
+                if !field.is_present() {
+                    continue;
+                }
+                if decoded_ref.is_null() && definition.nullable {
+                    continue;
+                }
+
+                let mut child_segments = parent_segments.to_vec();
+                child_segments.push(name.to_owned());
+
+                // Dotted runtime rules already ran against the resolved child value; don't re-walk
+                // the child struct/container a second time if it's already owned by its parent field.
+                if declared_name.contains('.')
+                    && matches!(
+                        &*decoded_ref,
+                        Decoded::Struct(_) | Decoded::List(_) | Decoded::Set(_) | Decoded::Map(_)
+                    )
+                {
+                    if let Some(each_rules) = definition.each_rules.as_deref() {
+                        validate_decoded_children(
+                            &decoded_ref,
+                            raw_value,
+                            &path,
+                            &child_segments,
+                            &definition.presentation,
+                            &definition.item_presentation,
+                            Some(each_rules),
+                            definition.nullable_items,
+                            None,
+                            object,
+                            prefix,
+                            parent_segments,
+                            self,
+                            decoded_object,
+                            ctx,
+                            validation,
+                        )
+                        .await?;
+                    }
+                    continue;
+                }
+
+                validate_decoded_children(
+                    &decoded_ref,
+                    raw_value,
                     &path,
-                    Some(name),
+                    &child_segments,
                     &definition.presentation,
-                    Some(&definition.item_presentation),
-                    &context,
+                    &definition.item_presentation,
+                    definition.each_rules.as_deref(),
+                    definition.nullable_items,
+                    definition.resolved_schema().as_ref(),
+                    object,
+                    prefix,
+                    parent_segments,
+                    self,
+                    decoded_object,
+                    ctx,
                     validation,
                 )
                 .await?;
-        }
-        Ok(())
+            }
+            Ok(())
+        })
     }
 
     /// The submitted segment paths of the input's [`Password`](crate::hash::Password) fields, at
@@ -1043,41 +1646,133 @@ impl Rules {
 
     fn collect_password_paths(&self, object: &InputObject, segments: &mut Vec<String>, paths: &mut Vec<Vec<String>>) {
         for (declared_name, definition) in &self.0 {
+            let schema = definition.resolved_schema();
             let has_password_rule = definition.rules.iter().any(Rule::is_password);
-            if has_password_rule {
+            if has_password_rule || schema.as_ref().is_some_and(Schema::is_password) {
                 for name in definition.names(declared_name) {
-                    if crate::http::input::get_input(object, name).is_some()
-                        || crate::http::input::get_input(object, &format!("{name}_confirmation")).is_some()
-                    {
-                        let mut path = segments.clone();
-                        push_field_segments(&mut path, name);
-                        paths.push(path);
+                    if name.contains('.') {
+                        for (resolved, _) in self.resolve_all_submitted(object, name, true) {
+                            let mut path = segments.clone();
+                            path.extend(resolved);
+                            paths.push(path);
+                        }
+                    } else {
+                        let confirmation = format!("{name}_confirmation");
+                        if object.contains_key(name) || object.contains_key(&confirmation) {
+                            let mut path = segments.clone();
+                            path.push(name.to_owned());
+                            paths.push(path);
+                        }
                     }
                 }
             }
-            let Some((name, value)) = definition.submitted(declared_name, object) else {
+            let Some(schema) = schema else {
                 continue;
             };
-            let Some(schema) = definition.resolved_schema() else {
-                continue;
-            };
-            if matches!(schema, Schema::Password) && has_password_rule {
+            if matches!(peel_nullable(&schema), Schema::Password) && has_password_rule {
                 continue;
             }
 
-            let saved = segments.len();
-            push_field_segments(segments, name);
-            schema.collect_password_paths(value, segments, paths);
-            segments.truncate(saved);
+            // Recurse into every submitted name and alias so duplicate/aliased keys never leak passwords...
+            let check_confirmation = !schema.is_password() && schema.contains_password();
+            for candidate in definition.names(declared_name) {
+                if candidate.contains('.') {
+                    for (resolved, value) in self.resolve_all_submitted(object, candidate, false) {
+                        let Some(value) = value else {
+                            continue;
+                        };
+                        let saved = segments.len();
+                        segments.extend(resolved);
+                        schema.collect_password_paths(value, segments, paths);
+                        segments.truncate(saved);
+                    }
+                    if check_confirmation {
+                        let confirmation = format!("{candidate}_confirmation");
+                        for (resolved, value) in self.resolve_all_submitted(object, &confirmation, false) {
+                            let Some(value) = value else {
+                                continue;
+                            };
+                            let saved = segments.len();
+                            segments.extend(resolved);
+                            schema.collect_password_paths(value, segments, paths);
+                            segments.truncate(saved);
+                        }
+                    }
+                } else {
+                    if let Some(value) = object.get(candidate) {
+                        let saved = segments.len();
+                        segments.push(candidate.to_owned());
+                        schema.collect_password_paths(value, segments, paths);
+                        segments.truncate(saved);
+                    }
+                    if check_confirmation {
+                        let confirmation = format!("{candidate}_confirmation");
+                        if let Some(value) = object.get(&confirmation) {
+                            let saved = segments.len();
+                            segments.push(confirmation);
+                            schema.collect_password_paths(value, segments, paths);
+                            segments.truncate(saved);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn contains_password_inner(&self, visited: &mut HashSet<usize>) -> bool {
+        for definition in self.0.values() {
+            if definition.rules.iter().any(Rule::is_password)
+                || definition
+                    .each_rules
+                    .as_ref()
+                    .is_some_and(|rules| rules.iter().any(Rule::is_password))
+            {
+                return true;
+            }
+            if let Some(Children::Schema(f) | Children::EachTyped(f)) = &definition.children
+                && visited.insert(*f as usize)
+                && definition
+                    .resolved_schema()
+                    .is_some_and(|schema| schema.contains_password_inner(visited))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn submitted_for<'a, 'v>(
+        &self,
+        declared_name: &'a str,
+        definition: &'a Definition,
+        object: &'v InputObject,
+    ) -> (Cow<'a, str>, Option<&'v InputValue>) {
+        if declared_name.contains('.') {
+            definition
+                .names(declared_name)
+                .find_map(|candidate| self.resolve_submitted(object, candidate))
+                .map_or_else(
+                    || (Cow::Borrowed(declared_name), None),
+                    |(name, value)| (Cow::Owned(name), Some(value)),
+                )
+        } else {
+            definition.submitted_direct(declared_name, object).map_or_else(
+                || (Cow::Borrowed(declared_name), None),
+                |(name, value)| (Cow::Borrowed(name), Some(value)),
+            )
         }
     }
 
     /// Every name of the field that `name` names, by its declared name or an alias.
-    fn names<'a>(&'a self, name: &'a str) -> Vec<&'a str> {
+    pub(super) fn names<'a>(&'a self, name: &'a str) -> Vec<&'a str> {
         self.definition(name).map_or_else(
             || vec![name],
             |(declared, definition)| definition.names(declared).collect(),
         )
+    }
+
+    pub(super) fn primary_name<'a>(&'a self, name: &'a str) -> &'a str {
+        self.definition(name).map_or(name, |(declared, _)| declared.as_str())
     }
 
     fn definition(&self, name: &str) -> Option<(&String, &Definition)> {
@@ -1089,22 +1784,151 @@ impl Rules {
     }
 
     fn submitted_at<'a>(&self, object: &'a InputObject, path: &str) -> Option<&'a InputValue> {
-        if let Some((head, tail)) = path.split_once('.')
-            && let Some((declared, definition)) = self.definition(head)
-        {
-            let (_, value) = definition.submitted(declared, object)?;
-            let schema = definition.resolved_schema();
-            if let Some(rules) = schema.as_ref().and_then(Schema::object_rules) {
-                let InputValue::Object(object) = value else { return None };
-                return rules.submitted_at(object, tail);
-            }
-            return crate::http::input::descend_input(value, tail.split('.'));
+        self.resolve_submitted(object, path).map(|(_, value)| value)
+    }
+
+    /// Resolves `path` through declared objects, lists, and maps one segment at a time, honoring
+    /// serde aliases and never letting a literal dotted key shadow a nested field.
+    fn resolve_submitted<'a>(&self, object: &'a InputObject, path: &str) -> Option<(String, &'a InputValue)> {
+        if let Some((head, tail)) = path.split_once('.') {
+            return match self.definition(head) {
+                Some((declared, definition)) => {
+                    let (head_name, value) = definition.submitted_direct(declared, object)?;
+                    let (tail_path, value) = match definition.resolved_schema() {
+                        Some(schema) => schema.resolve_submitted(value, tail)?,
+                        None if definition.list => {
+                            let (index, rest) = tail
+                                .split_once('.')
+                                .map_or((tail, None), |(index, rest)| (index, Some(rest)));
+                            let (submitted_key, item) = list_item(value, index)?;
+                            match rest {
+                                None => (submitted_key, item),
+                                Some(rest) => (
+                                    format!("{submitted_key}.{rest}"),
+                                    crate::http::input::descend_input(item, rest.split('.'))?,
+                                ),
+                            }
+                        }
+                        None => (
+                            tail.to_owned(),
+                            crate::http::input::descend_input(value, tail.split('.'))?,
+                        ),
+                    };
+                    Some((format!("{head_name}.{tail_path}"), value))
+                }
+                None => {
+                    let value = object.get(head)?;
+                    let value = crate::http::input::descend_input(value, tail.split('.'))?;
+                    Some((path.to_owned(), value))
+                }
+            };
         }
 
         match self.definition(path) {
-            Some((declared, definition)) => definition.submitted(declared, object).map(|(_, value)| value),
-            None => crate::http::input::get_input(object, path),
+            Some((declared, definition)) => definition
+                .submitted_direct(declared, object)
+                .map(|(name, value)| (name.to_owned(), value)),
+            None => object.get(path).map(|value| (path.to_owned(), value)),
         }
+    }
+
+    /// Resolves every submitted path matching `path`, exploring all serde aliases at each segment
+    /// so password redaction cannot miss duplicate or aliased keys.
+    fn resolve_all_submitted<'a>(
+        &self,
+        object: &'a InputObject,
+        path: &str,
+        include_confirmations: bool,
+    ) -> Vec<(Vec<String>, Option<&'a InputValue>)> {
+        let mut results = Vec::new();
+        if let Some((head, tail)) = path.split_once('.') {
+            match self.definition(head) {
+                Some((declared, definition)) => {
+                    let schema = definition.resolved_schema();
+                    for candidate in definition.names(declared) {
+                        let Some(value) = object.get(candidate) else {
+                            continue;
+                        };
+                        match &schema {
+                            Some(schema) => {
+                                for (mut tail_segments, found) in
+                                    schema.resolve_all_submitted(value, tail, include_confirmations)
+                                {
+                                    let mut full = Vec::with_capacity(tail_segments.len() + 1);
+                                    full.push(candidate.to_owned());
+                                    full.append(&mut tail_segments);
+                                    results.push((full, found));
+                                }
+                            }
+                            None if definition.list => {
+                                let (index, rest) = tail
+                                    .split_once('.')
+                                    .map_or((tail, None), |(index, rest)| (index, Some(rest)));
+                                let Some((submitted_key, item)) = list_item(value, index) else {
+                                    continue;
+                                };
+                                match rest {
+                                    None => results.push((vec![candidate.to_owned(), submitted_key], Some(item))),
+                                    Some(rest) => {
+                                        if let Some((mut tail_segments, found)) =
+                                            descend_with_confirmation(item, rest, include_confirmations)
+                                        {
+                                            let mut full = Vec::with_capacity(tail_segments.len() + 2);
+                                            full.push(candidate.to_owned());
+                                            full.push(submitted_key);
+                                            full.append(&mut tail_segments);
+                                            results.push((full, found));
+                                        }
+                                    }
+                                }
+                            }
+                            None => {
+                                if let Some((mut tail_segments, found)) =
+                                    descend_with_confirmation(value, tail, include_confirmations)
+                                {
+                                    let mut full = Vec::with_capacity(tail_segments.len() + 1);
+                                    full.push(candidate.to_owned());
+                                    full.append(&mut tail_segments);
+                                    results.push((full, found));
+                                }
+                            }
+                        }
+                    }
+                }
+                None => {
+                    if let Some(value) = object.get(head)
+                        && let Some((mut tail_segments, found)) =
+                            descend_with_confirmation(value, tail, include_confirmations)
+                    {
+                        let mut full = Vec::with_capacity(tail_segments.len() + 1);
+                        full.push(head.to_owned());
+                        full.append(&mut tail_segments);
+                        results.push((full, found));
+                    }
+                }
+            }
+            return results;
+        }
+
+        match self.definition(path) {
+            Some((declared, definition)) => {
+                for candidate in definition.names(declared) {
+                    if let Some(value) = object.get(candidate) {
+                        results.push((vec![candidate.to_owned()], Some(value)));
+                    } else if include_confirmations && object.contains_key(&format!("{candidate}_confirmation")) {
+                        results.push((vec![candidate.to_owned()], None));
+                    }
+                }
+            }
+            None => {
+                if let Some(value) = object.get(path) {
+                    results.push((vec![path.to_owned()], Some(value)));
+                } else if include_confirmations && object.contains_key(&format!("{path}_confirmation")) {
+                    results.push((vec![path.to_owned()], None));
+                }
+            }
+        }
+        results
     }
 
     fn label_for(&self, path: &str) -> Option<String> {
@@ -1127,76 +1951,495 @@ impl Rules {
     }
 }
 
-struct SchemaContext<'a> {
-    object: &'a InputObject,
-    scope: &'a str,
-    rules: &'a Rules,
+struct ValidateContext<'a> {
     input: &'a InputObject,
+    failed_paths: &'a HashMap<String, DecodeFailure>,
     request: Option<&'a Request>,
+    mode: ValidationMode,
 }
 
-impl<'a> SchemaContext<'a> {
-    fn field(
-        &self,
-        name: &'a str,
-        value: &'a InputValue,
-        key: Option<&'a str>,
-        presentation: &'a Presentation,
-    ) -> Field<'a> {
-        Field {
-            name,
-            value: Some(value),
-            input: self.input,
-            object: self.object,
-            key,
-            scope: self.scope,
-            rules: self.rules,
-            presentation,
-            request: self.request,
-            message_override: None,
-            from_type: false,
+fn lookup_decoded_field<'a>(
+    decoded_object: Option<&'a Decoded<'a>>,
+    declared_name: &str,
+    rules: &Rules,
+    raw_value: Option<&'a InputValue>,
+) -> (DecodedRef<'a>, bool, Option<&'a dyn ConfirmOps>) {
+    if let Some(decoded_obj) = decoded_object {
+        if declared_name.contains('.') {
+            if let Some((decoded, _, is_option)) = decoded_obj.get_path(declared_name, rules) {
+                return (DecodedRef::Borrowed(decoded), is_option, None);
+            }
+        } else if let Decoded::Struct(s) = decoded_obj
+            && let Some(field) = s.fields.get(declared_name)
+        {
+            return (
+                DecodedRef::Borrowed(&field.value),
+                field.is_option,
+                field.confirm.as_deref(),
+            );
         }
     }
+    let fallback = raw_value.map_or(Decoded::Missing, Decoded::Raw);
+    (DecodedRef::Owned(fallback), false, None)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "recursive Decode-First walker carries field context"
+)]
+fn validate_decoded_children<'a>(
+    decoded: &'a Decoded<'a>,
+    raw: Option<&'a InputValue>,
+    path: &'a str,
+    segments: &'a [String],
+    presentation: &'a Presentation,
+    item_presentation: &'a Presentation,
+    each_rules: Option<&'a [Rule]>,
+    nullable_items: bool,
+    fallback_schema: Option<&'a Schema>,
+    parent_object: &'a InputObject,
+    parent_scope: &'a str,
+    parent_segments: &'a [String],
+    parent_rules: &'a Rules,
+    parent_decoded: Option<&'a Decoded<'a>>,
+    ctx: &'a ValidateContext<'a>,
+    validation: &'a mut Validation,
+) -> std::pin::Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>> {
+    Box::pin(async move {
+        match decoded {
+            Decoded::Struct(child_struct) => {
+                let child_rules = (child_struct.rules)();
+                let child_obj = match raw {
+                    Some(InputValue::Object(obj)) => obj,
+                    _ => &EMPTY_OBJECT,
+                };
+                child_rules
+                    .validate_decoded_object(Some(decoded), child_obj, path, segments, ctx, validation)
+                    .await
+            }
+            Decoded::Map(map) => {
+                if map.has_colliding_keys {
+                    if !validation.errors.errors().contains_key(path) {
+                        add_error(
+                            &mut validation.errors,
+                            path,
+                            Message::rule("invalid").render(path, presentation, None),
+                        );
+                    }
+                    return Ok(());
+                }
+                for (entry_key, _, entry_val) in &map.entries {
+                    if validation.errors.is_full() {
+                        return Ok(());
+                    }
+                    let entry_path = child_path(path, entry_key);
+                    validation.remember_presentation(&entry_path, item_presentation);
+                    let entry_raw = match raw {
+                        Some(InputValue::Object(obj)) => obj.get(entry_key),
+                        _ => None,
+                    };
+                    let mut entry_segments = segments.to_vec();
+                    entry_segments.push(entry_key.clone());
+                    validate_decoded_entry(
+                        entry_val,
+                        entry_raw,
+                        &entry_path,
+                        &entry_segments,
+                        each_rules,
+                        nullable_items,
+                        item_presentation,
+                        parent_object,
+                        parent_scope,
+                        parent_segments,
+                        parent_rules,
+                        parent_decoded,
+                        ctx,
+                        validation,
+                    )
+                    .await?;
+                }
+                Ok(())
+            }
+            Decoded::Set(set) => {
+                // A set projects one item per submitted entry in this order (see `project_set`).
+                if let Some(raw_entries) = raw.and_then(sorted_list_entries) {
+                    for (entry_val, (entry_key, entry_raw)) in set.items.iter().zip(raw_entries) {
+                        if validation.errors.is_full() {
+                            return Ok(());
+                        }
+                        let entry_path = child_path(path, &entry_key);
+                        validation.remember_presentation(&entry_path, item_presentation);
+                        let mut entry_segments = segments.to_vec();
+                        entry_segments.push(entry_key);
+                        validate_decoded_entry(
+                            entry_val,
+                            Some(entry_raw),
+                            &entry_path,
+                            &entry_segments,
+                            each_rules,
+                            nullable_items,
+                            item_presentation,
+                            parent_object,
+                            parent_scope,
+                            parent_segments,
+                            parent_rules,
+                            parent_decoded,
+                            ctx,
+                            validation,
+                        )
+                        .await?;
+                    }
+                } else {
+                    for (index, entry_val) in set.items.iter().enumerate() {
+                        if validation.errors.is_full() {
+                            return Ok(());
+                        }
+                        let entry_key = index.to_string();
+                        let entry_path = child_path(path, &entry_key);
+                        validation.remember_presentation(&entry_path, item_presentation);
+                        let mut entry_segments = segments.to_vec();
+                        entry_segments.push(entry_key);
+                        validate_decoded_entry(
+                            entry_val,
+                            None,
+                            &entry_path,
+                            &entry_segments,
+                            each_rules,
+                            nullable_items,
+                            item_presentation,
+                            parent_object,
+                            parent_scope,
+                            parent_segments,
+                            parent_rules,
+                            parent_decoded,
+                            ctx,
+                            validation,
+                        )
+                        .await?;
+                    }
+                }
+                Ok(())
+            }
+            Decoded::List(items) => {
+                if let Some(raw_entries) = raw.and_then(list_entries) {
+                    // Preserve submitted entry order (for sparse objects like `{"7": ..., "2": ...}`),
+                    // pairing each entry with its sorted-index decoded element in `items`...
+                    let mut indexed: Vec<(usize, usize)> = raw_entries
+                        .iter()
+                        .enumerate()
+                        .map(|(submitted_pos, (key, _))| (submitted_pos, key.parse::<usize>().unwrap_or(usize::MAX)))
+                        .collect();
+                    indexed.sort_by_key(|&(_, numeric_key)| numeric_key);
+                    let mut decoded_pos_for_submitted = vec![0usize; raw_entries.len()];
+                    for (decoded_pos, (submitted_pos, _)) in indexed.into_iter().enumerate() {
+                        decoded_pos_for_submitted[submitted_pos] = decoded_pos;
+                    }
+                    for (submitted_pos, (entry_key, entry_raw)) in raw_entries.into_iter().enumerate() {
+                        let Some(entry_val) = items.get(decoded_pos_for_submitted[submitted_pos]) else {
+                            continue;
+                        };
+                        if validation.errors.is_full() {
+                            return Ok(());
+                        }
+                        let entry_path = child_path(path, &entry_key);
+                        validation.remember_presentation(&entry_path, item_presentation);
+                        let mut entry_segments = segments.to_vec();
+                        entry_segments.push(entry_key);
+                        validate_decoded_entry(
+                            entry_val,
+                            Some(entry_raw),
+                            &entry_path,
+                            &entry_segments,
+                            each_rules,
+                            nullable_items,
+                            item_presentation,
+                            parent_object,
+                            parent_scope,
+                            parent_segments,
+                            parent_rules,
+                            parent_decoded,
+                            ctx,
+                            validation,
+                        )
+                        .await?;
+                    }
+                } else {
+                    for (index, entry_val) in items.iter().enumerate() {
+                        if validation.errors.is_full() {
+                            return Ok(());
+                        }
+                        let entry_key = index.to_string();
+                        let entry_path = child_path(path, &entry_key);
+                        validation.remember_presentation(&entry_path, item_presentation);
+                        let mut entry_segments = segments.to_vec();
+                        entry_segments.push(entry_key);
+                        validate_decoded_entry(
+                            entry_val,
+                            None,
+                            &entry_path,
+                            &entry_segments,
+                            each_rules,
+                            nullable_items,
+                            item_presentation,
+                            parent_object,
+                            parent_scope,
+                            parent_segments,
+                            parent_rules,
+                            parent_decoded,
+                            ctx,
+                            validation,
+                        )
+                        .await?;
+                    }
+                }
+                Ok(())
+            }
+            Decoded::Raw(raw_val) => {
+                let Some(schema) = fallback_schema else {
+                    return Ok(());
+                };
+                schema
+                    .validate_raw(
+                        raw_val,
+                        path,
+                        segments,
+                        presentation,
+                        Some(item_presentation),
+                        parent_object,
+                        parent_scope,
+                        parent_segments,
+                        parent_rules,
+                        ctx,
+                        validation,
+                    )
+                    .await
+            }
+            _ => Ok(()),
+        }
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "entry validation forwards parent and presentation context"
+)]
+fn validate_decoded_entry<'a>(
+    entry_val: &'a Decoded<'a>,
+    entry_raw: Option<&'a InputValue>,
+    entry_path: &'a str,
+    entry_segments: &'a [String],
+    each_rules: Option<&'a [Rule]>,
+    nullable_items: bool,
+    item_presentation: &'a Presentation,
+    parent_object: &'a InputObject,
+    parent_scope: &'a str,
+    parent_segments: &'a [String],
+    parent_rules: &'a Rules,
+    parent_decoded: Option<&'a Decoded<'a>>,
+    ctx: &'a ValidateContext<'a>,
+    validation: &'a mut Validation,
+) -> std::pin::Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>> {
+    Box::pin(async move {
+        if let Some(&failure) = ctx.failed_paths.get(entry_path) {
+            if let Some(rules) = each_rules {
+                let (decoded_for_err, filter): (Decoded<'_>, fn(&Rule) -> bool) = match failure {
+                    DecodeFailure::MissingOrNull => (
+                        if entry_raw.is_some() {
+                            Decoded::Null
+                        } else {
+                            Decoded::Missing
+                        },
+                        Rule::implicit,
+                    ),
+                    DecodeFailure::TypeMismatch => (
+                        entry_raw.map_or(Decoded::Missing, Decoded::Raw),
+                        Rule::is_format_or_type_rule,
+                    ),
+                };
+                let item = Field {
+                    name: entry_path,
+                    value: entry_raw,
+                    input: ctx.input,
+                    decoded: &decoded_for_err,
+                    decoded_object: parent_decoded,
+                    object: parent_object,
+                    key: None,
+                    scope: parent_scope,
+                    parent_segments,
+                    rules: parent_rules,
+                    presentation: item_presentation,
+                    request: ctx.request,
+                    message_override: None,
+                    from_type: false,
+                    mode: ctx.mode,
+                    is_option: nullable_items,
+                    confirm: None,
+                    failed_paths: ctx.failed_paths,
+                };
+                validate_matching_rules(rules, nullable_items, &item, validation, filter).await?;
+            }
+            return Ok(());
+        }
+
+        let entry_nullable = nullable_items || entry_val.is_null();
+        if let Some(rules) = each_rules {
+            let item = Field {
+                name: entry_path,
+                value: entry_raw,
+                input: ctx.input,
+                decoded: entry_val,
+                decoded_object: parent_decoded,
+                object: parent_object,
+                key: None,
+                scope: parent_scope,
+                parent_segments,
+                rules: parent_rules,
+                presentation: item_presentation,
+                request: ctx.request,
+                message_override: None,
+                from_type: false,
+                mode: ctx.mode,
+                is_option: entry_nullable,
+                confirm: None,
+                failed_paths: ctx.failed_paths,
+            };
+            if !validate_rules(rules, entry_nullable, &item, validation).await? {
+                return Ok(());
+            }
+        }
+        if entry_val.is_null() && entry_nullable {
+            return Ok(());
+        }
+
+        validate_decoded_children(
+            entry_val,
+            entry_raw,
+            entry_path,
+            entry_segments,
+            item_presentation,
+            &DEFAULT_PRESENTATION,
+            None,
+            false,
+            None,
+            parent_object,
+            parent_scope,
+            parent_segments,
+            parent_rules,
+            parent_decoded,
+            ctx,
+            validation,
+        )
+        .await
+    })
 }
 
 impl Schema {
-    #[expect(clippy::too_many_arguments, reason = "recursive schema walker carries field context")]
-    fn validate_value<'a>(
+    fn is_collection(&self) -> bool {
+        match self {
+            Self::List(_) | Self::Map(_) => true,
+            Self::Nullable(inner) | Self::And(_, inner) => inner.is_collection(),
+            Self::Object(_) | Self::Values(_) | Self::Password => false,
+        }
+    }
+
+    fn is_password(&self) -> bool {
+        match self {
+            Self::Password => true,
+            Self::Nullable(inner) | Self::And(_, inner) => inner.is_password(),
+            Self::Object(_) | Self::List(_) | Self::Map(_) | Self::Values(_) => false,
+        }
+    }
+
+    fn has_confirmed_inner(&self, visited: &mut HashSet<usize>) -> bool {
+        match self {
+            Self::Values(rules) => rules.iter().any(Rule::is_confirmed),
+            Self::And(rules, inner) => rules.iter().any(Rule::is_confirmed) || inner.has_confirmed_inner(visited),
+            Self::Nullable(inner) | Self::List(inner) | Self::Map(inner) => inner.has_confirmed_inner(visited),
+            Self::Object(rules) => rules.has_confirmed_inner(visited),
+            Self::Password => false,
+        }
+    }
+
+    /// Walks an untyped [`InputValue`] against this schema (for standalone `Rules::validate` and
+    /// manual `impl Validate` types that don't project a typed struct).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "standalone raw schema walker mirrors decoded walker"
+    )]
+    fn validate_raw<'a>(
         &'a self,
         value: &'a InputValue,
         path: &'a str,
-        key: Option<&'a str>,
+        segments: &'a [String],
         presentation: &'a Presentation,
         item_presentation: Option<&'a Presentation>,
-        context: &'a SchemaContext<'a>,
+        parent_object: &'a InputObject,
+        parent_scope: &'a str,
+        parent_segments: &'a [String],
+        parent_rules: &'a Rules,
+        ctx: &'a ValidateContext<'a>,
         validation: &'a mut Validation,
     ) -> std::pin::Pin<Box<dyn Future<Output = crate::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             match self {
                 Self::Nullable(inner) => {
+                    let inner = peel_nullable(inner);
                     if value.is_null() {
-                        if let Self::Values(rules) = &**inner {
-                            let item = context.field(path, value, key, presentation);
+                        if let Self::Values(rules) | Self::And(rules, _) = inner {
+                            let decoded = Decoded::Raw(value);
+                            let item = Field {
+                                name: path,
+                                value: Some(value),
+                                input: ctx.input,
+                                decoded: &decoded,
+                                decoded_object: None,
+                                object: parent_object,
+                                key: None,
+                                scope: parent_scope,
+                                parent_segments,
+                                rules: parent_rules,
+                                presentation,
+                                request: ctx.request,
+                                message_override: None,
+                                from_type: false,
+                                mode: ctx.mode,
+                                is_option: true,
+                                confirm: None,
+                                failed_paths: ctx.failed_paths,
+                            };
                             validate_rules(rules, true, &item, validation).await?;
                         }
                         return Ok(());
                     }
                     inner
-                        .validate_value(value, path, key, presentation, item_presentation, context, validation)
+                        .validate_raw(
+                            value,
+                            path,
+                            segments,
+                            presentation,
+                            item_presentation,
+                            parent_object,
+                            parent_scope,
+                            parent_segments,
+                            parent_rules,
+                            ctx,
+                            validation,
+                        )
                         .await
                 }
                 Self::Object(rules) => {
                     match value {
                         InputValue::Object(object) => {
                             rules
-                                .validate_object(object, path, context.input, context.request, validation)
+                                .validate_decoded_object(None, object, path, segments, ctx, validation)
                                 .await?;
                         }
-                        _ => add_error(
+                        _ if !validation.errors.errors().contains_key(path) => add_error(
                             &mut validation.errors,
                             path,
                             shape_message(value).render(path, presentation, None),
                         ),
+                        _ => {}
                     }
                     Ok(())
                 }
@@ -1207,42 +2450,130 @@ impl Schema {
                         _ => None,
                     };
                     let Some(entries) = entries else {
-                        add_error(
-                            &mut validation.errors,
-                            path,
-                            shape_message(value).render(path, presentation, None),
-                        );
+                        if !validation.errors.errors().contains_key(path) {
+                            add_error(
+                                &mut validation.errors,
+                                path,
+                                shape_message(value).render(path, presentation, None),
+                            );
+                        }
                         return Ok(());
                     };
-                    let default = Presentation::default();
-                    let entry_presentation = item_presentation.unwrap_or(&default);
+                    let entry_presentation = item_presentation.unwrap_or(&DEFAULT_PRESENTATION);
                     for (entry_key, entry_value) in entries {
                         if validation.errors.is_full() {
                             return Ok(());
                         }
-                        let entry_path = format!("{path}.{entry_key}");
+                        let entry_path = child_path(path, &entry_key);
                         validation.remember_presentation(&entry_path, entry_presentation);
+                        let mut entry_segments = segments.to_vec();
+                        entry_segments.push(entry_key);
                         inner
-                            .validate_value(
+                            .validate_raw(
                                 entry_value,
                                 &entry_path,
-                                None,
+                                &entry_segments,
                                 entry_presentation,
                                 None,
-                                context,
+                                parent_object,
+                                parent_scope,
+                                parent_segments,
+                                parent_rules,
+                                ctx,
                                 validation,
                             )
                             .await?;
                     }
                     Ok(())
                 }
+                Self::And(rules, inner) => {
+                    let decoded = Decoded::Raw(value);
+                    let item = Field {
+                        name: path,
+                        value: Some(value),
+                        input: ctx.input,
+                        decoded: &decoded,
+                        decoded_object: None,
+                        object: parent_object,
+                        key: None,
+                        scope: parent_scope,
+                        parent_segments,
+                        rules: parent_rules,
+                        presentation,
+                        request: ctx.request,
+                        message_override: None,
+                        from_type: false,
+                        mode: ctx.mode,
+                        is_option: false,
+                        confirm: None,
+                        failed_paths: ctx.failed_paths,
+                    };
+                    if !validate_rules(rules, false, &item, validation).await? {
+                        return Ok(());
+                    }
+                    inner
+                        .validate_raw(
+                            value,
+                            path,
+                            segments,
+                            presentation,
+                            item_presentation,
+                            parent_object,
+                            parent_scope,
+                            parent_segments,
+                            parent_rules,
+                            ctx,
+                            validation,
+                        )
+                        .await
+                }
                 Self::Values(rules) => {
-                    let item = context.field(path, value, key, presentation);
+                    let decoded = Decoded::Raw(value);
+                    let item = Field {
+                        name: path,
+                        value: Some(value),
+                        input: ctx.input,
+                        decoded: &decoded,
+                        decoded_object: None,
+                        object: parent_object,
+                        key: None,
+                        scope: parent_scope,
+                        parent_segments,
+                        rules: parent_rules,
+                        presentation,
+                        request: ctx.request,
+                        message_override: None,
+                        from_type: false,
+                        mode: ctx.mode,
+                        is_option: false,
+                        confirm: None,
+                        failed_paths: ctx.failed_paths,
+                    };
                     validate_rules(rules, false, &item, validation).await?;
                     Ok(())
                 }
                 Self::Password => {
-                    let item = context.field(path, value, key, presentation);
+                    let decoded = Decoded::Raw(value);
+                    let item = Field {
+                        name: path,
+                        value: Some(value),
+                        input: ctx.input,
+                        decoded: &decoded,
+                        decoded_object: None,
+                        object: parent_object,
+                        key: None,
+                        scope: parent_scope,
+                        parent_segments,
+                        rules: parent_rules,
+                        presentation,
+                        request: ctx.request,
+                        message_override: None,
+                        from_type: false,
+                        mode: ctx.mode,
+                        is_option: false,
+                        confirm: None,
+                        failed_paths: ctx.failed_paths,
+                    };
                     validate_rules(&[Rule::__password()], false, &item, validation).await?;
                     Ok(())
                 }
@@ -1251,11 +2582,17 @@ impl Schema {
     }
 
     fn contains_password(&self) -> bool {
+        let mut visited = HashSet::new();
+        self.contains_password_inner(&mut visited)
+    }
+
+    fn contains_password_inner(&self, visited: &mut HashSet<usize>) -> bool {
         match self {
             Self::Password => true,
             Self::Values(rules) => rules.iter().any(Rule::is_password),
-            Self::Nullable(inner) | Self::List(inner) | Self::Map(inner) => inner.contains_password(),
-            Self::Object(_) => false,
+            Self::And(rules, inner) => rules.iter().any(Rule::is_password) || inner.contains_password_inner(visited),
+            Self::Nullable(inner) | Self::List(inner) | Self::Map(inner) => inner.contains_password_inner(visited),
+            Self::Object(rules) => rules.contains_password_inner(visited),
         }
     }
 
@@ -1266,11 +2603,11 @@ impl Schema {
                     inner.collect_password_paths(value, segments, paths);
                 }
             }
-            Self::Object(rules) => {
-                if let InputValue::Object(object) = value {
-                    rules.collect_password_paths(object, segments, paths);
-                }
-            }
+            Self::Object(rules) => match value {
+                InputValue::Object(object) => rules.collect_password_paths(object, segments, paths),
+                _ if self.contains_password() => paths.push(segments.clone()),
+                _ => {}
+            },
             Self::List(inner) | Self::Map(inner) => {
                 let entries = match value {
                     InputValue::Array(items) if matches!(self, Self::List(_)) => Some(array_entries(items)),
@@ -1289,6 +2626,15 @@ impl Schema {
                     None => {}
                 }
             }
+            Self::And(rules, inner) => {
+                let has_password_rule = rules.iter().any(Rule::is_password);
+                if has_password_rule {
+                    paths.push(segments.clone());
+                }
+                if !(matches!(&**inner, Self::Password) && has_password_rule) {
+                    inner.collect_password_paths(value, segments, paths);
+                }
+            }
             Self::Values(rules) => {
                 if rules.iter().any(Rule::is_password) {
                     paths.push(segments.clone());
@@ -1300,23 +2646,142 @@ impl Schema {
         }
     }
 
-    fn object_rules(&self) -> Option<&Rules> {
+    fn resolve_submitted<'a>(&self, value: &'a InputValue, path: &str) -> Option<(String, &'a InputValue)> {
         match self {
-            Self::Object(rules) => Some(rules),
-            Self::Nullable(inner) => inner.object_rules(),
-            _ => None,
+            Self::Nullable(inner) => {
+                if value.is_null() {
+                    return None;
+                }
+                inner.resolve_submitted(value, path)
+            }
+            Self::Object(rules) => {
+                let InputValue::Object(object) = value else { return None };
+                rules.resolve_submitted(object, path)
+            }
+            Self::List(inner) => {
+                let (index, tail) = path
+                    .split_once('.')
+                    .map_or((path, None), |(index, tail)| (index, Some(tail)));
+                let (submitted_key, item) = list_item(value, index)?;
+                match tail {
+                    None => Some((submitted_key, item)),
+                    Some(tail) => {
+                        let (tail_path, value) = inner.resolve_submitted(item, tail)?;
+                        Some((format!("{submitted_key}.{tail_path}"), value))
+                    }
+                }
+            }
+            Self::Map(inner) => {
+                let (key, tail) = path
+                    .split_once('.')
+                    .map_or((path, None), |(key, tail)| (key, Some(tail)));
+                let InputValue::Object(object) = value else { return None };
+                let item = object.get(key)?;
+                match tail {
+                    None => Some((key.to_owned(), item)),
+                    Some(tail) => {
+                        let (tail_path, value) = inner.resolve_submitted(item, tail)?;
+                        Some((format!("{key}.{tail_path}"), value))
+                    }
+                }
+            }
+            Self::And(_, inner) => inner.resolve_submitted(value, path),
+            Self::Values(_) => crate::http::input::descend_input(value, path.split('.')).map(|v| (path.to_owned(), v)),
+            Self::Password => None,
+        }
+    }
+
+    fn resolve_all_submitted<'a>(
+        &self,
+        value: &'a InputValue,
+        path: &str,
+        include_confirmations: bool,
+    ) -> Vec<(Vec<String>, Option<&'a InputValue>)> {
+        match self {
+            Self::Nullable(inner) => {
+                if value.is_null() {
+                    return Vec::new();
+                }
+                inner.resolve_all_submitted(value, path, include_confirmations)
+            }
+            Self::Object(rules) => {
+                let InputValue::Object(object) = value else {
+                    return Vec::new();
+                };
+                rules.resolve_all_submitted(object, path, include_confirmations)
+            }
+            Self::List(inner) => {
+                let (index, tail) = path
+                    .split_once('.')
+                    .map_or((path, None), |(index, tail)| (index, Some(tail)));
+                let Some((submitted_key, item)) = list_item(value, index) else {
+                    return Vec::new();
+                };
+                match tail {
+                    None => vec![(vec![submitted_key], Some(item))],
+                    Some(tail) => inner
+                        .resolve_all_submitted(item, tail, include_confirmations)
+                        .into_iter()
+                        .map(|(mut rest, found)| {
+                            let mut full = Vec::with_capacity(rest.len() + 1);
+                            full.push(submitted_key.clone());
+                            full.append(&mut rest);
+                            (full, found)
+                        })
+                        .collect(),
+                }
+            }
+            Self::Map(inner) => {
+                let (key, tail) = path
+                    .split_once('.')
+                    .map_or((path, None), |(key, tail)| (key, Some(tail)));
+                let InputValue::Object(object) = value else {
+                    return Vec::new();
+                };
+                match tail {
+                    None => {
+                        if let Some(item) = object.get(key) {
+                            vec![(vec![key.to_owned()], Some(item))]
+                        } else if include_confirmations && object.contains_key(&format!("{key}_confirmation")) {
+                            vec![(vec![key.to_owned()], None)]
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    Some(tail) => {
+                        let Some(item) = object.get(key) else {
+                            return Vec::new();
+                        };
+                        inner
+                            .resolve_all_submitted(item, tail, include_confirmations)
+                            .into_iter()
+                            .map(|(mut rest, found)| {
+                                let mut full = Vec::with_capacity(rest.len() + 1);
+                                full.push(key.to_owned());
+                                full.append(&mut rest);
+                                (full, found)
+                            })
+                            .collect()
+                    }
+                }
+            }
+            Self::And(_, inner) => inner.resolve_all_submitted(value, path, include_confirmations),
+            Self::Values(_) => descend_with_confirmation(value, path, include_confirmations)
+                .into_iter()
+                .collect(),
+            Self::Password => Vec::new(),
         }
     }
 
     fn label_for(&self, path: &str, item_label: Option<&str>) -> Option<String> {
         match self {
-            Self::Nullable(inner) => inner.label_for(path, item_label),
+            Self::Nullable(inner) | Self::And(_, inner) => inner.label_for(path, item_label),
             Self::Object(rules) => rules.label_for(path),
             Self::List(inner) => {
                 let (index, child) = path
                     .split_once('.')
                     .map_or((path, None), |(index, child)| (index, Some(child)));
-                if index.parse::<usize>().is_err() {
+                if !is_list_index(index) {
                     return None;
                 }
                 match child {
@@ -1338,17 +2803,26 @@ impl Schema {
     }
 }
 
-fn push_field_segments(segments: &mut Vec<String>, name: &str) {
-    if name.contains('.') {
-        segments.extend(name.split('.').map(str::to_owned));
-    } else {
-        segments.push(name.to_owned());
+fn descend_with_confirmation<'a>(
+    value: &'a InputValue,
+    path: &str,
+    include_confirmations: bool,
+) -> Option<(Vec<String>, Option<&'a InputValue>)> {
+    if let Some(found) = crate::http::input::descend_input(value, path.split('.')) {
+        return Some((path.split('.').map(str::to_owned).collect(), Some(found)));
     }
+    if include_confirmations {
+        let confirmation = format!("{path}_confirmation");
+        if crate::http::input::descend_input(value, confirmation.split('.')).is_some() {
+            return Some((path.split('.').map(str::to_owned).collect(), None));
+        }
+    }
+    None
 }
 
 #[derive(Default)]
 pub(crate) struct Validation {
-    errors: InvalidInput,
+    pub(crate) errors: InvalidInput,
     stopped: Vec<String>,
     presentations: IndexMap<String, Presentation>,
     submitted_paths: IndexMap<String, String>,
@@ -1372,103 +2846,29 @@ impl Validation {
         );
     }
 
-    pub(crate) fn decoding_message(&self, path: &[String], message: &Message) -> String {
-        let path = if path.is_empty() {
-            "input".to_owned()
-        } else {
-            self.submitted_path(&path.join("."))
-        };
-        message.render(
-            &path,
-            self.presentations.get(&path).unwrap_or(&Presentation::default()),
-            None,
-        )
-    }
-
-    /// The decoded input, or the rule errors joined by decoding errors for fields without rule
-    /// errors and outside a field whose rules stopped.
-    pub(crate) fn finish<T>(mut self, decoded: Result<T, InvalidInput>) -> Result<T, InvalidInput> {
-        let mut errors = std::mem::take(&mut self.errors);
-        if let Err(invalid) = &decoded {
-            for (field, messages) in invalid.errors() {
-                if errors.is_full() {
-                    break;
-                }
-                let field = self.submitted_path(field);
-                let has_rule_errors = errors.errors().contains_key(&field);
-                let has_stopped_parent = self
-                    .stopped
-                    .iter()
-                    .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')));
-
-                if has_rule_errors || has_stopped_parent {
-                    continue;
-                }
-                for message in messages {
-                    errors.add(&field, message);
-                }
+    /// Merges decode errors for fields without rule errors and outside stopped parents, formatted
+    /// with the field presentations gathered from the final rules.
+    pub(crate) fn merge_decode_errors(&mut self, errors: Vec<DecodeError>) {
+        for error in errors {
+            if self.errors.is_full() {
+                break;
             }
-        }
-
-        match decoded {
-            Ok(input) if errors.is_empty() => Ok(input),
-            _ => Err(errors),
-        }
-    }
-
-    /// The query input decoded without each lenient top-level field that failed its rules or
-    /// doesn't decode. A failed lenient field is left out under every name `rules` gives it, so
-    /// serde can't read an alias's value in its place. Required (non-lenient) fields keep their
-    /// rule and decoding errors. Fails when so many fields failed that validation stopped before
-    /// checking the rest.
-    pub(crate) fn decode_query<T>(
-        mut self,
-        rules: &Rules,
-        input: &InputObject,
-        lenient: Lenient,
-        decode: impl Fn(&InputObject, &dyn Fn(&[String], &Message) -> String) -> Result<T, InvalidInput>,
-    ) -> Result<T, InvalidInput> {
-        if self.errors.is_full() {
-            return Err(self.errors);
-        }
-
-        let mut input = input.clone();
-        let mut strict_errors = InvalidInput::new();
-        for (path, messages) in self.errors.errors() {
-            let root = path.split('.').next().unwrap_or_default();
-            if lenient.contains(rules, root) {
-                for name in rules.names(root) {
-                    input.shift_remove(name);
-                }
+            let field = if error.path.is_empty() {
+                "input".to_owned()
             } else {
-                for message in messages {
-                    strict_errors.add(path, message);
-                }
-            }
-        }
-        self.errors = strict_errors;
-
-        loop {
-            let decoded = decode(&input, &|path, message| self.decoding_message(path, message));
-            let invalid = match decoded {
-                Ok(decoded) => return self.finish(Ok(decoded)),
-                Err(invalid) => invalid,
+                self.submitted_path(&error.key())
             };
-
-            let mut removed = false;
-            for path in invalid.errors().keys() {
-                let root = path.split('.').next().unwrap_or_default();
-                if lenient.contains(rules, root) {
-                    for name in rules.names(root) {
-                        if input.shift_remove(name).is_some() {
-                            removed = true;
-                        }
-                    }
-                }
+            let has_rule_errors = self.errors.errors().contains_key(&field);
+            let has_stopped_parent = self
+                .stopped
+                .iter()
+                .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')));
+            if has_rule_errors || has_stopped_parent {
+                continue;
             }
-            if !removed {
-                return self.finish(Err(invalid));
-            }
+            let presentation = self.presentations.get(&field).unwrap_or(&DEFAULT_PRESENTATION);
+            let rendered = error.message.render(&field, presentation, None);
+            add_error(&mut self.errors, &field, rendered);
         }
     }
 
@@ -1488,7 +2888,27 @@ impl Validation {
     }
 }
 
-fn child_path(prefix: &str, name: &str) -> String {
+pub(crate) fn strip_failed_lenient<'a>(
+    input: &mut InputObject,
+    rules: &Rules,
+    lenient: Lenient,
+    paths: impl Iterator<Item = &'a str>,
+) -> bool {
+    let mut removed = false;
+    for path in paths {
+        let root = path.split('.').next().unwrap_or_default();
+        if lenient.contains(rules, root) {
+            for name in rules.names(root) {
+                if input.shift_remove(name).is_some() {
+                    removed = true;
+                }
+            }
+        }
+    }
+    removed
+}
+
+pub(super) fn child_path(prefix: &str, name: &str) -> String {
     if prefix.is_empty() {
         name.to_owned()
     } else {
@@ -1496,13 +2916,51 @@ fn child_path(prefix: &str, name: &str) -> String {
     }
 }
 
-/// The entries that a list's item rules check: an array, or an object whose keys are all list
-/// indexes.
+/// Whether `key` is a canonical base-10 non-negative list index (no leading zeros or signs).
+pub(super) fn is_list_index(key: &str) -> bool {
+    match key.as_bytes() {
+        [b'0'] => true,
+        [b'1'..=b'9', rest @ ..] if rest.iter().all(u8::is_ascii_digit) => key.parse::<usize>().is_ok(),
+        _ => false,
+    }
+}
+
+/// Resolves the `index`-th decoded element of a list, matching `typed::deserialize_seq`'s
+/// sorted-index order for sparse numeric objects, returning `(submitted_key, value)`.
+fn list_item<'a>(value: &'a InputValue, index: &str) -> Option<(String, &'a InputValue)> {
+    if !is_list_index(index) {
+        return None;
+    }
+    let position = index.parse::<usize>().ok()?;
+    match value {
+        InputValue::Array(items) => items.get(position).map(|item| (index.to_owned(), item)),
+        InputValue::Object(items) if items.keys().all(|key| is_list_index(key)) => {
+            let mut entries: Vec<_> = items.iter().collect();
+            entries.sort_by_key(|(key, _)| key.parse::<usize>().unwrap_or(usize::MAX));
+            entries.get(position).map(|(key, item)| ((*key).clone(), *item))
+        }
+        _ => None,
+    }
+}
+
+/// The entries that a list's item rules check: an array, or an object whose keys are all canonical
+/// list indexes, in submitted order.
 fn list_entries(value: &InputValue) -> Option<Vec<(String, &InputValue)>> {
     match value {
         InputValue::Array(items) => Some(array_entries(items)),
-        InputValue::Object(items) if items.keys().all(|key| key.parse::<usize>().is_ok()) => {
-            Some(object_entries(items))
+        InputValue::Object(items) if items.keys().all(|key| is_list_index(key)) => Some(object_entries(items)),
+        _ => None,
+    }
+}
+
+/// The entries of a list or tuple sorted in the same numeric index order `typed::deserialize_seq` uses.
+pub(super) fn sorted_list_entries(value: &InputValue) -> Option<Vec<(String, &InputValue)>> {
+    match value {
+        InputValue::Array(items) => Some(array_entries(items)),
+        InputValue::Object(items) if items.keys().all(|key| is_list_index(key)) => {
+            let mut entries: Vec<_> = items.iter().collect();
+            entries.sort_by_key(|(key, _)| key.parse::<usize>().unwrap_or(usize::MAX));
+            Some(entries.into_iter().map(|(key, value)| (key.clone(), value)).collect())
         }
         _ => None,
     }
@@ -1534,12 +2992,25 @@ async fn validate_rules(
     field: &Field<'_>,
     validation: &mut Validation,
 ) -> crate::Result<bool> {
+    validate_matching_rules(rules, nullable, field, validation, |_| true).await
+}
+
+async fn validate_matching_rules(
+    rules: &[Rule],
+    nullable: bool,
+    field: &Field<'_>,
+    validation: &mut Validation,
+    filter: fn(&Rule) -> bool,
+) -> crate::Result<bool> {
     let bail = rules.iter().any(Rule::is_bail);
     for rule in rules {
-        if !rule.implicit() && skips_ordinary_rules(field.value, nullable) {
+        if !filter(rule) {
             continue;
         }
-        // As in Laravel Classic, a field that already failed isn't looked up, so it gets one error...
+        if !rule.implicit() && skips_ordinary_rules(field, nullable) {
+            continue;
+        }
+        // A field that already failed isn't looked up in the database, so it gets one error...
         if rule.queries_database() && validation.errors.errors().contains_key(field.name) {
             continue;
         }
@@ -1558,8 +3029,14 @@ async fn validate_rules(
     Ok(true)
 }
 
-fn skips_ordinary_rules(value: Option<&InputValue>, nullable: bool) -> bool {
-    value.is_none_or(|value| (nullable && value.is_null()) || value.as_str().is_some_and(blank))
+fn skips_ordinary_rules(field: &Field<'_>, nullable: bool) -> bool {
+    if !field.is_present() {
+        return true;
+    }
+    if nullable && field.decoded.is_null() {
+        return true;
+    }
+    field.decoded.as_str().is_some_and(blank)
 }
 
 fn add_error(errors: &mut InvalidInput, path: &str, message: String) {
@@ -1572,7 +3049,7 @@ fn add_error(errors: &mut InvalidInput, path: &str, message: String) {
     }
 }
 
-fn blank(value: &str) -> bool {
+pub(super) fn blank(value: &str) -> bool {
     value.trim_matches([' ', '\t', '\n', '\r', '\0', '\u{b}']).is_empty()
 }
 
@@ -1588,7 +3065,7 @@ pub struct Valid<T: ValidatesRequest>(pub T);
 impl<S, T> FromRequest<S> for Valid<T>
 where
     S: Send + Sync,
-    T: DeserializeOwned + ValidatesRequest,
+    T: DeserializeOwned + ValidatesRequest + Send,
 {
     type Rejection = crate::Error;
 
@@ -1648,7 +3125,7 @@ impl<T: ValidatesRequest> std::ops::Deref for ValidRequest<T> {
 impl<S, T> FromRequest<S> for ValidRequest<T>
 where
     S: Send + Sync,
-    T: DeserializeOwned + ValidatesRequest,
+    T: DeserializeOwned + ValidatesRequest + Send,
 {
     type Rejection = crate::Error;
 

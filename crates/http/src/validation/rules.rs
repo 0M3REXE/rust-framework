@@ -314,21 +314,26 @@ impl Rule {
         Self::new(Kind::NotOneOf(values.into_iter().map(Into::into).collect()))
     }
 
-    /// Requires the same submitted value in `<name>_confirmation`, such as `password_confirmation`
-    /// for `password`. The values compare without converting types.
+    /// Requires the same value in `<name>_confirmation`, such as `password_confirmation` for
+    /// `password`. The confirmation decodes as the field's type, and the values compare as for
+    /// [`Rule::same`].
     #[must_use]
     pub const fn confirmed() -> Self {
         Self::new(Kind::Confirmed)
     }
 
-    /// Requires the same submitted value as another field, compared without converting types, so
-    /// `1` and `"1"` differ. A missing field counts as null.
+    /// Requires the same value as another field. A missing field counts as null.
+    ///
+    /// Typed fields compare their decoded values, so `1` and `"1"` match on two `u32` fields.
+    /// Untyped JSON values keep their types, so they differ on two `serde_json::Value` fields. A
+    /// field of your own type needs `PartialEq`, `Eq`, and `Hash`; without them, validation fails
+    /// with an error that names the type.
     pub fn same(field: impl Into<String>) -> Self {
         Self::new(Kind::Same(field.into()))
     }
 
-    /// Requires a different submitted value from another field. The rule passes when the other
-    /// field is missing.
+    /// Requires a different value from another field, compared as for [`Rule::same`]. The rule
+    /// passes when the other field is missing.
     pub fn different(field: impl Into<String>) -> Self {
         Self::new(Kind::Different(field.into()))
     }
@@ -971,8 +976,7 @@ impl Rule {
     /// Requires the logged-in user's password, such as on a form that changes it. Guests fail.
     ///
     /// The rule checks the session guard's user, so it reads the request. Validate input with this
-    /// rule through [`Valid`](super::Valid), [`Request::validate`](crate::http::Request::validate),
-    /// or [`Request::validate_with`](crate::http::Request::validate_with).
+    /// rule through [`Valid`](super::Valid) or [`Request::validate`](crate::http::Request::validate).
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -1226,9 +1230,13 @@ impl Rule {
         Self::new(Kind::MaxItems(max))
     }
 
-    /// Requires the values of a submitted array or object to differ from each other. The comparison
-    /// is case-sensitive and keeps JSON types, so `1`, `1.0`, and `"1"` are all different. Any other
-    /// value fails with the `array` message.
+    /// Requires the values of a submitted array or object to differ from each other. Any other value
+    /// fails with the `array` message.
+    ///
+    /// Typed items compare their decoded values, so `1` and `"1"` are the same item in a `Vec<u64>`.
+    /// Untyped JSON values keep their types, so `1`, `1.0`, and `"1"` all differ in a
+    /// `serde_json::Value`. Text compares case-sensitively. Items of your own type need `PartialEq`,
+    /// `Eq`, and `Hash`; without them, validation fails with an error that names the type.
     #[must_use]
     pub const fn distinct() -> Self {
         Self::new(Kind::Distinct)
@@ -1236,9 +1244,10 @@ impl Rule {
 
     /// Requires a submitted array or object to contain every one of these values.
     ///
-    /// The comparison is case-sensitive and keeps JSON types, so `1`, `1.0`, and `"1"` are all
-    /// different. Objects compare without regard to key order. A value listed twice needs only one
-    /// match. An empty list accepts any array or object.
+    /// The values compare as for [`Rule::distinct`]: typed items by their decoded values, untyped
+    /// JSON values with their types, and text case-sensitively. Objects compare without regard to
+    /// key order. A value listed twice needs only one match. An empty list accepts any array or
+    /// object.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
@@ -1369,6 +1378,10 @@ impl Rule {
         matches!(self.kind, Kind::Bail)
     }
 
+    pub(super) const fn is_confirmed(&self) -> bool {
+        matches!(self.kind, Kind::Confirmed)
+    }
+
     /// Whether this rule marks the field's input as a password, so `Debug` redacts it and a
     /// redirect doesn't flash it as old input.
     pub(super) const fn is_password(&self) -> bool {
@@ -1376,6 +1389,12 @@ impl Rule {
             self.kind,
             Kind::Password | Kind::StrongPassword(_) | Kind::CurrentPassword
         )
+    }
+
+    /// Whether this rule checks a type or format prerequisite (used to produce format-specific
+    /// messages such as `uuid`, `ip`, `date`, or `image` when decoding fails on that field).
+    pub(super) fn is_format_or_type_rule(&self) -> bool {
+        self.kind.is_format_or_type_rule()
     }
 
     /// The messages of the field's failures: one for most rules, and one per missed requirement for
@@ -1474,10 +1493,32 @@ impl From<regex::Regex> for Rule {
 }
 
 impl Kind {
+    fn is_format_or_type_rule(&self) -> bool {
+        match self {
+            Self::FromType(inner) => inner.is_format_or_type_rule(),
+            Self::String
+            | Self::StringType
+            | Self::Password
+            | Self::Uuid(_)
+            | Self::Ulid
+            | Self::Ip
+            | Self::Ipv4
+            | Self::Ipv6
+            | Self::Date
+            | Self::DateTime
+            | Self::List
+            | Self::File
+            | Self::Image
+            | Self::Mimes(_)
+            | Self::Extensions(_) => true,
+            _ => false,
+        }
+    }
+
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
         use super::presence::{
-            accepted, all_empty, all_filled, all_present, any_empty, any_filled, any_present, declined, empty, filled,
-            missing, present,
+            accepted, all_empty, all_filled, all_present, any_empty, any_filled, any_present, declined,
+            decoded_accepted, decoded_declined, empty, filled, missing, present,
         };
         use super::{collections, dates, files, numeric, presence, text};
         let failure = match self {
@@ -1518,16 +1559,16 @@ impl Kind {
                 presence::unless_equals(field, "prohibited_unless", "values", other, value, empty)
             }
             Self::RequiredIfAccepted(other) => {
-                presence::when_other(field, "required_if_accepted", other, accepted, filled)
+                presence::when_other(field, "required_if_accepted", other, decoded_accepted, filled)
             }
             Self::RequiredIfDeclined(other) => {
-                presence::when_other(field, "required_if_declined", other, declined, filled)
+                presence::when_other(field, "required_if_declined", other, decoded_declined, filled)
             }
             Self::ProhibitedIfAccepted(other) => {
-                presence::when_other(field, "prohibited_if_accepted", other, accepted, empty)
+                presence::when_other(field, "prohibited_if_accepted", other, decoded_accepted, empty)
             }
             Self::ProhibitedIfDeclined(other) => {
-                presence::when_other(field, "prohibited_if_declined", other, declined, empty)
+                presence::when_other(field, "prohibited_if_declined", other, decoded_declined, empty)
             }
             Self::RequiredWith(others) => presence::with_others(field, "required_with", others, any_filled, filled),
             Self::RequiredWithAll(others) => {
@@ -1548,7 +1589,7 @@ impl Kind {
                 presence::with_others(field, "missing_with_all", others, all_present, missing)
             }
 
-            Self::String => (!field.value.is_some_and(InputValue::is_string)).then(|| Message::rule("string")),
+            Self::String => (!field.decoded.is_string_like()).then(|| Message::rule("string")),
             Self::StringType => text::string_type(field).map(Message::implied_by_type),
             Self::Password => text::string_type(field)
                 .or_else(|| text::password(field))

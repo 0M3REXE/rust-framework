@@ -200,12 +200,12 @@ To learn more about setting and deleting cookies, check out the cookies guide's 
 <a name="retrieving-input"></a>
 ### Retrieving input
 
-A request's body input comes from a JSON object, a URL-encoded form, or a `multipart/form-data` body. You read body input by defining a struct for the fields you expect, so your handler only sees what it asks for and query string parameters can't bleed into form or JSON bodies. When those fields need validation rules such as a maximum length, use [`Valid<T>`](#typed-validated-input). When you don't need validation rules, deserialize the body directly with `parse`:
+To read input from a submitted form or JSON request body, define a struct for the fields your handler expects. Defining a struct keeps your handler focused on the fields it asks for and prevents query string parameters from bleeding into form or JSON payloads. When those fields need validation rules such as a maximum length, use [`Valid<T>`](#typed-validated-input). When you don't need validation rules, mark the struct with `#[laravel::input]` and deserialize the body directly with `parse`:
 
 ```rust
 use laravel::prelude::*;
 
-#[derive(Deserialize)]
+#[laravel::input]
 pub struct NewUser {
     name: String,
     email: String,
@@ -222,7 +222,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 }
 ```
 
-`parse` reads form text as whatever type the field asks for. For example, `age=42` becomes a `u32`. A checked checkbox usually sends a value such as `"on"`, and an unchecked checkbox sends nothing at all, so give a checkbox's `bool` field `#[serde(default)]`, and `on` becomes `true`. A field the client may leave out is an `Option`, which is `None` when the field is missing or `null`.
+When reading HTML form submissions, `parse` automatically converts text fields into the types on your struct, such as turning `age=42` into a `u32` or a checked checkbox's `"on"` value into `true`. Because browsers omit unchecked checkboxes from form submissions, mark checkbox `bool` fields with `#[serde(default)]` so they default to `false`. For optional fields that may be omitted or `null`, wrap the field's type in `Option`.
 
 Nested form fields deserialize into nested structs and lists, as JSON objects and arrays do. So `address[city]` fills the `city` field of an `address` struct, and `items[0][sku]` fills the `sku` of the first item in an `items` list.
 
@@ -239,7 +239,7 @@ A search or listing page usually reads its filters from the query string, such a
 use laravel::prelude::*;
 use laravel::time::civil::Date;
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Active,
@@ -269,19 +269,19 @@ pub async fn index(Query(filters): Query<ProductFilters>) -> String {
 
 `#[laravel::query]` is lenient for every field with a fallback (`Option<T>`, `#[default]`, or `#[default = value]`). When a user submits a blank search form (`?q=&page=`) or opens a stale bookmark (`?status=deleted&page=abc`), Laravel drops the bad parameter and uses `None` or the field's default instead of failing the page. You may also attach `#[validate(..)]` rules, such as `#[validate(min_value(1))]` above, so `?page=0` falls back to `1`.
 
-A field without `Option` or `#[default]` is required (for example, `code: String` on an OAuth callback). If a required parameter is missing, blank, or invalid, Laravel fails with a `400 Bad Request` error wrapping [`InvalidInput`](errors.md#invalid-input): API clients receive a `400` JSON response that lists each field's errors, and browsers receive a `400` error page rather than a redirect.
+A field without `Option` or `#[default]` is required, such as `code: String` on an OAuth callback. If a required parameter is missing, blank, or invalid, Laravel returns `400 Bad Request` with an [`InvalidInput`](errors.md#invalid-input) error. On a route in the `web` group, a browser receives an HTML error page rather than a redirect. Requests that expect JSON and all requests to routes in the `api` group receive a JSON response that lists each field's errors.
 
 Because `Query<T>` doesn't read the request body, it may appear in any position in your handler's arguments, including before `Valid<T>` or `Request`. When your handler already takes `Request`, you may also call `request.query::<ProductFilters>().await?` directly.
 
 <a name="the-raw-body-and-json"></a>
 ### The raw body and JSON
 
-`Valid<T>` and `request.parse()` only read named fields, so they can't read a JSON body whose top level is an array or a single value, such as `[{"sku": "A"}]`. To deserialize the JSON body directly into any type, use `request.json()` instead:
+`Valid<T>` and `request.parse()` only read named fields, so they can't read a JSON body whose top level is an array or a single value, such as `[{"sku": "A"}]`. To deserialize the JSON body directly into a list or a single value, use `request.json()` instead:
 
 ```rust
 use laravel::prelude::*;
 
-#[derive(Deserialize)]
+#[laravel::input]
 pub struct Item {
     sku: String,
     quantity: u32,
@@ -462,9 +462,8 @@ Your handler only runs when the input fits the struct and passes its rules. Othe
 
 ```rust
 use laravel::http::{Next, Request, Response, middleware};
-use serde::Deserialize;
 
-#[derive(Deserialize)]
+#[laravel::input]
 struct LoginAttempt {
     email: Option<String>,
 }
