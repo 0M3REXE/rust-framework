@@ -251,10 +251,41 @@ The JSON response has a `message` with the first error and a count of the rest, 
 <a name="errors-and-old-input"></a>
 ## Displaying errors and old input
 
-> [!NOTE]
-> If your application uses [Inertia](inertia.md#validation-errors), your pages receive each field's first error in the `errors` prop, where Inertia's form helpers read them.
+When validation fails on a web route, Laravel redirects the user back with the validation errors so your page can display them next to each field or in a summary above the form.
 
-When a form fails validation and Laravel redirects the user back, the errors and the user's input are in the session for the next request. So your form's template can show each field's error next to the field, and fill the field back in with what the user typed. Use `error` to read a field's first error, and `old` to read the value the user submitted. `old` takes a default value as its second argument, for when the user sees the form for the first time:
+#### Inertia
+
+If your application uses [Inertia](inertia.md#validation-errors), Laravel populates the page's `errors` prop automatically while keeping the user's input intact. Inertia's `<Form>` component exposes `errors` through its render prop, so you can show an individual field's message or loop through every error on the form:
+
+```tsx
+import { Form } from "@inertiajs/react";
+
+export default function CreatePost() {
+    return (
+        <Form action="/posts" method="post">
+            {({ errors }) => (
+                <>
+                    {Object.keys(errors).length > 0 && (
+                        <ul className="errors">
+                            {Object.entries(errors).map(([field, message]) => (
+                                <li key={field}>{message}</li>
+                            ))}
+                        </ul>
+                    )}
+
+                    <label htmlFor="title">Title</label>
+                    <input id="title" name="title" />
+                    {errors.title && <p className="error">{errors.title}</p>}
+                </>
+            )}
+        </Form>
+    );
+}
+```
+
+#### MiniJinja
+
+When rendering server-side templates with MiniJinja, Laravel flashes the errors and the submitted input to the session for the next request. Use `error` to read a field's first error and `old` to fill the field back in with what the user typed, passing a default value as the second argument for the initial render:
 
 ```html
 <!-- resources/views/posts/create.html -->
@@ -267,7 +298,7 @@ When a form fails validation and Laravel redirects the user back, the errors and
 {% endif %}
 ```
 
-Your views also receive every error in an `errors` map, keyed by field, so `errors.title` holds all of the title's messages. For example, to list every message above the form, loop over the map:
+Your views also receive every error in an `errors` map, keyed by field, so `errors.title` holds all of the title's messages. To list every message above the form, loop over the map:
 
 ```html
 {% if errors %}
@@ -305,7 +336,39 @@ pub struct Login {
 }
 ```
 
-In your template, pass the form's name to `error` to read that form's messages. The `errors` map only holds the errors of forms without a name:
+#### Inertia
+
+Inertia pages receive a named form's errors under its name, such as `errors.login.email`. Pass `errorBag` to `<Form>` so its `errors` render prop is scoped to that form automatically:
+
+```tsx
+import { Form } from "@inertiajs/react";
+
+export default function LoginForm() {
+    return (
+        <Form action="/login" method="post" errorBag="login">
+            {({ errors }) => (
+                <>
+                    {Object.keys(errors).length > 0 && (
+                        <ul className="errors">
+                            {Object.entries(errors).map(([field, message]) => (
+                                <li key={field}>{message}</li>
+                            ))}
+                        </ul>
+                    )}
+
+                    <label htmlFor="email">Email</label>
+                    <input id="email" name="email" type="email" />
+                    {errors.email && <p className="error">{errors.email}</p>}
+                </>
+            )}
+        </Form>
+    );
+}
+```
+
+#### MiniJinja
+
+In a MiniJinja template, pass the form's name to `error` to read that form's messages. The `errors` map only holds the errors of forms without a name:
 
 ```html
 {% if error("email", form="login") %}
@@ -327,9 +390,9 @@ Every named form's errors are also in `form_errors`, keyed by form name. Use `fo
 {% endif %}
 ```
 
-Inertia pages receive a named form's errors under its name, such as `errors.login.email`.
+#### Scoping handler errors
 
-Errors that your handler returns after validation, such as with [`invalid!`](#adding-errors-after-validation), are automatically scoped to the same named form. For example, because this handler accepts `Valid<Login>`, when `auth.attempt` rejects invalid credentials, the error appears under `error("email", form="login")` in templates and `errors.login.email` in Inertia pages:
+Errors that your handler returns after validation, such as with [`invalid!`](#adding-errors-after-validation), are automatically scoped to the same named form. For example, because this handler accepts `Valid<Login>`, when `auth.attempt` rejects invalid credentials, the error appears under `errors.login.email` in Inertia pages and `error("email", form="login")` in MiniJinja templates:
 
 ```rust
 use laravel::auth::Auth;
