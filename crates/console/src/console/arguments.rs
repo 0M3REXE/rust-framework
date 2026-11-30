@@ -113,7 +113,7 @@ pub(super) fn validate_global_options(command: &clap::Command) -> Result<(), Str
     for argument in command.get_arguments() {
         if is_reserved_option(argument) {
             return Err(format!(
-                "command `{}` defines argument `{}`, which conflicts with the console's reserved quiet, verbose or no-interaction options; remove it and use `Console::verbosity()` or `Console::is_interactive()` instead",
+                "command `{}` defines argument `{}`, which conflicts with the console's reserved quiet, verbose, or no-interaction options; remove it and use `Console::verbosity()` or `Console::is_interactive()` instead",
                 command.get_name(),
                 argument.get_id(),
             ));

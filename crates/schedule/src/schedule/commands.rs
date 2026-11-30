@@ -43,7 +43,7 @@ const INTERRUPT_POLL: Duration = Duration::from_secs(1);
 /// How long the signal stays in the cache, well past the end of every run it interrupts.
 const INTERRUPT_KEPT_FOR: Duration = Duration::from_secs(60 * 60);
 
-/// Stop the sub-minute repeats of the `schedule:run` commands in progress.
+/// Interrupt the current scheduler run.
 #[derive(clap::Parser)]
 #[command(name = "schedule:interrupt")]
 struct Interrupt;
@@ -445,6 +445,21 @@ struct List {
 impl List {
     async fn handle(self, schedule: Inject<Schedule>, console: &mut Console) -> Result<()> {
         let now = crate::now().timestamp();
+        let locks = schedule
+            .tasks
+            .iter()
+            .any(|task| task.on_one_runner || task.overlap_expiration.is_some());
+        if locks {
+            let cache = &crate::config().cache;
+            let name = schedule.cache_store.as_deref().unwrap_or(&cache.default);
+            if matches!(cache.stores.get(name), Some(StoreConfig::Memory)) {
+                console.warn(format!(
+                    "Cache store `{name}` keeps its locks in one process, so `without_overlapping` and \
+                     `on_one_runner` can't see the other runs of the scheduler. Set `CACHE_STORE=database`, or call \
+                     `use_cache` with a shared store."
+                ));
+            }
+        }
         let mut locked = Vec::with_capacity(schedule.tasks.len());
         for task in &schedule.tasks {
             locked.push(match task.overlap_lock(schedule.cache_store.as_deref())? {

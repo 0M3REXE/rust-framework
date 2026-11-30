@@ -600,14 +600,15 @@ impl Repository {
         Ok(value)
     }
 
-    /// Remove expired values and locks from the store now. The database store also prunes in
+    /// Remove expired values and locks from the store now, and return whether the store prunes
+    /// entries itself rather than expiring them automatically. The database store also prunes in
     /// the background, at most once per its `prune_every` interval. The memory store removes
     /// expired values as it writes new ones.
     ///
     /// # Errors
     ///
     /// Fails when the store can't be written.
-    pub async fn prune(&self) -> Result<()> {
+    pub async fn prune(&self) -> Result<bool> {
         self.store.prune().await
     }
 

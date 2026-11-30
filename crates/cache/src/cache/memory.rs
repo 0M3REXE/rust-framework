@@ -190,13 +190,13 @@ impl Store for MemoryStore {
         Ok(())
     }
 
-    async fn prune(&self) -> Result<()> {
+    async fn prune(&self) -> Result<bool> {
         let now = crate::clock::system_now();
         let mut entries = self.entries();
         entries.values.retain(|_, entry| entry.is_live(now));
         entries.locks.retain(|_, lock| lock.is_live(now));
 
-        Ok(())
+        Ok(true)
     }
 
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {

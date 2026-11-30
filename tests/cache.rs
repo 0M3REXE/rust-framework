@@ -985,7 +985,7 @@ async fn cache_prune_runs_on_any_store() -> laravel::Result<()> {
     assert_eq!(pruned.output(), "");
     assert_eq!(
         pruned.error_output(),
-        "Expired entries pruned from cache store `discard`.\n"
+        "Cache store `discard` expires its entries itself, so there's nothing to prune.\n"
     );
     assert_eq!(app.scope(async || cache::get::<i64>("kept").await).await?, Some(1));
     Ok(())

@@ -83,6 +83,12 @@ struct RouteList {
     /// Only include URIs containing this text.
     #[arg(long, value_name = "TEXT")]
     path: Option<String>,
+    /// Only include routes that answer this method.
+    #[arg(long, value_name = "METHOD")]
+    method: Option<String>,
+    /// Show each route's middleware under its handler, as `-v` does.
+    #[arg(long)]
+    middleware: bool,
 }
 
 #[crate::console::command]
@@ -97,6 +103,13 @@ impl RouteList {
                     .is_none_or(|handler| route.handler.contains(handler.as_str()))
             })
             .filter(|route| self.path.as_ref().is_none_or(|path| route.uri.contains(path.as_str())))
+            .filter(|route| {
+                self.method.as_ref().is_none_or(|method| {
+                    route.methods.iter().any(|candidate| {
+                        candidate.eq_ignore_ascii_case("ANY") || candidate.eq_ignore_ascii_case(method)
+                    })
+                })
+            })
             .collect();
 
         if self.json {
@@ -109,7 +122,7 @@ impl RouteList {
             return Ok(());
         }
 
-        let (headers, rows) = route_rows(&routes, console);
+        let (headers, rows) = route_rows(&routes, self.middleware || console.is_verbose(), console);
         console.listing(headers, rows);
 
         Ok(())
@@ -222,7 +235,7 @@ fn with_key(contents: &str, key: &str, force: bool) -> Result<String, String> {
 
     if dotenv::value(&vars, "APP_KEY").is_some_and(|current| !current.is_empty()) && !force {
         return Err(
-            "an application key is already set; use `--force` to replace it, which makes existing encrypted data unreadable"
+            "an application key is already set; pass `--force` to replace it, which signs out every visitor and makes existing encrypted data unreadable unless the old key is in `APP_PREVIOUS_KEYS`"
                 .to_owned(),
         );
     }
@@ -252,7 +265,7 @@ fn with_key(contents: &str, key: &str, force: bool) -> Result<String, String> {
     }
 }
 
-fn route_rows(routes: &[&RouteInfo], console: &Console) -> (Vec<&'static str>, Vec<Vec<Cell>>) {
+fn route_rows(routes: &[&RouteInfo], with_middleware: bool, console: &Console) -> (Vec<&'static str>, Vec<Vec<Cell>>) {
     let domains = routes.iter().any(|route| route.domain.is_some());
     let full_paths = console.verbosity() >= Verbosity::VeryVerbose;
     let handlers: Vec<_> = routes.iter().map(|route| route.handler.as_str()).collect();
@@ -271,7 +284,7 @@ fn route_rows(routes: &[&RouteInfo], console: &Console) -> (Vec<&'static str>, V
             } else {
                 handler_label(&route.handler, &handlers)
             };
-            if console.is_verbose() {
+            if with_middleware {
                 for middleware in &route.middleware {
                     handler.push_str("\n⇂ ");
                     handler.push_str(if full_paths {

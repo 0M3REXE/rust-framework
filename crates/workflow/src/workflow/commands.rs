@@ -66,7 +66,7 @@ const fn entry_tone(status: EntryStatus) -> Tone {
 /// Which runs `workflow:list` and `workflow:cancel` select.
 #[derive(clap::Args)]
 struct Select {
-    /// Only runs with this status: pending, running, waiting, completed, failed or cancelled.
+    /// Only runs with this status: pending, running, waiting, completed, failed, or cancelled.
     #[arg(long, value_name = "STATUS", value_parser = parse_status)]
     status: Option<Status>,
     /// Only runs of the workflow with this registered name.
@@ -97,7 +97,7 @@ impl Select {
 
 fn parse_status(status: &str) -> Result<Status, String> {
     Status::from_name(status)
-        .ok_or_else(|| "expected pending, running, waiting, completed, failed or cancelled".to_owned())
+        .ok_or_else(|| "expected pending, running, waiting, completed, failed, or cancelled".to_owned())
 }
 
 fn parse_attribute(attribute: &str) -> Result<(String, String), String> {
@@ -291,7 +291,7 @@ impl Retry {
             };
             let id = run.id;
             if !store.retry(id, now()).await? {
-                console.error(format!("workflow run `{id}` hasn't failed"));
+                console.error(format!("workflow run `{id}` hasn't failed, or its data was deleted"));
                 failing = true;
                 continue;
             }
@@ -328,13 +328,13 @@ impl Cancel {
             if self.select.is_empty() {
                 return Ok(console.usage_error(
                     "workflow:cancel",
-                    "give the IDs of the runs to cancel, or select them with `--status`, `--name` or `--attribute`",
+                    "give the IDs of the runs to cancel, or select them with `--status`, `--name`, or `--attribute`",
                 ));
             }
             if self.select.status.is_some_and(Status::has_ended) {
                 return Ok(console.usage_error(
                     "workflow:cancel",
-                    "a run that has completed, failed or been cancelled can't be cancelled",
+                    "a run that has completed, failed, or been cancelled can't be cancelled",
                 ));
             }
             let ids: Vec<RunId> = store()?

@@ -598,6 +598,18 @@ async fn routes_are_listed_and_filtered_through_the_command_client() {
     assert_eq!(routes.len(), 1);
     assert_eq!(routes[0]["uri"], "/api/users");
     assert_eq!(routes[0]["methods"], serde_json::json!(["GET", "HEAD"]));
+    let result = app.command("route:list --json --method=post").await;
+    result.assert_successful();
+    let routes: Vec<serde_json::Value> = serde_json::from_str(result.output()).unwrap();
+    assert!(routes.iter().all(|route| {
+        route["methods"]
+            .as_array()
+            .is_some_and(|methods| methods.iter().any(|method| method == "POST"))
+    }));
+    assert!(routes.iter().any(|route| route["uri"] == "/api/posts"));
+    let with_middleware = app.command("route:list --middleware --path=posts").await;
+    with_middleware.assert_successful();
+    with_middleware.assert_output_contains("LimitBody");
     let plain = app.command("route:list").await;
     plain.assert_successful();
     assert!(plain.output().contains("Method"));
@@ -1389,7 +1401,7 @@ async fn noninteractive_prompts_use_explicit_defaults_or_fail_without_waiting() 
     app.command("setup")
         .await
         .assert_exit_code(1)
-        .assert_error_output_contains("can't ask \"Name?\"")
+        .assert_error_output_contains("can't ask `Name?`")
         .assert_error_output_contains("supply a default");
     for command in [
         "-n setup --defaults",

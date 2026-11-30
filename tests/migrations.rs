@@ -124,7 +124,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     app.command("make:migration ../posts")
         .await
         .assert_failed()
-        .assert_error_output_contains("migration name `../posts` can only have letters, digits and underscores");
+        .assert_error_output_contains("migration name `../posts` can only have letters, digits, and underscores");
     Ok(())
 }
 

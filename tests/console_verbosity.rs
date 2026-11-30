@@ -354,7 +354,7 @@ fn command_definitions_cannot_shadow_global_options() {
         assert!(
             error
                 .to_string()
-                .contains("reserved quiet, verbose or no-interaction options"),
+                .contains("reserved quiet, verbose, or no-interaction options"),
             "{error}"
         );
     }

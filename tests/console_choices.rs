@@ -306,7 +306,7 @@ async fn unmet_expectations_explain_why_the_command_missed_them() {
     )
     .await;
     assert!(
-        invalid_default.contains("invalid choice for \"Environment?\": value of type"),
+        invalid_default.contains("invalid choice for `Environment?`: value of type"),
         "{invalid_default}"
     );
     let invalid_argument = failure(

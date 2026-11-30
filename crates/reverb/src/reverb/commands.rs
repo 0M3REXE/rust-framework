@@ -41,7 +41,7 @@ impl Start {
         settings.path = self.path.unwrap_or(settings.path);
         if settings.apps.is_empty() {
             console.error(
-                "Reverb has no application to serve; set `REVERB_APP_ID`, `REVERB_APP_KEY`, and `REVERB_APP_SECRET`",
+                "no Reverb application is configured; set `REVERB_APP_ID`, `REVERB_APP_KEY`, and `REVERB_APP_SECRET`",
             );
             return Ok(1);
         }

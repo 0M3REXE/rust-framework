@@ -82,6 +82,9 @@ impl Purge {
         store
             .purge(&features.iter().map(String::as_str).collect::<Vec<_>>())
             .await?;
+        if crate::config().features.store == crate::config::features::Store::Memory {
+            console.warn("Feature store `memory` only reaches this process, so other processes keep their values.");
+        }
         match features.as_slice() {
             [feature] => console.success(format!("Feature `{feature}` purged.")),
             _ => console.success(format!("{} features purged.", features.len())),

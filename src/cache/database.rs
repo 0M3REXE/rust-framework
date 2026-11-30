@@ -326,8 +326,9 @@ impl Store for DatabaseStore {
         Ok(())
     }
 
-    async fn prune(&self) -> Result<()> {
-        self.prune_expired().await
+    async fn prune(&self) -> Result<bool> {
+        self.prune_expired().await?;
+        Ok(true)
     }
 
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {

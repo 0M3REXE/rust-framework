@@ -964,6 +964,9 @@ async fn purge_deletes_stored_values_by_name() -> laravel::Result<()> {
     app.command("feature:purge new_api purchase-button")
         .await
         .assert_successful()
+        .assert_error_output_contains(
+            "Feature store `memory` only reaches this process, so other processes keep their values.",
+        )
         .assert_error_output_contains("2 features purged.");
     store_all().await?;
     assert_eq!(resolutions(&app).await, resolved + 2, "both resolve again");

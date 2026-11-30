@@ -166,7 +166,7 @@ impl Store for FailoverStore {
         self.attempt(|store| store.put_many(values.clone(), ttl)).await
     }
 
-    async fn prune(&self) -> Result<()> {
+    async fn prune(&self) -> Result<bool> {
         self.attempt(|store| store.prune()).await
     }
 

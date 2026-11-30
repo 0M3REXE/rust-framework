@@ -135,6 +135,7 @@ pub struct Finished {
     pub name: &'static str,
     pub duration: Duration,
     pub failed: bool,
+    pub error: Option<String>,
 }
 
 /// Run a seeder's body once per run. Outside a run, such as when
@@ -155,16 +156,20 @@ pub async fn __seed(name: &'static str, body: impl Future<Output = Result<()>>) 
 
     let started = Instant::now();
     let result = body.await;
+    let first_failure = result.is_err() && !run.failed.swap(true, Ordering::Relaxed);
     if let Some(finished) = &run.finished {
         let _ = finished.send(Finished {
             name,
             duration: started.elapsed(),
             failed: result.is_err(),
+            error: first_failure
+                .then(|| result.as_ref().err().map(|error| format!("{error:#}")))
+                .flatten(),
         });
     }
-    result.map_err(|error| match run.failed.swap(true, Ordering::Relaxed) {
-        true => error,
-        false => error.context(format!("seeder `{name}` failed")),
+    result.map_err(|error| match first_failure {
+        false => error,
+        true => error.context(format!("seeder `{name}` failed")),
     })
 }
 

@@ -185,10 +185,12 @@ async fn a_failed_seeder_rolls_back_the_whole_run() -> laravel::Result<()> {
     let app = console(Arc::default());
     app.command("migrate").await.assert_successful();
 
-    app.command("db:seed broken")
-        .await
+    let failed = app.command("db:seed broken").await;
+    failed
         .assert_failed()
-        .assert_error_output_contains("seeder `broken` failed: the import file is missing");
+        .assert_error_output_contains("broken failed")
+        .assert_error_output_contains("the import file is missing");
+    assert!(!failed.error_output().contains("seeder `broken` failed"));
 
     assert!(emails(&app).await?.is_empty());
     Ok(())

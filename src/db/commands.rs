@@ -48,7 +48,7 @@ impl Make {
         let name = self.name.snake();
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             return Err(crate::error::fail(format!(
-                "migration name `{}` can only have letters, digits and underscores",
+                "migration name `{}` can only have letters, digits, and underscores",
                 self.name
             )));
         }
@@ -223,7 +223,7 @@ impl MigrateOptions {
             }
             migrate(&migrator, &self.schema, dumps, console).await?;
             if let Some(seeder) = seeder {
-                seed::seed(seeder, console).await?;
+                return seed::seed(seeder, console).await;
             }
             Ok(0)
         })
@@ -293,6 +293,14 @@ impl Status {
         console: &mut Console,
     ) -> Result<()> {
         let migrator = migrator(&manager, self.database.as_deref(), &migrations)?;
+        #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+        if let Some(missing) = migrator.missing_database().await? {
+            return Err(crate::error::fail(format!(
+                "database `{}` doesn't exist on connection `{}`; run `migrate` to create it",
+                missing.name,
+                migrator.connection.name()
+            )));
+        }
         let squashing = dumps
             .for_connection(migrator.connection.name(), &crate::config().app.base_path)?
             .is_some();

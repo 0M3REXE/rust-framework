@@ -61,7 +61,7 @@ impl ErasedStore for LazyStore {
         Box::pin(async move { self.get().await?.put_many(values, ttl).await })
     }
 
-    fn prune(&self) -> BoxFuture<'_, Result<()>> {
+    fn prune(&self) -> BoxFuture<'_, Result<bool>> {
         Box::pin(async move { self.get().await?.prune().await })
     }
 

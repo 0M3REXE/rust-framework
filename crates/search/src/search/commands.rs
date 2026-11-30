@@ -16,7 +16,7 @@ pub fn register(commands: &mut Commands) {
         .add::<DeleteIndex>();
 }
 
-/// Index every row of a searchable model that its `indexed` query returns.
+/// Import a searchable model's rows into its index.
 #[derive(clap::Parser)]
 #[command(name = "search:import")]
 struct Import {
@@ -58,7 +58,7 @@ impl Import {
     }
 }
 
-/// Remove every document of a searchable model from its index.
+/// Remove all documents from a model's search index.
 #[derive(clap::Parser)]
 #[command(name = "search:flush")]
 struct Flush {
@@ -117,7 +117,7 @@ impl SyncIndex {
     }
 }
 
-/// Delete a search index, with its documents and settings.
+/// Delete a search index.
 #[derive(clap::Parser)]
 #[command(name = "search:delete-index")]
 struct DeleteIndex {

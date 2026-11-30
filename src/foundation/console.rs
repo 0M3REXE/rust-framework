@@ -245,7 +245,7 @@ impl Application {
 
         let deadline = async {
             if stopped.await.is_ok() {
-                console.info(format!("Stopping. Waiting up to {grace} for requests in progress."));
+                console.info(format!("Stopping. Waiting up to {grace} for the work in progress."));
                 tokio::time::sleep(*grace).await;
             } else {
                 std::future::pending::<()>().await;

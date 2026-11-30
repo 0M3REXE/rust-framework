@@ -27,11 +27,11 @@ pub enum PromptError {
     Cancelled,
     /// The prompt has no default, and either there's no terminal to ask on or `--no-interaction`
     /// is set. The variant holds the question.
-    #[error("can't ask {0:?} without an interactive terminal; supply a default or command-line input")]
+    #[error("can't ask `{0}` without an interactive terminal; supply a default or command-line input")]
     NonInteractive(String),
     /// A menu has no options or repeats a value, or its default or a test's scripted answer isn't
     /// one of its options.
-    #[error("invalid choice for {question:?}: {reason}")]
+    #[error("invalid choice for `{question}`: {reason}")]
     InvalidChoice {
         /// The prompt's question.
         question: String,
@@ -39,7 +39,7 @@ pub enum PromptError {
         reason: String,
     },
     /// A default or a test's scripted answer failed validation.
-    #[error("invalid answer for {question:?}: {reason}")]
+    #[error("invalid answer for `{question}`: {reason}")]
     InvalidAnswer {
         /// The prompt's question.
         question: String,
@@ -48,7 +48,7 @@ pub enum PromptError {
     },
     /// The prompt combines builder options that don't work together, such as
     /// [`multiline`](Prompt::multiline) and [`autocomplete`](Prompt::autocomplete).
-    #[error("invalid prompt {question:?}: {reason}")]
+    #[error("invalid prompt `{question}`: {reason}")]
     InvalidConfiguration {
         /// The prompt's question.
         question: String,
