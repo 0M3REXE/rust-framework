@@ -211,8 +211,8 @@ pub trait Validate {
     }
 
     /// The recursive validation schema of this type. Structs validate as `Schema::Object`, while
-    /// container types (`Vec`, `Option`, `Box`, `HashMap`, `BTreeMap`, `IndexMap`) wrap their
-    /// inner type's schema.
+    /// container types (`Vec`, `Option`, `Box`, `Sometimes`, `HashMap`, `BTreeMap`, `IndexMap`)
+    /// use their inner type's schema.
     #[doc(hidden)]
     fn __schema() -> Schema {
         Schema::Object(Self::declared_rules())
@@ -240,6 +240,16 @@ impl<T: Validate> Validate for Option<T> {
 
     fn __schema() -> Schema {
         Schema::Nullable(Box::new(T::__schema()))
+    }
+}
+
+impl<T: Validate> Validate for Sometimes<T> {
+    fn declared_rules() -> Rules {
+        Rules::new()
+    }
+
+    fn __schema() -> Schema {
+        T::__schema()
     }
 }
 
@@ -461,19 +471,10 @@ impl<'a> Field<'a> {
     ///
     /// `name` resolves relative to the object that declares this rule, so inside a list or map
     /// entry it stays within that entry without splitting ancestor keys on `.`. Use dots to reach
-    /// nested fields. A declared field also looks up its serde aliases, and the value under the
-    /// primary name takes precedence.
+    /// nested fields. Validation follows declared objects one field at a time, honoring serde
+    /// aliases without letting a literal dotted key replace a nested field.
     pub fn get(&self, name: &str) -> Option<&'a InputValue> {
-        if let Some(definition) = self.rules.0.get(name) {
-            return definition.names(name).find_map(|name| self.lookup(name));
-        }
-        if let Some((head, tail)) = name.split_once('.')
-            && let Some(definition) = self.rules.0.get(head)
-        {
-            let selected = definition.names(head).find(|name| self.lookup(name).is_some())?;
-            return self.lookup(&format!("{selected}.{tail}"));
-        }
-        self.lookup(name)
+        self.rules.submitted_at(self.object, name)
     }
 
     pub(super) fn confirmation(&self) -> Option<&'a InputValue> {
@@ -1073,13 +1074,37 @@ impl Rules {
 
     /// Every name of the field that `name` names, by its declared name or an alias.
     fn names<'a>(&'a self, name: &'a str) -> Vec<&'a str> {
-        self.0
-            .iter()
-            .find(|(declared, definition)| definition.names(declared).any(|known| known == name))
-            .map_or_else(
-                || vec![name],
-                |(declared, definition)| definition.names(declared).collect(),
-            )
+        self.definition(name).map_or_else(
+            || vec![name],
+            |(declared, definition)| definition.names(declared).collect(),
+        )
+    }
+
+    fn definition(&self, name: &str) -> Option<(&String, &Definition)> {
+        self.0.get_key_value(name).or_else(|| {
+            self.0
+                .iter()
+                .find(|(_, definition)| definition.aliases.iter().any(|alias| alias == name))
+        })
+    }
+
+    fn submitted_at<'a>(&self, object: &'a InputObject, path: &str) -> Option<&'a InputValue> {
+        if let Some((head, tail)) = path.split_once('.')
+            && let Some((declared, definition)) = self.definition(head)
+        {
+            let (_, value) = definition.submitted(declared, object)?;
+            let schema = definition.resolved_schema();
+            if let Some(rules) = schema.as_ref().and_then(Schema::object_rules) {
+                let InputValue::Object(object) = value else { return None };
+                return rules.submitted_at(object, tail);
+            }
+            return crate::http::input::descend_input(value, tail.split('.'));
+        }
+
+        match self.definition(path) {
+            Some((declared, definition)) => definition.submitted(declared, object).map(|(_, value)| value),
+            None => crate::http::input::get_input(object, path),
+        }
     }
 
     fn label_for(&self, path: &str) -> Option<String> {
@@ -1272,6 +1297,14 @@ impl Schema {
             Self::Password => {
                 paths.push(segments.clone());
             }
+        }
+    }
+
+    fn object_rules(&self) -> Option<&Rules> {
+        match self {
+            Self::Object(rules) => Some(rules),
+            Self::Nullable(inner) => inner.object_rules(),
+            _ => None,
         }
     }
 
