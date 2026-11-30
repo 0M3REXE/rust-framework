@@ -1,6 +1,6 @@
 [package]
 name = "laravel-rust"
-description = "Laravel for Rust: a full-stack Rust web framework, inspired by PHP Laravel"
+description = "Laravel for Rust: a full-stack Rust web framework."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
