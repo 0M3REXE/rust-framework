@@ -14,6 +14,9 @@
 <a name="meet-laravel"></a>
 ## Meet Laravel
 
+> [!WARNING]
+> Laravel for Rust is currently in beta. Releases before 1.0 may include breaking changes to APIs and configuration.
+
 Laravel for Rust is a full-stack web application framework. It includes the routing, middleware, sessions, database tools, queues, and testing helpers that every web application needs, so you can spend your time on what your application does.
 
 Laravel is built on [Axum](https://docs.rs/axum) and [Tokio](https://tokio.rs), which give it a solid, fully asynchronous foundation: a handful of threads can serve thousands of concurrent requests, and a request waiting on the database or another service never holds up the rest. On that foundation, Laravel adds a variety of full-stack features for building ambitious applications, from authentication and validation to queues, mail, notifications, and broadcasting.
