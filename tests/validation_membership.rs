@@ -129,13 +129,13 @@ struct Roles {
     #[serde(alias = "permissions")]
     #[validate(
         required,
-        min_items = 2,
-        max_items = 3,
+        min_items(2),
+        max_items(3),
         contains("editor", "reviewer"),
         doesnt_contain("admin", "root"),
-        distinct,
+        distinct.message("Choose a different name for each role."),
         label = "roles",
-        each(required, max_length = 10, label = "role")
+        each(required, max_length(10)).label("role")
     )]
     roles: Vec<String>,
 }
@@ -153,14 +153,10 @@ struct Codes {
 struct Group {
     #[serde(alias = "permissions")]
     #[validate(
-        contains("editor"),
-        doesnt_contain("admin"),
+        contains("editor").message("Group :position needs an editor in its :attribute."),
+        doesnt_contain("admin").message("Group :position cannot include :values."),
         label = "roles",
-        messages(
-            contains = "Group :position needs an editor in its :attribute.",
-            doesnt_contain = "Group :position cannot include :values."
-        ),
-        each(required, label = "role")
+        each(required).label("role")
     )]
     roles: Vec<Option<String>>,
 }
@@ -183,13 +179,11 @@ struct Mixed {
 #[validate(anyone)]
 struct Buckets {
     #[validate(each(
-        min_items = 1,
-        max_items = 2,
-        contains("editor"),
+        min_items(1),
+        max_items(2),
+        contains("editor").message("Bucket :position needs an editor."),
         doesnt_contain("admin"),
-        label = "bucket",
-        messages(contains = "Bucket :position needs an editor.")
-    ))]
+    ).label("bucket"))]
     buckets: Vec<Vec<String>>,
 }
 
@@ -230,7 +224,7 @@ async fn membership_composes_with_counts_distinct_and_entry_rules_in_json_and_sp
                 "The roles field must not have more than 3 items.",
                 "The roles field is missing a required value.",
                 "The roles field must not contain any of the following: admin, root.",
-                "The roles field has a duplicate value."
+                "Choose a different name for each role."
             ],
             "permissions.3": ["The role field must not be greater than 10 characters."]
         }}));
