@@ -39,6 +39,8 @@ impl Listener for LimitedListener {
             None => None,
         };
         let (stream, address) = Listener::accept(&mut self.listener).await;
+        // Send each response chunk as soon as it's written, rather than wait to fill a packet...
+        let _ = stream.set_nodelay(true);
 
         (
             Connection {
@@ -90,5 +92,22 @@ impl AsyncWrite for Connection {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn accepted_connections_have_nodelay_set() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut listener = LimitedListener::new(listener, 0);
+
+        let _client = TcpStream::connect(address).await.unwrap();
+        let (connection, _) = Listener::accept(&mut listener).await;
+
+        assert!(connection.stream.nodelay().unwrap());
     }
 }
