@@ -176,7 +176,13 @@ fn app_on(connection: fn() -> ConnectionConfig) -> Application {
                     route
                         .get("/unscoped/users/{user}/posts/{blog_post}", user_post)
                         .without_scoped_bindings();
+                    laravel::routing::resource!(resource_users::blog_posts::{show})
+                        .name("users.blog-posts")
+                        .without_scoped_bindings();
                 });
+                laravel::routing::resource!(resource_users::blog_posts::{show})
+                    .name("users.blog-posts")
+                    .scope_bindings();
                 route.without_scoped_bindings().prefix("/archive").group(|route| {
                     route.get(
                         "/emails/{user:email}/posts/{blog_post:title}",
@@ -1922,6 +1928,15 @@ async fn a_nested_model_binds_only_when_it_belongs_to_the_earlier_parameters_mod
         .await
         .assert_ok()
         .assert_see("Taylor: Abigail's post");
+    app.get("/users/1/blog-posts/1")
+        .await
+        .assert_ok()
+        .assert_see("Taylor: Taylor's post");
+    app.get("/users/1/blog-posts/2").await.assert_not_found();
+    app.get("/scoped/users/1/blog-posts/2")
+        .await
+        .assert_ok()
+        .assert_see("Taylor: Abigail's post");
     app.get("/archive/emails/taylor@laravel.com/posts/Abigail's%20post")
         .await
         .assert_ok()
@@ -2747,4 +2762,14 @@ async fn encrypted_columns_that_no_key_decrypts_fail_the_query() -> laravel::Res
         Ok(())
     })
     .await
+}
+
+mod resource_users {
+    pub mod blog_posts {
+        use super::super::{BlogPost, User};
+
+        pub async fn show(user: User, blog_post: BlogPost) -> String {
+            format!("{}: {}", user.name, blog_post.title)
+        }
+    }
 }

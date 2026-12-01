@@ -725,12 +725,13 @@ pub async fn store(Valid(form): Valid<StoreBooking>) -> laravel::Result<Redirect
 }
 ```
 
-To add an error to a nested field with `invalid!`, write the field's path in "dot" notation, in quotes, such as `"items.0.quantity"`. To give a field several messages, pass a list:
+To add an error to a nested field with `invalid!`, write the field's path in "dot" notation, either as a quoted literal such as `"items.0.quantity"` or a string expression such as `format!("items.{index}.quantity")`. To give a field several messages, pass a list:
 
 ```rust
 invalid!(
     password => ["The password is too common.", "The password appeared in a data breach."],
     "items.0.quantity" => "Only 3 are left in stock.",
+    format!("members.{index}.user_id") => "This user is already a member.",
 );
 ```
 
@@ -1218,7 +1219,7 @@ For a table without a model, pass the table's name and then the column's name, a
 
 Each rule checks one value. To check each ID in a list, use `each(exists(..))`. That runs one query per item, so limit the list with `max_items` and add `bail`, which stops a list that's too long before any queries run.
 
-The comparison follows the column's collation. A MySQL column with a case-insensitive collation finds `Taylor@example.com` when the row has `taylor@example.com`, while PostgreSQL compares text exactly.
+The comparison follows the column's collation. A MySQL column with a case-insensitive collation finds `Taylor@example.com` when the row has `taylor@example.com`, while PostgreSQL and SQLite compare text exactly. For fields like email addresses, add `#[transform(lowercase)]` to normalize the value before validation and storage, as [Transforming input fields](#transforming-input-fields) describes.
 
 <a name="ignoring-a-row"></a>
 #### Ignoring a row

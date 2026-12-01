@@ -7,6 +7,7 @@
     - [Marking pages](#marking-pages)
 - [Logging users in](#logging-users-in)
     - [Attempting a login](#attempting-a-login)
+    - [Throttling login attempts](#throttling-login-attempts)
     - [Remembering users](#remembering-users)
     - [Logging in a user you already have](#logging-in-a-user-you-already-have)
     - [Handling a failed login yourself](#handling-a-failed-login-yourself)
@@ -143,6 +144,7 @@ use laravel::prelude::*;
 #[laravel::input]
 #[validate(anyone)]
 pub struct Login {
+    #[transform(lowercase)]
     #[validate(required, email)]
     email: String,
     #[validate(required)]
@@ -166,8 +168,34 @@ On success, `attempt` regenerates the session ID, stores the user in the session
 
 Laravel hashes passwords using Bcrypt. When you raise `BCRYPT_ROUNDS`, `attempt` automatically rehashes the user's password with the new work factor on their next login, as [Hashing](hashing.md#determining-if-a-password-needs-to-be-rehashed) describes.
 
-> [!NOTE]
-> Throttle your login route, so an attacker can't try thousands of passwords a minute. [Rate limiting](rate-limiting.md#counting-only-some-attempts) shows a login handler that allows 5 failed attempts a minute.
+<a name="throttling-login-attempts"></a>
+### Throttling login attempts
+
+Throttle your login handler so an attacker can't try thousands of passwords a minute. To count only failed attempts and clear the counter once the user signs in, extract `ValidRequest<Login>` so you have the client's IP address, check the [rate limit](rate-limiting.md#counting-only-some-attempts) before calling `attempt`, and call `hit` only on failure:
+
+```rust
+use laravel::auth::Auth;
+use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
+use laravel::validation::ValidRequest;
+
+pub async fn login(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Result<Redirect> {
+    let limit = Limit::per_minute(5);
+
+    let key = format!("login:{}|{}", login.email.to_lowercase(), login.request().ip());
+
+    rate_limit::check(&key, limit).await??;
+
+    if let Err(error) = auth.attempt(&login.email, &login.password).remember(login.remember).await {
+        rate_limit::hit(&key, limit).await?;
+        return Err(error);
+    }
+
+    rate_limit::clear(&key).await?;
+
+    Ok(Redirect::intended(dashboard::show, ()))
+}
+```
 
 <a name="remembering-users"></a>
 ### Remembering users
@@ -198,7 +226,8 @@ use laravel::prelude::*;
 pub struct SignUp {
     #[validate(required, max_length(255))]
     name: String,
-    #[validate(required, email)]
+    #[transform(lowercase)]
+    #[validate(required, email, unique(User::email))]
     email: String,
     #[validate(required, password, confirmed)]
     password: Password,
@@ -222,6 +251,8 @@ pub async fn sign_up(
 ```
 
 `create!` hashes the password for you, so the plain text never reaches your database. `login` also takes `.remember(true)`.
+
+On PostgreSQL and SQLite, text comparisons are case-sensitive, so `Taylor@example.com` and `taylor@example.com` don't match during sign-up or login. Adding `#[transform(lowercase)]` normalizes the email address before `unique(User::email)` and `attempt` run. To learn more, check out the validation guide's section on [transforming input fields](validation.md#transforming-input-fields).
 
 <a name="handling-a-failed-login-yourself"></a>
 ### Handling a failed login yourself
