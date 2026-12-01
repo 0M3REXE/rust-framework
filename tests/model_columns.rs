@@ -644,4 +644,368 @@ on_each_database! {
     columns_of_application_types_read_write_and_filter => "laravel_column_types",
     requests_validate_and_fill_columns_of_application_types => "laravel_column_requests",
     columns_structs_write_each_column => "laravel_column_structs",
+    column_conditions_preserve_tenant_isolation_in_nested_groups => "laravel_column_tenant_isolation",
+}
+
+#[tokio::test]
+async fn typed_columns_support_json_temporal_distinct_and_vector_helpers() -> laravel::Result<()> {
+    #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Json)]
+    struct Preferences {
+        theme: String,
+        languages: Vec<String>,
+    }
+
+    #[model(table = "column_symmetry_users")]
+    struct SymUser {
+        id: i64,
+        name: String,
+        team_id: Option<i64>,
+        preferences: Preferences,
+        roles: db::Json<Vec<String>>,
+        created_at: laravel::time::Timestamp,
+    }
+
+    #[model(table = "column_symmetry_docs")]
+    struct SymDoc {
+        id: i64,
+        embedding: Option<db::Vector>,
+    }
+
+    // Compile-time check that vector columns expose cosine_distance.
+    let _distance = SymDoc::embedding.cosine_distance(&[0.1, 0.2, 0.3]);
+
+    let app = laravel::Application::configure()
+        .replace_env(laravel::config::Env::from_iter([("DATABASE_URL", "sqlite::memory:")]))
+        .create();
+
+    app.scope(async || -> laravel::Result<()> {
+        db::default_connection()?
+            .schema()
+            .create("column_symmetry_users", |table| {
+                table.id();
+                table.string("name");
+                table.integer("team_id").nullable();
+                table.json("preferences");
+                table.json("roles");
+                table.timestamp("created_at");
+            })
+            .await?;
+
+        let y2026: laravel::time::Timestamp = "2026-06-15T14:30:00Z".parse()?;
+        let y2025: laravel::time::Timestamp = "2025-01-10T08:00:00Z".parse()?;
+
+        SymUser::create()
+            .name("Taylor")
+            .team_id(Some(1))
+            .preferences(Preferences {
+                theme: "dark".into(),
+                languages: vec!["rust".into(), "go".into()],
+            })
+            .roles(db::Json(vec!["admin".into(), "editor".into()]))
+            .created_at(y2026)
+            .await?;
+        SymUser::create()
+            .name("Abigail")
+            .team_id(None::<i64>)
+            .preferences(Preferences {
+                theme: "light".into(),
+                languages: vec!["rust".into()],
+            })
+            .roles(db::Json(vec!["viewer".into()]))
+            .created_at(y2025)
+            .await?;
+
+        let dark: Vec<String> = SymUser::query()
+            .filter(SymUser::preferences.path("theme").eq("dark"))
+            .pluck(SymUser::name)
+            .await?;
+        assert_eq!(dark, vec!["Taylor"]);
+
+        let multi_lang: Vec<String> = SymUser::query()
+            .filter(SymUser::preferences.path("languages").json_length().gt(1))
+            .pluck(SymUser::name)
+            .await?;
+        assert_eq!(multi_lang, vec!["Taylor"]);
+
+        let admins: Vec<String> = SymUser::query()
+            .filter(SymUser::roles.json_contains("admin"))
+            .pluck(SymUser::name)
+            .await?;
+        assert_eq!(admins, vec!["Taylor"]);
+
+        let two_roles: Vec<String> = SymUser::query()
+            .filter(SymUser::roles.json_length().eq(2))
+            .pluck(SymUser::name)
+            .await?;
+        assert_eq!(two_roles, vec!["Taylor"]);
+
+        let not_team_1: Vec<String> = SymUser::query()
+            .filter(SymUser::team_id.is_distinct_from(1))
+            .pluck(SymUser::name)
+            .await?;
+        assert_eq!(not_team_1, vec!["Abigail"]);
+
+        let in_2026: Vec<String> = SymUser::query()
+            .filter(
+                SymUser::created_at.year().eq(2026)
+                    & SymUser::created_at.month().eq(6)
+                    & SymUser::created_at.day().eq(15),
+            )
+            .pluck(SymUser::name)
+            .await?;
+        assert_eq!(in_2026, vec!["Taylor"]);
+
+        let by_date: Vec<String> = SymUser::query()
+            .filter(SymUser::created_at.date().eq("2025-01-10"))
+            .pluck(SymUser::name)
+            .await?;
+        assert_eq!(by_date, vec!["Abigail"]);
+
+        let _time_expr = SymUser::created_at.time();
+
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Json)]
+struct NotificationPrefs {
+    email: Option<bool>,
+    sms: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, db::Json)]
+struct TenantPrefs {
+    theme: String,
+    notifications: NotificationPrefs,
+    languages: Vec<String>,
+}
+
+#[model(table = "tenant_isolation_users")]
+struct TenantUser {
+    id: i64,
+    tenant_id: i64,
+    name: String,
+    team_id: Option<i64>,
+    preferences: TenantPrefs,
+    roles: db::Json<Vec<String>>,
+    created_at: laravel::time::Timestamp,
+}
+
+async fn column_conditions_preserve_tenant_isolation_in_nested_groups(app: Application) -> laravel::Result<()> {
+    app.scope(async || -> laravel::Result<()> {
+        db::default_connection()?
+            .schema()
+            .create("tenant_isolation_users", |table| {
+                table.id();
+                table.big_integer("tenant_id");
+                table.string("name");
+                table.big_integer("team_id").nullable();
+                table.json("preferences");
+                table.json("roles");
+                table.timestamp("created_at");
+            })
+            .await?;
+
+        let t1: laravel::time::Timestamp = "2026-06-15T14:30:00Z".parse()?;
+        let t2: laravel::time::Timestamp = "2026-01-10T08:00:00Z".parse()?;
+        let t3: laravel::time::Timestamp = "2025-12-31T23:00:00Z".parse()?;
+
+        let seed = [
+            // Tenant 1 rows
+            (
+                1,
+                "100% Alice",
+                Some(10),
+                "high_dark",
+                Some(true),
+                true,
+                vec!["rust", "go"],
+                vec!["admin", "editor"],
+                t1,
+            ),
+            (
+                1,
+                "Bob_dev",
+                None,
+                "light",
+                None,
+                false,
+                vec!["php"],
+                vec!["viewer"],
+                t2,
+            ),
+            (
+                1,
+                "Carol_old",
+                Some(20),
+                "solarized_dark",
+                Some(false),
+                true,
+                vec!["rust"],
+                vec!["editor"],
+                t3,
+            ),
+            (
+                1,
+                "bot_spammer",
+                Some(10),
+                "light",
+                Some(false),
+                false,
+                vec!["js"],
+                vec!["banned", "spam"],
+                t1,
+            ),
+            // Tenant 2 "trap" rows matching every OR / negation branch — must NEVER leak into tenant 1 queries
+            (
+                2,
+                "100% Eve",
+                Some(10),
+                "high_dark",
+                Some(true),
+                true,
+                vec!["rust", "go"],
+                vec!["admin", "editor"],
+                t1,
+            ),
+            (
+                2,
+                "Mallory_dev",
+                None,
+                "solarized_dark",
+                None,
+                false,
+                vec!["rust"],
+                vec!["viewer"],
+                t2,
+            ),
+            (
+                2,
+                "Trent_old",
+                Some(20),
+                "high_dark",
+                Some(true),
+                true,
+                vec!["rust"],
+                vec!["admin", "editor"],
+                t3,
+            ),
+        ];
+
+        for (tenant_id, name, team_id, theme, email, sms, languages, roles, created_at) in seed {
+            TenantUser::create()
+                .tenant_id(tenant_id)
+                .name(name)
+                .team_id(team_id)
+                .preferences(TenantPrefs {
+                    theme: theme.into(),
+                    notifications: NotificationPrefs { email, sms },
+                    languages: languages.into_iter().map(String::from).collect(),
+                })
+                .roles(db::Json(roles.into_iter().map(String::from).collect()))
+                .created_at(created_at)
+                .await?;
+        }
+
+        // 1. Chained tenant filter followed by a wide OR group mixing multi-element json_contains,
+        //    nested JSON path is_null, is_distinct_from, and wildcard-escaped starts_with.
+        let wide_or: Vec<String> = TenantUser::query()
+            .filter(TenantUser::tenant_id.eq(1))
+            .filter(
+                TenantUser::roles.json_contains(["admin", "editor"])
+                    | TenantUser::preferences.path("notifications->email").is_null()
+                    | TenantUser::team_id.is_distinct_from(10)
+                    | TenantUser::name.starts_with("100%"),
+            )
+            .order_by(TenantUser::name.asc())
+            .pluck(TenantUser::name)
+            .await?;
+        assert_eq!(wide_or, vec!["100% Alice", "Bob_dev", "Carol_old"]);
+
+        // 2. Reversed order: OR group FIRST, tenant filter SECOND — ensures the first filter is parenthesized.
+        let reversed: Vec<String> = TenantUser::query()
+            .filter(
+                TenantUser::roles.json_contains(["admin", "editor"])
+                    | TenantUser::preferences.path("theme").ends_with("_dark")
+                    | TenantUser::preferences.path("languages[0]").eq("rust"),
+            )
+            .filter(TenantUser::tenant_id.eq(1))
+            .order_by(TenantUser::name.asc())
+            .pluck(TenantUser::name)
+            .await?;
+        assert_eq!(reversed, vec!["100% Alice", "Carol_old"]);
+
+        // 3. Negated compound group (De Morgan) + negated multi-element json_contains + negated starts_with.
+        let negated: Vec<String> = TenantUser::query()
+            .filter(TenantUser::tenant_id.eq(1))
+            .filter(
+                !(TenantUser::name.starts_with("bot_") | TenantUser::roles.json_contains(["banned", "spam"]))
+                    & !TenantUser::roles.json_contains(["admin", "editor"]),
+            )
+            .order_by(TenantUser::name.asc())
+            .pluck(TenantUser::name)
+            .await?;
+        assert_eq!(negated, vec!["Bob_dev", "Carol_old"]);
+
+        // 4. Deeply nested alternating groups with temporal helpers, null-safe equality (!is_distinct_from),
+        //    json_has_key, json_length, and array-root path "[0]".
+        let deeply_nested: Vec<String> = TenantUser::query()
+            .filter(
+                TenantUser::tenant_id.eq(1)
+                    & ((TenantUser::created_at.year().eq(2026) & TenantUser::created_at.month().ge(6))
+                        | (!TenantUser::team_id.is_distinct_from(20)
+                            & (TenantUser::preferences.path("languages").json_length().ge(1)
+                                & TenantUser::preferences.path("notifications->sms").json_has_key()))
+                        | (TenantUser::team_id.is_distinct_from(10)
+                            & TenantUser::created_at
+                                .date()
+                                .eq(laravel::time::civil::date(2026, 1, 10)))),
+            )
+            .filter(!(TenantUser::roles.path("[0]").eq("banned") | TenantUser::name.contains("spam")))
+            .order_by(TenantUser::name.asc())
+            .pluck(TenantUser::name)
+            .await?;
+        assert_eq!(deeply_nested, vec!["100% Alice", "Bob_dev", "Carol_old"]);
+
+        // 5. db::any / db::all with Option<Condition> (Some + None) and double negation !!is_distinct_from.
+        let dynamic: Vec<String> = TenantUser::query()
+            .filter(db::all([
+                Some(TenantUser::tenant_id.eq(1)),
+                None,
+                Some(db::any([
+                    Some(
+                        !!TenantUser::team_id.is_distinct_from(10)
+                            & !TenantUser::preferences.path("notifications->email").is_null(),
+                    ),
+                    None,
+                    Some(
+                        TenantUser::name.contains("100%")
+                            & TenantUser::preferences.path("notifications->email").eq(true),
+                    ),
+                ])),
+            ]))
+            .order_by(TenantUser::name.asc())
+            .pluck(TenantUser::name)
+            .await?;
+        assert_eq!(dynamic, vec!["100% Alice", "Carol_old"]);
+
+        // 6. Multi-tenant DELETE with OR group first, tenant scope second — tenant 2 trap rows MUST remain untouched.
+        let deleted = TenantUser::query()
+            .filter(TenantUser::name.ends_with("_old") | TenantUser::roles.json_contains(["banned", "spam"]))
+            .filter(TenantUser::tenant_id.eq(1))
+            .delete()
+            .await?;
+        assert_eq!(deleted, 2);
+
+        let tenant2_remaining: Vec<String> = TenantUser::query()
+            .filter(TenantUser::tenant_id.eq(2))
+            .order_by(TenantUser::name.asc())
+            .pluck(TenantUser::name)
+            .await?;
+        assert_eq!(tenant2_remaining, vec!["100% Eve", "Mallory_dev", "Trent_old"]);
+
+        Ok(())
+    })
+    .await
 }
