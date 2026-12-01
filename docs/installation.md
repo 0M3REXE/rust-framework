@@ -53,8 +53,17 @@ powershell -ExecutionPolicy Bypass -c "irm https://laravel.com/install.ps1 | iex
 
 The installer puts the `laravel` command in `~/.laravel/bin` and adds that directory to your `PATH`, so open a new terminal before you use it. When a newer version of the CLI comes out, `laravel new` tells you and offers to update it for you.
 
-> [!NOTE]
-> [Laravel Herd](https://herd.laravel.com) also provides a `laravel` command. If you use Herd, run `laravel --version` in your new terminal and check that it prints `Laravel CLI`. If it doesn't, Herd's directory comes before `~/.laravel/bin` on your `PATH`. On macOS and Linux, move the line the installer added to your shell profile, such as `~/.zshrc`, below Herd's lines. On Windows, move `%USERPROFILE%\.laravel\bin` above Herd's directory in your user `Path` environment variable. Then open a new terminal.
+#### Resolving PATH conflicts
+
+[Laravel Herd](https://herd.laravel.com) and the older Composer-based Laravel installer also provide a `laravel` command. If you have either installed, open a new terminal and check which binary your shell finds first:
+
+```shell
+laravel --version
+```
+
+The output should start with `Laravel CLI`. If it prints a different installer's version, another directory appears ahead of `~/.laravel/bin` on your `PATH`. You can inspect every `laravel` binary on your `PATH` by running `which -a laravel` on macOS and Linux, or `Get-Command laravel -All` in PowerShell on Windows.
+
+To put the new Laravel CLI first on macOS and Linux, move the `PATH` line the installer added to your shell profile (such as `~/.zshrc` or `~/.bashrc`) below any Herd or Composer `PATH` entries. If you installed the older installer with Composer and no longer need it, you may also remove it with `composer global remove laravel/installer`. On Windows, move `%USERPROFILE%\.laravel\bin` above Herd's or Composer's directory in your user `Path` environment variable. Then open a new terminal and run `laravel --version` again to confirm.
 
 <a name="creating-your-application"></a>
 ### Creating your application
