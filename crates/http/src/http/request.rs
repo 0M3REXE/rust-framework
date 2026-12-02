@@ -20,7 +20,6 @@ use crate::context::Internals;
 use crate::crypt::Encrypter;
 use crate::error::{Error, Result};
 use crate::http::middleware::{TrustedClient, limits};
-use crate::str::Str;
 
 /// The input of a request that hasn't loaded any, which each middleware's `Request` shares until one changes it.
 static NO_INPUT: LazyLock<Arc<InputObject>> = LazyLock::new(Arc::default);
@@ -517,12 +516,6 @@ impl Request {
             let query = serde_urlencoded::to_string(pairs).expect("string pairs are URL encodable");
             format!("{}?{query}", self.url())
         }
-    }
-
-    /// Whether the path matches a pattern, where `*` is a wildcard, as in
-    /// `request.resembles("admin/*")`. Leading and trailing slashes don't matter.
-    pub fn resembles(&self, pattern: &str) -> bool {
-        self.path().trim_matches('/').resembles(pattern.trim_matches('/'))
     }
 
     /// The value of a request header. When the header has several values, this returns the first.

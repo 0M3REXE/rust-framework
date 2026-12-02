@@ -1,10 +1,12 @@
 use serde::de::DeserializeOwned;
 
+use super::pattern::{encode_text, needs_encoding};
 use super::signed::InvalidSignature;
 use super::{CurrentRoute, Group, RouteHandler, RouteModel, signed};
 use crate::config::config_of;
 use crate::error::Result;
 use crate::http::Request;
+use crate::str::Str;
 
 impl Request {
     /// Whether the client expects a JSON response. That's the case when the request is for a
@@ -51,6 +53,22 @@ impl Request {
         H: RouteHandler<T>,
     {
         self.current_route().is_some_and(|route| route.is(handler))
+    }
+
+    /// Whether the path matches a pattern, where `*` is a wildcard, as in
+    /// `request.resembles("admin/*")`. Leading and trailing slashes don't matter.
+    ///
+    /// Write patterns as readable text, as you write route URIs: the pattern is percent-encoded as
+    /// browsers encode a path, so `café/*` matches `/caf%C3%A9/menu`.
+    pub fn resembles(&self, pattern: &str) -> bool {
+        let path = self.path().trim_matches('/');
+        let pattern = pattern.trim_matches('/');
+
+        if pattern.bytes().any(needs_encoding) {
+            path.resembles(&encode_text(pattern))
+        } else {
+            path.resembles(pattern)
+        }
     }
 
     /// A domain or path parameter of the matched route, such as `user` in `/users/{user}`. Returns
