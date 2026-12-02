@@ -1102,8 +1102,9 @@ impl<M> Builder<M> {
         query
     }
 
-    /// Select one aggregate. Distinct rows, groups, `having`, limits, and offsets change
-    /// which rows the aggregate sees, so those queries become a derived table.
+    /// Select one aggregate. Distinct rows, groups, `having`, limits, and offsets change which
+    /// rows the aggregate sees, so those queries become a derived table. A locked query on a
+    /// database with row locks does too, because PostgreSQL rejects a lock beside an aggregate.
     #[track_caller]
     fn aggregate(
         &self,
@@ -1120,8 +1121,12 @@ impl<M> Builder<M> {
                 || !query.having.is_empty()
                 || query.limit.is_some()
                 || query.offset.is_some();
+            let lock_subquery = !derived && query.lock.is_some() && execution.connection.driver() != Driver::Sqlite;
             resolve_union_columns(&execution, &mut query, &mut expr).await?;
-            if derived {
+            if derived || lock_subquery {
+                if lock_subquery {
+                    query.columns.clear();
+                }
                 // A model query returns its table's columns, so distinct rows are distinct models...
                 if query.distinct
                     && query.group_by.is_empty()
@@ -1152,7 +1157,6 @@ impl<M> Builder<M> {
                 if query.limit.is_none() && query.offset.is_none() {
                     query.order_by.clear();
                 }
-                query.lock = None;
                 query = Select::new(Source(SourceKind::Subquery {
                     query: Arc::new(query),
                     alias: "aggregate_table".into(),
@@ -1160,7 +1164,6 @@ impl<M> Builder<M> {
             }
             query.columns = vec![Expr(ExprKind::Aggregate(aggregate, Box::new(expr))).alias("aggregate")];
             query.order_by.clear();
-            query.lock = None;
             Ok(execution.query(Statement::Select(&query)))
         }
     }
