@@ -261,7 +261,33 @@ impl Hash for Decimal {
 
 impl fmt::Display for Decimal {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
+        // BigDecimal switches to an exponent past a few leading or trailing zeros (`0.0000001` is
+        // `1E-7`), so write plain digits whenever they would parse back as a `Decimal`...
+        if formatter.precision().is_some()
+            || self.0.is_zero()
+            || plain_digit_count(&self.0) > MAX_DECIMAL_DIGITS as u128
+        {
+            return self.0.fmt(formatter);
+        }
+
+        let plain = self.0.to_plain_string();
+        match plain.strip_prefix('-') {
+            Some(digits) => formatter.pad_integral(false, "", digits),
+            None => formatter.pad_integral(true, "", &plain),
+        }
+    }
+}
+
+/// The mantissa digits `value` has when written without an exponent, counted as
+/// [`validate_decimal_text`] counts them.
+fn plain_digit_count(value: &BigDecimal) -> u128 {
+    let digits = u128::from(value.digits());
+    let scale = value.fractional_digit_count();
+
+    if scale <= 0 {
+        digits + u128::from(scale.unsigned_abs())
+    } else {
+        digits.max(u128::from(scale.unsigned_abs()) + 1)
     }
 }
 
@@ -278,7 +304,7 @@ impl FromStr for Decimal {
 
 impl Serialize for Decimal {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
+        serializer.collect_str(self)
     }
 }
 
@@ -517,6 +543,42 @@ mod tests {
         assert!(set.insert(extreme_neg));
         assert!(set.insert(extreme_min));
         assert!(!set.insert(extreme_pos));
+    }
+
+    #[test]
+    fn displays_and_serializes_plain_digits_instead_of_an_exponent() {
+        for (text, plain) in [
+            ("0.0000001", "0.0000001"),
+            ("0.0000001000", "0.0000001000"),
+            ("-5e-7", "-0.0000005"),
+            ("1e20", "100000000000000000000"),
+            ("0e500", "0"),
+            ("-0.000", "0"),
+            ("19.99", "19.99"),
+        ] {
+            let value: Decimal = text.parse().unwrap();
+            assert_eq!(value.to_string(), plain, "{text}");
+            assert_eq!(serde_json::to_string(&value).unwrap(), format!("\"{plain}\""), "{text}");
+            assert_eq!(plain.parse::<Decimal>().unwrap(), value, "{text}");
+        }
+
+        let negative: Decimal = "-0.0000001".parse().unwrap();
+        assert_eq!(format!("{negative:>12}"), "  -0.0000001");
+        assert_eq!(format!("{:+}", negative.abs()), "+0.0000001");
+        assert_eq!(format!("{negative:.8}"), "-0.00000010");
+
+        for text in ["1e-1000", "1e1000", "-1.5e-999"] {
+            let value: Decimal = text.parse().unwrap();
+            let plain = value.to_string();
+            assert!(!plain.contains(['e', 'E']), "{text}");
+            assert_eq!(plain.parse::<Decimal>().unwrap(), value, "{text}");
+        }
+
+        // Digits that would not parse back, or that an extreme scale would make unbounded, keep the exponent...
+        let long: Decimal = format!("1.{}e-1000", "1".repeat(100)).parse().unwrap();
+        assert_eq!(long.to_string().parse::<Decimal>().unwrap(), long);
+        let extreme = Decimal::from_bigdecimal(BigDecimal::new(1.into(), i64::MAX));
+        assert_eq!(extreme.to_string(), "1E-9223372036854775807");
     }
 
     #[test]
