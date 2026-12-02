@@ -606,7 +606,7 @@ impl Compiler<'_> {
 
     fn operand(&mut self, expr: &Expr, operand: Operand) -> Result<()> {
         match (&expr.0, operand) {
-            (ExprKind::Value(value), Operand::Jsonb) => self.bind(Value::json(value.to_json()?)),
+            (ExprKind::Value(value), Operand::Jsonb) => self.bind(Value::Json(Some(value.to_encoded_json()?))),
             (ExprKind::Value(Value::Boolean(Some(value))), Operand::BooleanText) => {
                 self.bind(Value::Text(Some(if *value { "true" } else { "false" }.into())));
             }
@@ -904,18 +904,19 @@ impl Compiler<'_> {
     }
 
     fn json_contains(&mut self, expr: &Expr, value: &Value<'static>, group: Group) -> Result<()> {
-        let json = value.to_json()?;
         // A missing path makes containment NULL, which `not` keeps NULL. `coalesce` makes it
         // false, so the negation matches those rows, as it does on SQLite.
         match self.driver {
             Driver::Postgres => {
+                let json = value.to_encoded_json()?;
                 self.sql.push_str("coalesce(");
                 self.jsonb_at(expr, None)?;
                 self.sql.push_str(" @> ");
-                self.bind(Value::json(json));
+                self.bind(Value::Json(Some(json)));
                 self.sql.push_str(", false)");
             }
             Driver::MySql | Driver::MariaDb => {
+                let json = value.to_json_string()?;
                 self.sql.push_str("coalesce(json_contains(");
                 if column_json_path(expr).is_empty() {
                     self.json_document(expr)?;
@@ -925,12 +926,12 @@ impl Compiler<'_> {
                     self.sql.push(')');
                 }
                 self.sql.push_str(", ");
-                self.bind(Value::Text(Some(json.to_string().into())));
+                self.bind(Value::Text(Some(json.into())));
                 self.sql.push_str("), 0)");
             }
             // SQLite has no containment operator, so an array needs each of its elements.
             Driver::Sqlite => {
-                let elements = match json {
+                let elements = match value.to_json_value()? {
                     serde_json::Value::Array(elements) => elements,
                     element => vec![element],
                 };
@@ -1185,7 +1186,7 @@ impl Compiler<'_> {
                     }
                     self.sql.push_str("}', ");
                     match &value.0 {
-                        ExprKind::Value(value) => self.bind(Value::json(value.to_json()?)),
+                        ExprKind::Value(value) => self.bind(Value::Json(Some(value.to_encoded_json()?))),
                         _ => {
                             self.sql.push_str("to_jsonb(");
                             self.expr(value)?;
@@ -1205,7 +1206,7 @@ impl Compiler<'_> {
                     match (self.driver, &value.0) {
                         (Driver::Sqlite, ExprKind::Value(value)) => {
                             self.sql.push_str("json(");
-                            self.bind(Value::Text(Some(value.to_json()?.to_string().into())));
+                            self.bind(Value::Text(Some(value.to_json_string()?.into())));
                             self.sql.push(')');
                         }
                         (_, ExprKind::Value(Value::Boolean(Some(value)))) => {
@@ -1213,7 +1214,7 @@ impl Compiler<'_> {
                         }
                         (_, ExprKind::Value(json @ Value::Json(Some(_)))) => {
                             self.sql.push_str("json_extract(");
-                            self.bind(Value::Text(Some(json.to_json()?.to_string().into())));
+                            self.bind(Value::Text(Some(json.to_json_string()?.into())));
                             self.sql.push_str(", '$')");
                         }
                         _ => self.expr(value)?,

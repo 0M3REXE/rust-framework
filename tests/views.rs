@@ -81,15 +81,20 @@ async fn json_numbers_remain_numeric_in_templates() {
         "json-numbers",
         &[(
             "resources/views/numbers.html",
-            "{{ count + 1 }}|{{ nested.amount * 2 }}|{{ values[0] + 1 }}|{{ enormous }}",
+            "{{ count + 1 }}|{{ nested.amount * 2 }}|{{ values[0] + 1 }}|{{ precise }}",
         )],
     );
-    let values: serde_json::Value =
-        serde_json::from_str(r#"{"count":404,"nested":{"amount":12.00},"values":[2.5],"enormous":1e400}"#).unwrap();
+    let exact: laravel::numeric::Decimal = "12345678901234567890.1234567890".parse().unwrap();
+    let values = serde_json::json!({
+        "count": 404,
+        "nested": { "amount": 12.00 },
+        "values": [2.5],
+        "precise": exact,
+    });
 
     let markup = render(&root, view("numbers", values)).await.unwrap();
 
-    assert_eq!(markup, "405|24.0|3.5|1e+400");
+    assert_eq!(markup, "405|24.0|3.5|12345678901234567890.1234567890");
 }
 
 #[test]

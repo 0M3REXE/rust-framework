@@ -1,7 +1,5 @@
 //! `laravel::numeric`, which the `laravel-rust` package documents.
 
-use std::borrow::Cow;
-use std::cell::Cell;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
@@ -10,25 +8,6 @@ use std::str::FromStr;
 use bigdecimal::{BigDecimal, ToPrimitive as _, Zero as _};
 use serde::de::{self, Deserialize, Deserializer, Visitor};
 use serde::ser::{Serialize, Serializer};
-
-thread_local! {
-    static REJECT_NUMBER_MAP: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Runs `decode` while rejecting `serde_json`'s `$serde_json::private::Number` map representation
-/// in [`Decimal::deserialize`], so untrusted object maps can never spoof a decimal value.
-pub fn without_private_number_map<T>(decode: impl FnOnce() -> T) -> T {
-    struct Reset(bool);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            REJECT_NUMBER_MAP.with(|flag| flag.set(self.0));
-        }
-    }
-
-    let previous = REJECT_NUMBER_MAP.with(|flag| flag.replace(true));
-    let _guard = Reset(previous);
-    decode()
-}
 
 /// The largest absolute base-10 exponent accepted when parsing or deserializing a [`Decimal`].
 pub const MAX_DECIMAL_EXPONENT: i64 = 1000;
@@ -344,23 +323,8 @@ impl<'de> Deserialize<'de> for Decimal {
             }
 
             fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
-                Decimal::try_from(value).map_err(de::Error::custom)
-            }
-
-            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                if REJECT_NUMBER_MAP.with(Cell::get) {
-                    return Err(de::Error::invalid_type(de::Unexpected::Map, &self));
-                }
-                match map.next_key::<Cow<'de, str>>() {
-                    Ok(Some(key)) if key == "$serde_json::private::Number" => {
-                        let text: Cow<'de, str> = map.next_value()?;
-                        if map.next_key::<de::IgnoredAny>()?.is_some() {
-                            return Err(de::Error::invalid_type(de::Unexpected::Map, &self));
-                        }
-                        text.parse().map_err(de::Error::custom)
-                    }
-                    _ => Err(de::Error::invalid_type(de::Unexpected::Map, &self)),
-                }
+                // Parse the shortest text that round-trips, so JSON `19.99` isn't the float's binary expansion.
+                value.to_string().parse().map_err(de::Error::custom)
             }
         }
 
@@ -543,6 +507,21 @@ mod tests {
         assert!(set.insert(extreme_neg));
         assert!(set.insert(extreme_min));
         assert!(!set.insert(extreme_pos));
+    }
+
+    #[test]
+    fn json_numbers_deserialize_to_the_decimal_they_spell() {
+        for (json, expected) in [
+            ("19.99", "19.99"),
+            ("0.1", "0.1"),
+            ("-1234.5678", "-1234.5678"),
+            ("1e-7", "0.0000001"),
+            ("5e-324", "5e-324"),
+            ("1.7976931348623157e308", "1.7976931348623157e308"),
+        ] {
+            let decoded: Decimal = serde_json::from_str(json).unwrap();
+            assert_eq!(decoded, expected.parse::<Decimal>().unwrap(), "{json}");
+        }
     }
 
     #[test]
