@@ -1605,6 +1605,26 @@ fn single_table(statement: &str, query: &Select) -> Result<()> {
     }
 }
 
+/// `truncate` deletes every row of a table, so it rejects every clause that would choose rows.
+pub(super) fn whole_table(query: &Select) -> Result<()> {
+    let clause = [
+        (!query.filter.is_empty(), "a filter"),
+        (!query.joins.is_empty(), "a join"),
+        (!query.having.is_empty(), "`having`"),
+        (!query.order_by.is_empty(), "`order_by`"),
+        (query.limit.is_some(), "`limit`"),
+        (query.offset.is_some(), "`offset`"),
+    ]
+    .into_iter()
+    .find_map(|(used, clause)| used.then_some(clause));
+    match clause {
+        None => Ok(()),
+        Some(clause) => Err(crate::error::fail(format!(
+            "`truncate` deletes every row, so it can't use {clause}; use `delete` for the rows a query matches"
+        ))),
+    }
+}
+
 fn different_columns(index: usize) -> crate::Error {
     crate::error::fail(format!(
         "row {} of the insert has different columns than row 1",

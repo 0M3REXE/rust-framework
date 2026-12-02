@@ -9,7 +9,7 @@ use futures_util::TryStreamExt as _;
 use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 
-use super::compile::{Conflict, Returning, Sql, Statement, compile};
+use super::compile::{Conflict, Returning, Sql, Statement, compile, whole_table};
 use super::expr::{
     Aggregate, ColumnName, ColumnRef, Direction, Expr, ExprKind, IntoColumn, IntoExpr, Order, Selection, Source,
     SourceKind, Values, col,
@@ -975,14 +975,16 @@ impl<M> Builder<M> {
     /// `truncate` deletes the rows and resets the counter in a transaction or savepoint.
     ///
     /// # Errors
-    /// Fails when the query's source isn't a table or when the query fails. On SQLite, also fails
-    /// when the transaction cannot start or a transaction guard rejects it.
+    /// Fails when the query's source isn't a table, when the query has a filter, a join, `having`,
+    /// an order, a limit, or an offset, or when the query fails. On SQLite, also fails when the
+    /// transaction cannot start or a transaction guard rejects it.
     #[track_caller]
     pub fn truncate(&self) -> impl Future<Output = Result<()>> + use<M> {
         let execution = self.execution();
         let query = self.select.clone();
         async move {
             let execution = execution?;
+            whole_table(&query).map_err(|error| error.at(execution.location))?;
             let truncate = || execution.query(Statement::Truncate(&query.from));
             if execution.connection.driver() == Driver::Sqlite
                 && let SourceKind::Table { name, .. } = &query.from.0
