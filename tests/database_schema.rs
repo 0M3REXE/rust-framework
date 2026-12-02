@@ -1302,6 +1302,41 @@ async fn sqlite_rebuilds_keep_views_sequences_and_keys() -> laravel::Result<()> 
     Ok(())
 }
 
+/// SQLite keeps a table's definition as it was written, comments included.
+#[tokio::test]
+async fn sqlite_rebuilds_tables_whose_definitions_have_comments() -> laravel::Result<()> {
+    let db = sqlite();
+    db.query(
+        "create table notes (\n  id integer primary key, -- the key, (always set)\n  \
+         body text /* the note, if any */ -- the last column\n)",
+    )
+    .statement()
+    .await?;
+    db.table("notes").insert(values! { id: 1, body: "Hi" }).await?;
+
+    db.schema()
+        .alter("notes", |table| {
+            table.string("body").nullable().change();
+            table.integer("votes").default(0);
+            table.check("notes_votes_check", col("votes").ge(0));
+        })
+        .await?;
+
+    let columns: Vec<(String, bool)> = db
+        .schema()
+        .columns("notes")
+        .await?
+        .into_iter()
+        .skip(1)
+        .map(|column| (column.name, column.nullable))
+        .collect();
+    assert_eq!(columns, [("body".to_owned(), true), ("votes".to_owned(), false)]);
+    assert_eq!(db.table("notes").value::<String>("body").await?.as_deref(), Some("Hi"));
+    assert!(db.table("notes").insert(values! { votes: -1 }).await.is_err());
+
+    Ok(())
+}
+
 /// Each SQLite connection caches the schema. A connection that last read it before another
 /// connection changed a table still finds the columns that change added.
 #[tokio::test]
