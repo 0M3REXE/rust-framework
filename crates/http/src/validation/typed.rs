@@ -10,11 +10,11 @@ use std::sync::LazyLock;
 use indexmap::IndexMap;
 use serde::de::{self, DeserializeOwned, DeserializeSeed, Visitor};
 
+use super::invalid_input::{MAX_ERROR_BYTES, MAX_FAILED_FIELDS};
 use super::messages::Message;
 use super::{InvalidInput, Sometimes};
 use crate::http::input::{InputObject, InputValue};
 
-const MAX_ERRORS: usize = 1000;
 const MAX_READINGS: usize = 256;
 const MAX_TOTAL_READINGS: usize = MAX_READINGS * 2;
 
@@ -339,6 +339,7 @@ fn read_with(
         let state = State {
             errors: RefCell::new(Vec::new()),
             error_fields: RefCell::new(HashSet::new()),
+            error_bytes: Cell::new(0),
             failed_paths: RefCell::new(IndexMap::new()),
             texts: &texts,
             served: RefCell::new(None),
@@ -386,6 +387,7 @@ fn read_with(
         let served = state.served.into_inner();
         let mut errors = state.errors.into_inner();
         let error_fields = state.error_fields.into_inner();
+        let error_bytes = state.error_bytes.get();
         let mut failed_paths: HashMap<String, DecodeFailure> = state.failed_paths.into_inner().into_iter().collect();
         let skip_immediately = matches!(failure.kind, Kind::Duplicate);
         let (path, message, kind) = failure.resolve();
@@ -411,6 +413,7 @@ fn read_with(
             && !final_pass
             && !path.is_empty()
             && !under_skipped
+            && error_bytes < MAX_ERROR_BYTES
             && failed.len() < MAX_READINGS
             && total_readings < MAX_TOTAL_READINGS
             && values_read.get() < MAX_VALUES_READ;
@@ -449,7 +452,9 @@ fn read_with(
             entry => {
                 let (message, kind) = entry.map_or((message, kind), |entry| (entry.message.clone(), entry.kind));
                 let reported = (0..=path.len()).any(|len| error_fields.contains(&key(&path[..len])));
-                if !reported && error_fields.len() < MAX_ERRORS {
+                let has_room = error_fields.is_empty()
+                    || (error_bytes < MAX_ERROR_BYTES && error_fields.len() < MAX_FAILED_FIELDS);
+                if !reported && has_room {
                     let field_key = key(&path);
                     failed_paths.entry(field_key).or_insert(kind);
                     errors.push(DecodeError { path, message, kind });
@@ -492,6 +497,7 @@ struct SettledSeq {
 struct State<'f> {
     errors: RefCell<Vec<DecodeError>>,
     error_fields: RefCell<HashSet<String>>,
+    error_bytes: Cell<usize>,
     failed_paths: RefCell<IndexMap<String, DecodeFailure>>,
     /// The [`PLACEHOLDER_TEXT`] that first decoded each type, by its name, for every reading.
     texts: &'f RefCell<HashMap<&'static str, usize>>,
@@ -580,7 +586,9 @@ impl State<'_> {
             let mut errors = self.errors.borrow_mut();
             for error in &entry.errors {
                 let field = error.key();
-                if fields.contains(&field) || fields.len() < MAX_ERRORS {
+                if self.has_error_room(&fields, &field) {
+                    self.error_bytes
+                        .set(self.error_bytes.get().saturating_add(Self::error_weight(&field)));
                     fields.insert(field);
                     errors.push(error.clone());
                 }
@@ -588,6 +596,20 @@ impl State<'_> {
         }
         self.skipped_seqs.borrow_mut().push((seq, path.to_vec()));
         entry.count
+    }
+
+    fn error_weight(field: &str) -> usize {
+        field.len().saturating_mul(2).saturating_add(32)
+    }
+
+    fn has_error_room(&self, fields: &HashSet<String>, field: &str) -> bool {
+        if fields.is_empty() {
+            return true;
+        }
+        if self.error_bytes.get() >= MAX_ERROR_BYTES {
+            return false;
+        }
+        fields.contains(field) || fields.len() < MAX_FAILED_FIELDS
     }
 
     fn commit_settled(
@@ -614,9 +636,11 @@ impl State<'_> {
         let field = key(path);
         self.failed_paths.borrow_mut().entry(field.clone()).or_insert(kind);
         let mut fields = self.error_fields.borrow_mut();
-        if !fields.contains(&field) && fields.len() >= MAX_ERRORS {
+        if !self.has_error_room(&fields, &field) {
             return;
         }
+        self.error_bytes
+            .set(self.error_bytes.get().saturating_add(Self::error_weight(&field)));
         fields.insert(field);
         self.errors.borrow_mut().push(DecodeError {
             path: path.to_vec(),
@@ -2274,7 +2298,7 @@ mod tests {
             r#"{"set":["1e9223372036854775807",1e9223372036854775807],"map":{"1e9223372036854775807":"x"}}"#,
         )
         .unwrap();
-        let payload = crate::http::input::from_raw_json(raw).unwrap();
+        let (payload, _) = crate::http::input::from_raw_json(raw, None).unwrap();
         let invalid = deserialize::<IndexedDecimals>(&payload).unwrap_err();
         let fields: Vec<&str> = invalid.errors().keys().map(String::as_str).collect();
         assert_eq!(fields, ["set.0", "set.1", "map.1e9223372036854775807"]);
