@@ -1,7 +1,7 @@
 use std::error::Error as StdError;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
 use axum::body::Body;
 use axum::extract::{ConnectInfo, FromRequest, OriginalUri};
@@ -67,6 +67,10 @@ pub struct Request {
     conflicts: Vec<Vec<String>>,
     /// The exact path segments that validation found holding passwords...
     passwords: Mutex<Vec<Vec<String>>>,
+    /// Lazily resolved from `Context` or extensions when `encrypter()`, `id()`, or `current_route()` is read.
+    encrypter: OnceLock<Encrypter>,
+    id: OnceLock<Option<http::HeaderValue>>,
+    current_route: OnceLock<Option<Arc<dyn std::any::Any + Send + Sync>>>,
 }
 
 /// Shows the request without its credentials. It redacts the `Cookie`, `Authorization`, and
@@ -151,6 +155,10 @@ struct LoadedInput {
     conflicts: Vec<Vec<String>>,
 }
 
+pub(crate) fn has_loaded_input(extensions: &http::Extensions) -> bool {
+    extensions.get::<LoadedInput>().is_some()
+}
+
 #[derive(Clone)]
 struct HiddenPasswords(Vec<Vec<String>>);
 
@@ -177,7 +185,14 @@ impl Request {
             input,
             conflicts,
             passwords: Mutex::new(passwords),
+            encrypter: OnceLock::new(),
+            id: OnceLock::new(),
+            current_route: OnceLock::new(),
         }
+    }
+
+    pub(crate) fn current_route_cache(&self) -> &OnceLock<Option<Arc<dyn std::any::Any + Send + Sync>>> {
+        &self.current_route
     }
 
     fn redacted_input(&self) -> Map<String, Value> {
@@ -398,13 +413,19 @@ impl Request {
     /// Transforms run in the order you add them, so the middleware that runs first transforms the
     /// input first. Transforms also apply to [`query`](Self::query).
     pub fn transform_input(&mut self, transform: impl Fn(&mut Map<String, Value>) + Send + Sync + 'static) {
-        input::transform_object(Arc::make_mut(&mut self.input), &transform);
-        self.publish_form_input();
+        self.transform_input_arc(Arc::new(transform));
+    }
+
+    pub(crate) fn transform_input_arc(&mut self, transform: input::Transform) {
+        if !self.input.is_empty() {
+            input::transform_object(Arc::make_mut(&mut self.input), transform.as_ref());
+            self.publish_form_input();
+        }
 
         self.parts
             .extensions
             .get_or_insert_default::<Transforms>()
-            .push(Arc::new(transform));
+            .push(transform);
     }
 
     /// The request method.
@@ -575,7 +596,11 @@ impl Request {
     ///
     /// Fails when the application has no valid encryption key.
     pub fn encrypter(&self) -> Result<&Encrypter> {
-        Ok(crate::crypt::of_request(&self.parts.extensions)?)
+        if let Some(encrypter) = self.encrypter.get() {
+            return Ok(encrypter);
+        }
+        let encrypter = crate::crypt::of_request(&self.parts.extensions)?;
+        Ok(self.encrypter.get_or_init(|| encrypter))
     }
 
     /// Whether the request's `X-Requested-With` header marks it as an `XMLHttpRequest`.
@@ -676,14 +701,20 @@ impl Request {
     }
 
     pub(crate) fn shared_config(&self) -> Arc<Config> {
-        Arc::clone(config_of(&self.parts.extensions))
+        config_of(&self.parts.extensions)
     }
 
     /// The request's ID, which every log line written while handling the request carries. Returns
     /// `None` for a request that didn't pass through the application, such as one built by hand.
     /// To learn where the ID comes from, check out [`RequestId`](crate::http::RequestId).
     pub fn id(&self) -> Option<&str> {
-        self.extension::<super::RequestId>().map(super::RequestId::as_str)
+        if let Some(id) = self.extension::<super::RequestId>() {
+            return Some(id.as_str());
+        }
+        self.id
+            .get_or_init(|| crate::context::Context::current().and_then(|context| context.request()?.id_header()))
+            .as_ref()
+            .and_then(|value| value.to_str().ok())
     }
 
     /// A value from the request extensions by its type, such as one an earlier middleware added.
@@ -852,45 +883,51 @@ fn matches_type(accept: &str, kind: &str) -> bool {
 /// [`TrustHosts`](crate::http::middleware::TrustHosts), while every URL built from it pointed at
 /// `evil.com`.
 pub fn origin(headers: &HeaderMap, uri: &Uri) -> String {
+    lazy_origin(headers, uri).into_string()
+}
+
+/// The scheme and host a request was made to, without allocating `scheme://host` until needed.
+pub fn lazy_origin(headers: &HeaderMap, uri: &Uri) -> crate::context::LazyOrigin {
     const X_FORWARDED_PROTO: header::HeaderName = header::HeaderName::from_static("x-forwarded-proto");
     const X_FORWARDED_HOST: header::HeaderName = header::HeaderName::from_static("x-forwarded-host");
 
-    let forwarded = |name: header::HeaderName| {
-        headers
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(',').next())
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-    };
+    let forwarded_proto = headers
+        .get(X_FORWARDED_PROTO)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
 
-    let scheme = forwarded(X_FORWARDED_PROTO)
+    let scheme = forwarded_proto
         .filter(|scheme| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
         .or_else(|| uri.scheme_str())
         .unwrap_or("http");
-    let scheme = if scheme.eq_ignore_ascii_case("https") {
-        "https"
-    } else if scheme.eq_ignore_ascii_case("http") {
-        "http"
-    } else {
-        &scheme.to_ascii_lowercase()
-    };
-    let host = forwarded(X_FORWARDED_HOST)
-        .filter(|host| is_valid_host(host))
-        .or_else(|| {
-            headers
-                .get(header::HOST)
-                .and_then(|value| value.to_str().ok())
-                .filter(|host| is_valid_host(host))
-        })
-        .or_else(|| {
-            uri.authority()
-                .map(http::uri::Authority::as_str)
-                .filter(|host| is_valid_host(host))
-        })
-        .unwrap_or("localhost");
 
-    format!("{scheme}://{host}")
+    if let Some(forwarded_host) = headers
+        .get(X_FORWARDED_HOST)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|host| !host.is_empty() && is_valid_host(host))
+    {
+        return crate::context::LazyOrigin::from_owned_host(scheme, forwarded_host.to_owned());
+    }
+
+    if let Some(host_header) = headers.get(header::HOST)
+        && host_header.to_str().is_ok_and(is_valid_host)
+    {
+        return crate::context::LazyOrigin::from_header_host(scheme, host_header.clone());
+    }
+
+    if uri
+        .authority()
+        .map(http::uri::Authority::as_str)
+        .is_some_and(is_valid_host)
+    {
+        return crate::context::LazyOrigin::from_uri_host(scheme, uri.clone());
+    }
+
+    crate::context::LazyOrigin::from_static_host(scheme, "localhost")
 }
 
 fn is_valid_host(value: &str) -> bool {

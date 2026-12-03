@@ -803,7 +803,7 @@ fn preserve_files(value: &mut InputValue) -> bool {
 /// old input.
 pub(crate) const PASSWORD_FIELDS: [&str; 3] = ["password", "password_confirmation", "current_password"];
 
-type Transform = Arc<dyn Fn(&mut Map<String, Value>) + Send + Sync>;
+pub(crate) type Transform = Arc<dyn Fn(&mut Map<String, Value>) + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct Transforms(Vec<Transform>);
