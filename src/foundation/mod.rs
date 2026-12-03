@@ -743,7 +743,9 @@ impl ApplicationBuilder {
     /// The `migrate` commands run these migrations and every package's migrations, in name order.
     ///
     /// ```ignore
-    /// laravel::Application::configure().with_migrations(laravel::db::migrations!("database/migrations"));
+    /// laravel::db::migrations!(fn migrations = "database/migrations");
+    ///
+    /// laravel::Application::configure().with_migrations(migrations());
     /// ```
     #[cfg(feature = "database")]
     pub fn with_migrations(self, migrations: crate::db::Migrations) -> Self {
@@ -760,8 +762,10 @@ impl ApplicationBuilder {
     /// dump from `database/schema` on disk.
     ///
     /// ```ignore
+    /// laravel::db::migrations!(fn migrations = "database/migrations");
+    ///
     /// laravel::Application::configure()
-    ///     .with_migrations(laravel::db::migrations!("database/migrations"))
+    ///     .with_migrations(migrations())
     ///     .with_schema(laravel::db::schema!("database/schema"));
     /// ```
     #[cfg(feature = "database")]
