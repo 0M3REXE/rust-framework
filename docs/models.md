@@ -261,6 +261,18 @@ pub struct User {
 
 If you don't need a dedicated struct, fields may also use `Json<Vec<T>>`, `Json<HashMap<K, V>>`, or `serde_json::Value`.
 
+To fill a JSON column from a form, mark its struct `#[laravel::input]` instead of deriving `Deserialize`. Each field can then have its own [validation rules](validation.md#nested-objects):
+
+```rust
+#[laravel::input]
+#[derive(Clone, Debug, PartialEq, Serialize, db::Json)]
+pub struct Preferences {
+    #[validate(one_of("light", "dark"))]
+    pub theme: String,
+    pub notifications: bool,
+}
+```
+
 When creating a model with a `db::Json` field, pass a variable or wrap an inline struct literal in parentheses inside `create!` so it isn't parsed as a nested [related model](#creating-related-models-together):
 
 ```rust
