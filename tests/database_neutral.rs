@@ -1655,6 +1655,32 @@ async fn temporal_and_decimal_contract(connection: &AnyConnection) -> laravel::R
             connection.query("SELECT 0.1").scalar::<Decimal>().await?,
             Some("0.1".parse::<Decimal>()?)
         );
+        for (sql, expected) in [
+            ("SELECT 19.99 + 0.20", "20.19"),
+            ("SELECT 0.1 + 0.2", "0.3"),
+            ("SELECT 19.99 + 0.01", "20"),
+            ("SELECT 0.00001", "0.00001"),
+            ("SELECT -0.0", "0"),
+            ("SELECT 1e20", "100000000000000000000"),
+        ] {
+            let decoded = connection
+                .query(db::sqlx::AssertSqlSafe(sql))
+                .scalar::<Decimal>()
+                .await?
+                .unwrap();
+            assert_eq!(decoded, expected.parse::<Decimal>()?, "{sql}");
+            assert_eq!(decoded.to_string(), expected, "{sql}");
+        }
+        for sql in ["SELECT 1e999", "SELECT -1e999"] {
+            assert!(
+                connection
+                    .query(db::sqlx::AssertSqlSafe(sql))
+                    .scalar::<Decimal>()
+                    .await
+                    .is_err(),
+                "{sql}"
+            );
+        }
         assert!(
             connection
                 .query("SELECT 'not a decimal'")
